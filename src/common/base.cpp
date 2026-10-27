@@ -1438,7 +1438,7 @@ static void EchoLog(string &buf)
 
     bool RunPipeComand(const char *cmdString, char *outBuf, uint16_t sizeOutBuf, bool ignoreTailLf)
     {
-        if (cmdString == nullptr || outBuf == nullptr) {
+        if (cmdString == nullptr || outBuf == nullptr || sizeOutBuf == 0) {
             return false;
         }
         FILE *pipeHandle = popen(cmdString, "r");
@@ -1447,8 +1447,8 @@ static void EchoLog(string &buf)
         }
         size_t bytesRead = 0;
         size_t bytesOnce = 0;
-        while (!feof(pipeHandle)) {
-            bytesOnce = fread(outBuf, 1, sizeOutBuf - bytesRead, pipeHandle);
+        while (bytesRead < sizeOutBuf && !feof(pipeHandle)) {
+            bytesOnce = fread(outBuf + bytesRead, 1, sizeOutBuf - bytesRead, pipeHandle);
             if (bytesOnce == 0) {
                 break;
             }
@@ -2641,7 +2641,12 @@ void CloseOpenFd(void)
             WRITE_LOG(LOG_FATAL, "get path failed, dp->d_name is %s", dp->d_name);
             break;
         }
-        int len = readlink(path, target, sizeof(target));
+        int len = readlink(path, target, sizeof(target) - 1);
+        if (len < 0) {
+            WRITE_LOG(LOG_FATAL, "readlink %s failed errno:%d", path, errno);
+            continue;
+        }
+        target[len] = '\0';
         errno = 0;
         int fd = static_cast<int>(strtol(dp->d_name, nullptr, 10));
         if (strncmp(procPath, target, len) != 0 && errno == 0) {
