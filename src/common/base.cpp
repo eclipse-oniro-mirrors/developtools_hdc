@@ -1454,9 +1454,13 @@ static void EchoLog(string &buf)
             }
             bytesRead += bytesOnce;
         }
-        if (bytesRead > 0 && bytesRead <= sizeOutBuf && ignoreTailLf) {
-            if (outBuf[bytesRead - 1] == '\n') {
+        if (bytesRead > 0 && bytesRead <= sizeOutBuf) {
+            if (ignoreTailLf && outBuf[bytesRead - 1] == '\n') {
                 outBuf[bytesRead - 1] = '\0';
+            } else if (bytesRead < sizeOutBuf) {
+                outBuf[bytesRead] = '\0';
+            } else {
+                outBuf[sizeOutBuf - 1] = '\0';
             }
         }
         pclose(pipeHandle);
