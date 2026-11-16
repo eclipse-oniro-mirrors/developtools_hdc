@@ -1,7 +1,7 @@
-# daemon_lite（L1 设备轻量级 hdcd）
+# daemon_lite（mini/small 系统轻量级 hdcd）
 
-从 L2 标准 HDCD（`src/daemon` + `src/common`）移植裁剪而来的 L1 设备（mini/small 系统）
-守护进程，目标资源约束：RAM < 3MB（峰值 < 5MB）、ROM < 500KB。
+从标准系统 HDCD（`src/daemon` + `src/common`）移植裁剪而来的 mini/small 系统
+（轻量/小型系统）守护进程，目标资源约束：RAM < 3MB（峰值 < 5MB）、ROM < 500KB。
 
 > **libuv 已剥离**：事件循环/IO/FS/线程全部运行在 `utils_lite/posix_io.{h,cpp}`（POSIX 执行层），
 > Linux 侧构建不再链接 libuv，详见 `LIBUV_POSIX_REPLACEMENT.md`。
@@ -78,19 +78,19 @@ JDWP、端口转发、统计上报、命令事件上报（含 shell 历史/serve
 `HDC_SUPPORT_REPORT_COMMAND_EVENT`、`JS_JDWP_CONNECT`、`HDC_SUPPORT_FLASHD`、
 `HDC_SUPPORT_ENCRYPT_PRIVATE_KEY`。
 
-## 与 L2 的关系
+## 与标准系统版本（src/daemon、src/common）的关系
 
-- `src/daemon`、`src/common` 未做任何修改（L2 版本零侵入）。
+- `src/daemon`、`src/common` 未做任何修改（标准系统版本零侵入）。
 - `utils_lite/define.h、define_enum.h、define_plus.h、serial_struct*.h、log.h、common.h`
-  为 L2 原样拷贝，保证与 host 端协议（枚举值/命令字）完全兼容。
-- **有意偏差（第 10 轮）**：`main.cpp` 默认模式为"编译进的通道全部启动"（L2 为
-  USB-only + 参数服务切换；L1 无参数服务配套，编译即所得）。运行时仍可用
+  为标准系统版本原样拷贝，保证与 host 端协议（枚举值/命令字）完全兼容。
+- **有意偏差（第 10 轮）**：`main.cpp` 默认模式为"编译进的通道全部启动"（标准系统版本为
+  USB-only + 参数服务切换；mini/small 系统无参数服务配套，编译即所得）。运行时仍可用
   `/etc/hdc_lite/param.cfg`（`persist.hdc.mode=uart|usb|all|tcp`）覆盖。
-- 跨版本维护：L2 common/daemon 变更同步至 daemon_lite 时，以裁剪清单 + adapter 分层为过滤条件。
+- 跨版本维护：标准系统 common/daemon 变更同步至 daemon_lite 时，以裁剪清单 + adapter 分层为过滤条件。
 
 ## 已知边界与后续工作
 
-0. 产品构建已接线：独立部件 `hdc_lite`（bundle.json）+ vendor 组件表注册，L1 small Linux
+0. 产品构建已接线：独立部件 `hdc_lite`（bundle.json）+ vendor 组件表注册，small Linux
    产品（ipcamera_hispark_taurus_linux）单编 `hdcd_lite` 通过（USB-only 与 TCP+TLS 两形态）。
    接线细节、断点修复清单与 TLS 开启配方见 `BUILD_WIRING.md`。etc/（init/FFS/param）与
    fs.yml 打包、镜像级全量编译仍待后续轮。
@@ -100,9 +100,9 @@ JDWP、端口转发、统计上报、命令事件上报（含 shell 历史/serve
    POSIX 实现：随 LiteOS 移植轮评估适配层化。
 3. libuv 已替换为 posix_io（见 `LIBUV_POSIX_REPLACEMENT.md`）；宿主机分支
    （HDC_HOST/_WIN32/HOST_*/FEATURE_HOST_LOG_COMPRESS）已整体移除，host 路径由
-   L2 src/common 所有，daemon_lite 永不定义这些宏。
+   标准系统版本 src/common 所有，daemon_lite 永不定义这些宏。
 4. adapter/mini 的 USB/UART/Shell 为"不支持"桩：HDF USBDDK、串口驱动、shell task 绑定随
    LiteOS 移植轮交付；mini 真机还需 posix_io 的 LiteOS 实现（poll 等价物）。
 5. OpenSSL 已替换为 third_party/mbedtls 3.6.x（见 `MBEDTLS_MIGRATION.md`）；auth.cpp /
-   connect_validation.cpp 的 HDC_HOST 死分支随该轮移除，host 路径由 L2 src/common 所有。
-6. etc/（hdcd.cfg、hdc.para 等 init/param 配置）的 L1 形态：通道启停由编译宏 + 启动参数决定。
+   connect_validation.cpp 的 HDC_HOST 死分支随该轮移除，host 路径由标准系统版本 src/common 所有。
+6. etc/（hdcd.cfg、hdc.para 等 init/param 配置）的 mini/small 形态：通道启停由编译宏 + 启动参数决定。

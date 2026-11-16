@@ -93,7 +93,7 @@ bool Compress::SaveToFile(std::string localPath)
     }
     HdcFsRequest req;
     int rc = HdcFsLstat(nullptr, &req, localPath.c_str(), nullptr);
-    if (rc == 0 && req.statbuf.stMode & S_IFDIR) {
+    if (rc == 0 && (req.statbuf.stMode & S_IFDIR)) {
         return false;
     }
 

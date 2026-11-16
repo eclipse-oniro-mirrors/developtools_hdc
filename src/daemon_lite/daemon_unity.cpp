@@ -375,17 +375,16 @@ bool HdcDaemonUnity::CommandDispatch(const uint16_t command, uint8_t *payload, c
             // hdcd restart in old pid
             bool restart = true;
             Adapter::PropertyGet("const.debuggable", debugMode);
-            if (debugMode == "1") {
-                if (payloadSize != 0 && !strcmp(strPayload.c_str(), "r")) {
-                    Adapter::PropertySet("persist.hdc.root", "0");
-                } else {
-                    // hdcd restart in new pid
-                    restart = false;
-                    Adapter::PropertySet("persist.hdc.root", "1");
-                }
-            } else {
+            if (debugMode != "1") {
                 LogMsg(MSG_FAIL, "Cannot set root run mode in undebuggable version.");
                 return false;
+            }
+            if (payloadSize != 0 && !strcmp(strPayload.c_str(), "r")) {
+                Adapter::PropertySet("persist.hdc.root", "0");
+            } else {
+                // hdcd restart in new pid
+                restart = false;
+                Adapter::PropertySet("persist.hdc.root", "1");
             }
             daemon->PostStopInstanceMessage(restart);
             break;

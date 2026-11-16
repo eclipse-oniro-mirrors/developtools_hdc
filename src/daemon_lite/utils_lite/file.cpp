@@ -543,7 +543,7 @@ bool HdcFile::HandleFileExistenceAndNewness()
             WRITE_LOG(LOG_WARN, "HdcFsStat failed, file:%s error:%s", Hdc::MaskString(ctxNow.localPath).c_str(), buf);
             return false;
         }
-        if ((uint64_t)fs.statbuf.st_mtim.tv_sec >= ctxNow.transferConfig.mtime) {
+        if ((uint64_t)fs.statbuf.stMtim.tv_sec >= ctxNow.transferConfig.mtime) {
             LogMsg(MSG_FAIL, "Target file is the same date or newer,path: %s", ctxNow.localPath.c_str());
             return false;
         }
@@ -645,32 +645,38 @@ bool HdcFile::CommandDispatch(const uint16_t command, uint8_t *payload, const in
             break;
         }
         case CMD_FILE_FINISH: {
-            if (*payload) {  // close-step3
-                CloseCtxFd(&ctxNow);
-                WRITE_LOG(LOG_DEBUG, "Dir = %d taskQueue size = %d", ctxNow.isDir, ctxNow.taskQueue.size());
-                if (ctxNow.isDir && (ctxNow.taskQueue.size() > 0)) {
-                    TransferNext(&ctxNow);
-                } else {
-                    ctxNow.ioFinish = true;
-                    ctxNow.transferDirBegin = 0;
-                    --(*payload);
-                    uint64_t fileRecvTime = Base::GetRuntimeMSec() -
-                            (ctxNow.fileCnt > 1 ? ctxNow.transferDirBegin : ctxNow.transferBegin);
-                    uint64_t fileRecvSize = ctxNow.fileCnt > 1 ? ctxNow.dirSize : ctxNow.indexIO;
-                    WRITE_LOG(LOG_DEBUG, "File recv finish, size:%llu time:%llums",
-                              static_cast<unsigned long long>(fileRecvSize),
-                              static_cast<unsigned long long>(fileRecvTime));
-                    SendToAnother(CMD_FILE_FINISH, payload, 1);
-                }
-            } else {  // close-step3
-                TransferSummary(&ctxNow);
-                TaskFinish();
-            }
+            FinishStep(payload);
             break;
         }
         default:
             break;
     }
     return ret;
+}
+
+// CMD_FILE_FINISH close-step3 body, extracted from CommandDispatch (nesting rule).
+void HdcFile::FinishStep(uint8_t *payload)
+{
+    if (*payload) {
+        CloseCtxFd(&ctxNow);
+        WRITE_LOG(LOG_DEBUG, "Dir = %d taskQueue size = %d", ctxNow.isDir, ctxNow.taskQueue.size());
+        if (ctxNow.isDir && (ctxNow.taskQueue.size() > 0)) {
+            TransferNext(&ctxNow);
+        } else {
+            ctxNow.ioFinish = true;
+            ctxNow.transferDirBegin = 0;
+            --(*payload);
+            uint64_t fileRecvTime = Base::GetRuntimeMSec() -
+                    (ctxNow.fileCnt > 1 ? ctxNow.transferDirBegin : ctxNow.transferBegin);
+            uint64_t fileRecvSize = ctxNow.fileCnt > 1 ? ctxNow.dirSize : ctxNow.indexIO;
+            WRITE_LOG(LOG_DEBUG, "File recv finish, size:%llu time:%llums",
+                      static_cast<unsigned long long>(fileRecvSize),
+                      static_cast<unsigned long long>(fileRecvTime));
+            SendToAnother(CMD_FILE_FINISH, payload, 1);
+        }
+    } else {  // close-step3
+        TransferSummary(&ctxNow);
+        TaskFinish();
+    }
 }
 }  // namespace Hdc

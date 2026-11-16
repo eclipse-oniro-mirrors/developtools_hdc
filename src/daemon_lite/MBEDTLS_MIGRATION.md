@@ -44,7 +44,7 @@
 | `EVP_PKEY` / `EVP_PKEY_free` | `mbedtls_pk_context` / `mbedtls_pk_free` | |
 | `EVP_PKEY_new` + `EVP_PKEY_set1_RSA` | `mbedtls_pk_setup(pk, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA))` | |
 | `EVP_PKEY_size` | `mbedtls_pk_get_len` | |
-| `EVP_PKEY_CTX_new` + `EVP_PKEY_verify_init` + `EVP_PKEY_CTX_set_rsa_padding(PSS)` + `set_rsa_pss_saltlen(AUTO)` + `set_signature_md(EVP_sha512)` + `EVP_PKEY_verify` | 一步 `mbedtls_pk_verify_ext(MBEDTLS_PK_RSASSA_PSS, &{mgf1=SHA512, salt=MBEDTLS_RSA_SALT_LEN_ANY}, pk, MBEDTLS_MD_SHA512, hash, 64, sig, siglen)` | RSA_3072_SHA512 认证路径（daemon.cpp `RsaSignVerify`） |
+| `EVP_PKEY_CTX_new` + `EVP_PKEY_verify_init` + `EVP_PKEY_CTX_set_rsa_padding(PSS)` + `set_rsa_pss_saltlen(AUTO)` + `set_signature_md(EVP_sha512)` + `EVP_PKEY_verify` | 一步 `mbedtls_pk_verify_ext(MBEDTLS_PK_RSASSA_PSS, &{mgf1=SHA512, salt=MBEDTLS_RSA_SALT_LEN_ANY}, pk, MBEDTLS_MD_SHA512, hash, 64, sig, siglen)` | RSA_3072_SHA512 鉴权路径（daemon.cpp `RsaSignVerify`） |
 | `RSA_verify(NID_sha256, token, 20, sig, siglen, rsa)` | 手工 DigestInfo(SHA-256, 20B) 前缀 + `mbedtls_rsa_rsassa_pkcs1_v15_verify(MBEDTLS_MD_NONE, 39, msg, sig)`（先校验 `siglen == mbedtls_rsa_get_len`） | **无严格一一对应**：mbedtls 强制 hashlen==md 摘要长，而旧协议是 SHA-256 DigestInfo 包 20 字节 token；DigestInfo DER（19B 前缀）与 OpenSSL `RSA_sign(NID_sha256, 20B)` 输出字节级一致（auth.cpp `HdcAuth::AuthVerify`，遗留死路径但保留移植） |
 | `RSA_public_decrypt(fl, in, out, rsa, RSA_PKCS1_PADDING)` + 明文比对 | `mbedtls_rsa_rsassa_pkcs1_v15_verify(rsa, MBEDTLS_MD_NONE, tokenLen, token, sig)` | host 侧 `RSA_private_encrypt(PKCS1)` 对 raw token 的签名 == MD_NONE 的 v1.5 签名编码，"解密后比对"≡"以 token 为期望值验签"（daemon.cpp `AuthVerifyRsa`） |
 | `RSA_public_encrypt(len, in, out, rsa, RSA_PKCS1_OAEP_PADDING)` | `mbedtls_rsa_set_padding(V21, SHA1)` + `mbedtls_rsa_rsaes_oaep_encrypt` | OAEP 默认 SHA-1（MGF1-SHA1）与 OpenSSL 默认一致；PSK 加密路径（auth.cpp `RsaPubkeyEncryptPsk`） |
@@ -135,7 +135,7 @@ OpenSSL/libuv 头编译，也与第一/三轮"死分支不移植"原则一致）
 |---|---|
 | hdc shell / install / uninstall / file send/recv | 无（不触及加密层；Base64 帮助函数字节级等价） |
 | USB/TCP/UART 数据通道 | 无（通道层不含加密调用；UART 独立构建链接缺 c_utils 属既有环境限制） |
-| RSA 认证（RSA_3072_SHA512 / RSA_ENCRYPT / 旧式 hdckey.pub） | 无——三条验签路径与 L2 OpenSSL host 产出的签名格式逐字节等价（回环 B/C/D 证明）；`RSAPublicKey` 结构体布局不变，旧 hdckey.pub 兼容 |
+| RSA 鉴权（RSA_3072_SHA512 / RSA_ENCRYPT / 旧式 hdckey.pub） | 无——三条验签路径与 L2 OpenSSL host 产出的签名格式逐字节等价（回环 B/C/D 证明）；`RSAPublicKey` 结构体布局不变，旧 hdckey.pub 兼容 |
 | TLS 加密 TCP（AUTH_SSL_TLS_PSK） | 无——TLS1.3 + TLS_AES_128_GCM_SHA256(0x1301) + PSK(identity="Client_identity", 32B) 与 L2 host（OpenSSL TLS1.3-PSK）协商参数一致；内存 BIO 语义（WANT_READ 重试/增量读）保持原控制流 |
 | 协议/枚举 | 无改动：define.h 命令字、`TLS_AES_128_GCM_SHA256` 常量、SessionHandShake 序列化均未变 |
 | 资源占用 | mbedtls 单库（crypto+TLS 合一）小于 OpenSSL 双库；RAM 增量 = 每会话 SSL 上下文（~数 KB）+ 进程级 CTR-DRBG（~0.5KB），符合 L1 预算 |

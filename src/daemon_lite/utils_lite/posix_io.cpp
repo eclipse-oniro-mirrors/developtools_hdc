@@ -457,6 +457,22 @@ int HdcLoopClose(HdcLoop *loop)
 // past the size/complexity/nesting limits). Each helper owns one phase; the
 // behavior is unchanged.
 
+// Advance one timer handle: fire if due, reschedule or deactivate, tighten the poll timeout.
+static void HdcRunTimerTick(HdcHandleState *h, const uint64_t now, bool &invoke, int &timeout)
+{
+    if (h->due <= now) {
+        invoke = true;
+        if (h->repeat) {
+            h->due = now + h->repeat;
+        } else {
+            HdcSetActive(h, false);
+        }
+    }
+    if (h->active) {
+        timeout = std::min<uint64_t>(timeout, h->due > now ? h->due - now : 0);
+    }
+}
+
 // Fire due async/idle/timer callbacks and tighten the poll timeout.
 void HdcRunAdvance(HdcLoopState *s, const uint64_t now, int &timeout)
 {
@@ -472,17 +488,7 @@ void HdcRunAdvance(HdcLoopState *s, const uint64_t now, int &timeout)
             invoke = true;
             timeout = 0;
         } else if (h->handle->type == HDC_IO_TIMER) {
-            if (h->due <= now) {
-                invoke = true;
-                if (h->repeat) {
-                    h->due = now + h->repeat;
-                } else {
-                    HdcSetActive(h.get(), false);
-                }
-            }
-            if (h->active) {
-                timeout = std::min<uint64_t>(timeout, h->due > now ? h->due - now : 0);
-            }
+            HdcRunTimerTick(h.get(), now, invoke, timeout);
         }
         if (invoke && h->callback) {
             h->callback(h->handle);
@@ -522,12 +528,10 @@ void HdcRunDrainWake(HdcLoopState *s, const pollfd &wakeFd)
         return;
     }
     char bytes[HDC_WAKE_DRAIN_BUF_SIZE];
-    for (;;) {
-        ssize_t nread = read(s->wake[0], bytes, sizeof(bytes));
-        if (nread <= 0) {
-            break;
-        }
-    }
+    ssize_t nread;
+    do {
+        nread = read(s->wake[0], bytes, sizeof(bytes));
+    } while (nread > 0);
 }
 
 // Deliver poll results to the ready handles.
@@ -990,18 +994,18 @@ int HdcFsSubmit(HdcLoop *loop, HdcFsRequest *request, int type, HdcFsCb cb,
 ssize_t HdcFsResult(ssize_t result) { return result < 0 ? -errno : result; }
 void HdcCopyStat(HdcStat &to, const struct stat &from)
 {
-    to.st_dev = from.st_dev;
-    to.st_mode = from.st_mode;
-    to.st_nlink = from.st_nlink;
-    to.st_uid = from.st_uid;
-    to.st_gid = from.st_gid;
-    to.st_rdev = from.st_rdev;
-    to.st_ino = from.st_ino;
-    to.st_size = from.st_size;
+    to.stDev = from.st_dev;
+    to.stMode = from.st_mode;
+    to.stNlink = from.st_nlink;
+    to.stUid = from.st_uid;
+    to.stGid = from.st_gid;
+    to.stRdev = from.st_rdev;
+    to.stIno = from.st_ino;
+    to.stSize = from.st_size;
     to.stBlksize = from.st_blksize;
     to.stBlocks = from.st_blocks;
-    to.st_atim = from.st_atim;
-    to.st_mtim = from.st_mtim;
+    to.stAtim = from.st_atim;
+    to.stMtim = from.st_mtim;
     to.stCtim = from.st_ctim;
     to.stBirthtim = {};
 }

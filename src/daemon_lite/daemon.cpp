@@ -359,11 +359,11 @@ UserPermit HdcDaemon::PostUIConfirm(string hostname, string pubkey)
     string authResult;
     if (!Adapter::PropertyGet("persist.hdc.daemon.auth_result", authResult)) {
         WRITE_LOG(LOG_FATAL, "user refuse [%s] this developer [%s]",
-                authResult.c_str(), Hdc::MaskString(hostname).c_str());
+            authResult.c_str(), Hdc::MaskString(hostname).c_str());
         return REFUSE;
     }
     WRITE_LOG(LOG_FATAL, "user permit_result [%s] for this developer [%s]",
-            authResult.c_str(), Hdc::MaskString(hostname).c_str());
+        authResult.c_str(), Hdc::MaskString(hostname).c_str());
     string prifix = "auth_result:";
     string result = authResult.substr(prifix.length());
     if (result == "1") {
@@ -723,13 +723,13 @@ bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, con
     // raw data (MBEDTLS_MD_NONE); verifying against the token replaces recover+compare.
     if (tbytes != mbedtls_rsa_get_len(rsa)) {
         WRITE_LOG(LOG_FATAL, "invalid sign size %zu for session %s", tbytes,
-        Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
+            Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
         return false;
     }
     if (mbedtls_rsa_rsassa_pkcs1_v15_verify(rsa, MBEDTLS_MD_NONE, token.size(),
-            reinterpret_cast<const unsigned char *>(token.c_str()), tokenDecode) != 0) {
+        reinterpret_cast<const unsigned char *>(token.c_str()), tokenDecode) != 0) {
         WRITE_LOG(LOG_FATAL, "decrypt failed for session %s",
-        Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
+            Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
         return false;
     }
     return true;

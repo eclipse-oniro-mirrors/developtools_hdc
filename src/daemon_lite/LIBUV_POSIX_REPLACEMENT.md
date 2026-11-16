@@ -59,9 +59,9 @@ UV_TCP/UV_NAMED_PIPE、UV_EOF——**posix_io.h 全部已覆盖**（uv_tty_t 以
 
 | libuv 项 | 位置 | 处理 |
 |---|---|---|
-| uv_os_get_passwd / uv_os_free_passwd / uv_passwd_t | auth.cpp GetUserInfo（原 L129-138） | **已删除**：原位于 `#ifdef HDC_HOST` 块，随宿主机宏死代码清理轮整体移除（daemon_lite 永不定义 HDC_HOST） |
+| uv_os_get_passwd / uv_os_free_passwd / uv_passwd_t | auth.cpp GetUserInfo（原第 129-138 行） | **已删除**：原位于 `#ifdef HDC_HOST` 块，随宿主机宏死代码清理轮整体移除（daemon_lite 永不定义 HDC_HOST） |
 | uv_os_gethostname（2处） | auth.cpp GetUserInfo/GetHostName | 同上（原 HDC_HOST 块内，已移除） |
-| uv_os_homedir（3处） | auth.cpp L266、base.cpp L1610/2472 | 同上（原 HDC_HOST / HOST_OHOS 块内，已移除） |
+| uv_os_homedir（3处） | auth.cpp 第 266 行、base.cpp 第 1610/2472 行 | 同上（原 HDC_HOST / HOST_OHOS 块内，已移除） |
 | uv_write2 | base.cpp SendToStreamEx | **等价消除**：daemon 侧唯一调用链 handleSend 恒为 nullptr，两分支合并为 HdcWrite（行为不变），已注释 |
 | UV_ENOBUFS | channel.cpp:152 | **等价替换**为 `-ENOBUFS`（posix_io 错误码风格 = -errno；libuv UV_ENOBUFS 即 -ENOBUFS） |
 | uv_tty_t | define_plus.h stdinTty/stdoutTty | 映射为通用 `HdcHandle`（daemon 侧仅做 data 置空，无 TTY io 语义） |
@@ -76,7 +76,7 @@ UV_TCP/UV_NAMED_PIPE、UV_EOF——**posix_io.h 全部已覆盖**（uv_tty_t 以
 - `BUILD.gn`：sources 增 `utils_lite/posix_io.cpp`；external_deps **移除 libuv:uv**
 - `CMakeLists.txt`：LITE_LIBS **移除 uv**（`crypto lz4 pthread` + 条件 ssl）
 
-## 4. 验证记录（本地 clang，securec/c_utils 垫片）
+## 4. 验证记录（本地编译验证，securec/c_utils 垫片）
 
 | 配置 | 结果 | libuv 依赖 |
 |---|---|---|
@@ -88,6 +88,6 @@ UV_TCP/UV_NAMED_PIPE、UV_EOF——**posix_io.h 全部已覆盖**（uv_tty_t 以
 ## 5. 后续建议
 
 1. 宿主机宏（HDC_HOST/_WIN32/HOST_*/FEATURE_HOST_LOG_COMPRESS）死分支已整体移除，
-   host 编译需求由 L2 src/common 承接，daemon_lite 不再保留任何 host 路径。
+   host 编译需求由标准系统版本 src/common 承接，daemon_lite 不再保留任何 host 路径。
 2. UV_THREADPOOL_SIZE 环境变量已无效果，可在后续轮随日志文案一并清理。
 3. mini 侧业务层现已零 libuv 依赖，LiteOS 真机只需 posix_io 在 LiteOS 下的实现（poll→select/epoll 等价物）。

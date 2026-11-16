@@ -92,13 +92,12 @@ using HdcUdpRecvCb = void (*)(HdcUdp *, ssize_t, const HdcBuffer *, const sockad
 using HdcUdpSendCb = void (*)(HdcUdpSendRequest *, int);
 using HdcPollCb = void (*)(HdcPoll *, int, int);
 struct HdcStat {
-    // Members mirror struct stat so HdcCopyStat reads as a field mapping;
-    // camelBack names (G.NAM.03) mark the fields that deviated from it.
-    uint64_t st_dev, st_mode, st_nlink, st_uid, st_gid, st_rdev, st_ino, st_size, stBlksize, stBlocks;
-    timespec st_atim, st_mtim, stCtim, stBirthtim;
+    // camelBack member names per G.NAM.03 (stBlocks style); not a mirror of struct stat.
+    uint64_t stDev, stMode, stNlink, stUid, stGid, stRdev, stIno, stSize, stBlksize, stBlocks;
+    timespec stAtim, stMtim, stCtim, stBirthtim;
 };
 struct HdcStatfs {
-    uint64_t f_type, f_bsize, f_blocks, f_bfree, f_bavail, f_files, fFfree;
+    uint64_t fType, fBsize, fBlocks, fBfree, fBavail, fFiles, fFfree;
 };
 constexpr size_t HDC_DIRENT_NAME_MAX = 256; // NAME_MAX (255) + terminating '\0'
 struct HdcDirent {
