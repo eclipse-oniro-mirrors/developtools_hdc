@@ -167,7 +167,7 @@ void HdcTransferBase::OnFileClose(CtxFile *context)
 {
     StartTraceScope("HdcTransferBase::OnFileClose");
     context->closeReqSubmitted = false;
-    HdcTransferBase *thisClass = (HdcTransferBase *)context->thisClass;
+    HdcTransferBase *thisClass = static_cast<HdcTransferBase *>(context->thisClass);
     WRITE_LOG(LOG_DEBUG, "OnFileClose channelId:%u closeNotify:%d",
               thisClass->taskInfo->channelId, context->closeNotify);
     if (context->closeNotify) {
@@ -223,7 +223,8 @@ bool HdcTransferBase::SendIOPayload(CtxFile *context, uint64_t index, uint8_t *d
                     WRITE_LOG(LOG_FATAL, "alloc LZ4 buffer failed");
                     return false;
                 }
-                compressSize = LZ4_compress_default((const char *)data, (char *)sendBuf + payloadPrefixReserve,
+                compressSize = LZ4_compress_default(reinterpret_cast<const char *>(data),
+                                                    reinterpret_cast<char *>(sendBuf) + payloadPrefixReserve,
                                                     dataSize, dataSize);
                 if (compressSize <= 0) {
                     if (Base::GetCaller() == Base::Caller::CLIENT) {
@@ -266,10 +267,10 @@ void HdcTransferBase::ProcressFileIOFinish(HdcFsRequest *req, CtxFile *context, 
 {
     // close-step1
     ++thisClass->refCount;
-    if (req->fs_type == HDC_IO_FS_WRITE && context->isFdOpen) {
-        HdcFsRequest req = {};
-        HdcFsFsync(nullptr, &req, context->openFd, nullptr);
-        HdcFsReqCleanup(&req);
+    if (req->fsType == HDC_IO_FS_WRITE && context->isFdOpen) {
+        HdcFsRequest syncReq = {};
+        HdcFsFsync(nullptr, &syncReq, context->openFd, nullptr);
+        HdcFsReqCleanup(&syncReq);
     }
     WRITE_LOG(LOG_DEBUG, "channelId:%u result:%d, closeReqSubmitted:%d, context->isFdOpen %d",
               thisClass->taskInfo->channelId, context->openFd, context->closeReqSubmitted, context->isFdOpen);
@@ -340,10 +341,10 @@ bool HdcTransferBase::ProcressFileIO(HdcFsRequest *req, CtxFile *context, HdcTra
         return true;
     }
     context->indexIO += static_cast<uint64_t>(req->result);
-    if (req->fs_type == HDC_IO_FS_READ) {
+    if (req->fsType == HDC_IO_FS_READ) {
         return ProcressFileIORead(req, context, thisClass);
     }
-    if (req->fs_type == HDC_IO_FS_WRITE) {  // write
+    if (req->fsType == HDC_IO_FS_WRITE) {  // write
         return ProcressFileIOWrite(req, context, thisClass);
     }
 
@@ -355,7 +356,7 @@ bool HdcTransferBase::ProcressFileIOIsSuccess(HdcFsRequest *req, CtxFile *contex
     if (req->result < 0) {
         constexpr int bufSize = 1024;
         char buf[bufSize] = { 0 };
-        HdcStrerrorR((int)req->result, buf, bufSize);
+        HdcStrerrorR(static_cast<int>(req->result), buf, bufSize);
         WRITE_LOG(LOG_DEBUG, "OnFileIO error: %s", buf);
         context->lastErrno = static_cast<uint32_t>(std::abs(req->result));
         return false;
@@ -418,7 +419,7 @@ void HdcTransferBase::OnFileIO(HdcFsRequest *req)
     }
     CtxFileIO *contextIO = reinterpret_cast<CtxFileIO *>(req->data);
     CtxFile *context = reinterpret_cast<CtxFile *>(contextIO->context);
-    HdcTransferBase *thisClass = (HdcTransferBase *)context->thisClass;
+    HdcTransferBase *thisClass = static_cast<HdcTransferBase *>(context->thisClass);
     CALLSTAT_GUARD(*(thisClass->loopTaskStatus), req->loop, "HdcTransferBase::OnFileIO");
     uint8_t *bufIO = contextIO->bufIO;
     HdcFsReqCleanup(req);
@@ -437,7 +438,7 @@ void HdcTransferBase::OnFileIO(HdcFsRequest *req)
 
 void HdcTransferBase::OnFileOpenFailed(CtxFile *context)
 {
-    HdcTransferBase *thisClass = (HdcTransferBase *)context->thisClass;
+    HdcTransferBase *thisClass = static_cast<HdcTransferBase *>(context->thisClass);
     if (context->isDir && context->master) {
         uint8_t payload = 1;
         thisClass->CommandDispatch(CMD_FILE_FINISH, &payload, 1);
@@ -478,8 +479,8 @@ void HdcTransferBase::OnFileOpen(HdcFsRequest *req)
 {
     StartTraceScope("HdcTransferBase::OnFileOpen");
     std::unique_ptr<HdcFsRequest> uptrReq(req);
-    CtxFile *context = (CtxFile *)req->data;
-    HdcTransferBase *thisClass = (HdcTransferBase *)context->thisClass;
+    CtxFile *context = static_cast<CtxFile *>(req->data);
+    HdcTransferBase *thisClass = static_cast<HdcTransferBase *>(context->thisClass);
     CALLSTAT_GUARD(*(thisClass->loopTaskStatus), req->loop, "HdcTransferBase::OnFileOpen");
     HdcFsReqCleanup(req);
     if (Base::GetCaller() == Base::Caller::CLIENT) {
@@ -493,7 +494,7 @@ void HdcTransferBase::OnFileOpen(HdcFsRequest *req)
     if (req->result <= 0) {
         constexpr int bufSize = 1024;
         char buf[bufSize] = { 0 };
-        HdcStrerrorR((int)req->result, buf, bufSize);
+        HdcStrerrorR(static_cast<int>(req->result), buf, bufSize);
         string localPath = context->localPath;
         thisClass->RemoveSandboxRootPath(localPath, context->bundleName);
         thisClass->LogMsg(MSG_FAIL, "Error opening file: %s, path:%s", buf,
@@ -868,7 +869,8 @@ bool HdcTransferBase::RecvIOPayload(CtxFile *context, uint8_t *data, int dataSiz
                     return false;
                 }
                 isClearBufAllocated = true;
-                clearSize = LZ4_decompress_safe((const char *)data + payloadPrefixReserve, (char *)clearBuf,
+                clearSize = LZ4_decompress_safe(reinterpret_cast<const char *>(data) + payloadPrefixReserve,
+                                                reinterpret_cast<char *>(clearBuf),
                                                 pld.compressSize, pld.uncompressSize);
                 break;
             }

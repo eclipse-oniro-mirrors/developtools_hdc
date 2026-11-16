@@ -186,15 +186,3 @@ ohos_executable("hdcd_lite") {
   output_name = "hdcd"
   install_enable = true
 }
-
-# On-board UART capability probe (tools/uart_probe.c, round 8): installed to
-# bin/ so bring-up images can verify termios baud programming without any
-# USB/TCP channel (the L1 rootfs busybox has no stty, and the USB gadget
-# wiring is itself still a board-level TODO). Self-contained C, ~88KB stripped.
-ohos_executable("uart_probe") {
-  sources = [ "$HDC_LITE_DIR/tools/uart_probe.c" ]
-  part_name = "hdc_lite"
-  subsystem_name = "developtools"
-  output_name = "uart_probe"
-  install_enable = true
-}

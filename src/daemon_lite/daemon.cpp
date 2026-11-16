@@ -70,6 +70,10 @@ std::string SanitizeHostname(const std::string& hostname)
     return result;
 }
 
+// G.CNS.02: key/pubkey material is masked with only its first half before it
+// goes into a log line; the divisor is named instead of a bare /2.
+constexpr size_t maskKeyHalfDiv = 2;
+
 }
 
 namespace Hdc {
@@ -385,7 +389,7 @@ bool HdcDaemon::GetHostPubkeyInfo(const string& buf, string& hostname, string& p
     hostname = buf.substr(0, tmp);
     pubkey = buf.substr(tmp + 1);
     WRITE_LOG(LOG_INFO, "hostname is [%s], pubkey is [%s]", Hdc::MaskString(hostname).c_str(),
-        Hdc::MaskString(pubkey.substr(0, pubkey.size() / 2)).c_str());
+        Hdc::MaskString(pubkey.substr(0, pubkey.size() / maskKeyHalfDiv)).c_str());
 
     return (!hostname.empty() && !pubkey.empty());
 }
@@ -442,7 +446,7 @@ void HdcDaemon::UpdateKnownHosts(const string& key)
     keyofs.close();
 
     WRITE_LOG(LOG_FATAL, "save new key [%s] into keyfile %s over",
-              Hdc::MaskString(key.substr(0, key.size() / 2)).c_str(), keyfile);
+              Hdc::MaskString(key.substr(0, key.size() / maskKeyHalfDiv)).c_str(), keyfile);
 
     return;
 }
@@ -465,7 +469,8 @@ bool HdcDaemon::AlreadyInKnownHosts(const string& key)
         return true;
     }
 
-    WRITE_LOG(LOG_FATAL, "key [%s] not in keyfile %s", Hdc::MaskString(key.substr(0, key.size() / 2)).c_str(), keyfile);
+    WRITE_LOG(LOG_FATAL, "key [%s] not in keyfile %s",
+              Hdc::MaskString(key.substr(0, key.size() / maskKeyHalfDiv)).c_str(), keyfile);
 
     keyifs.close();
     return false;
@@ -504,7 +509,8 @@ bool HdcDaemon::HandDaemonAuthInit(HSession hSession, const uint32_t channelId, 
 
 bool HdcDaemon::HandConnectValidationPubkey(HSession hSession, const uint32_t channelId, SessionHandShake &handshake)
 {
-    string hostname, pubkey;
+    string hostname;
+    string pubkey;
     // parse recv pubkey
     if (!GetHostPubkeyInfo(handshake.buf, hostname, pubkey)) {
         WRITE_LOG(LOG_FATAL, "get pubkey failed for %u", hSession->sessionId);
@@ -531,7 +537,8 @@ bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId
         return HandConnectValidationPubkey(hSession, channelId, handshake);
     }
     bool ret = false;
-    string hostname, pubkey;
+    string hostname;
+    string pubkey;
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
 
     do {

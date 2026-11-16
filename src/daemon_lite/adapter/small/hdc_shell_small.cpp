@@ -49,7 +49,13 @@ struct ShellParams {
 
 // Serializes pty allocation between concurrent shell spawns (moved from
 // HdcShell::mutexPty together with the spawn machinery).
-std::mutex mutexPty;
+std::mutex g_mutexPty;
+
+// G.CNS.02: ShellSpawnPty error codes, negative by contract (hdc_shell.h:
+// returns the master fd on success). -2 = pty/pts setup failed, -3 = fork or
+// spawn-thread failed (ShellFork reports -3 through SpawnThread).
+constexpr int ERR_SHELL_PTY_SETUP = -2;
+constexpr int ERR_SHELL_SPAWN_FAILED = -3;
 
 int ChildForkDo(int pts, const ShellParams &params)
 {
@@ -138,12 +144,12 @@ void *ShellFork(void *arg)
         char buf[bufSize] = { 0 };
         strerror_r(errno, buf, bufSize);
         WRITE_LOG(LOG_FATAL, "Fork shell failed:%s", buf);
-        return reinterpret_cast<void *>(-3);
+        return reinterpret_cast<void *>(ERR_SHELL_SPAWN_FAILED);
     }
     if (pid == 0) {
         WRITE_LOG(LOG_DEBUG, "ShellFork close ptmParam:%d", ptmParam);
         Base::DeInitProcess();
-        mutexPty.unlock();
+        g_mutexPty.unlock();
         setsid();
         SetSelinuxLabel();
         Base::CloseFd(ptmParam);
@@ -186,43 +192,50 @@ int SpawnThread(const ShellParams &params)
 }
 }  // namespace
 
-int ShellSpawnPty(const char *cmd, const char *arg0, const char *arg1,
-                  const char *workDir, int *outPid)
+static int OpenPtmSlave(char *devname, size_t devSize)
 {
-    if (cmd == nullptr || outPid == nullptr) {
-        return -1;
-    }
-    mutexPty.lock();
     int ptm = open("/dev/ptmx", O_RDWR | O_CLOEXEC);
     if (ptm < 0) {
         constexpr int bufSize = 1024;
         char buf[bufSize] = { 0 };
         strerror_r(errno, buf, bufSize);
         WRITE_LOG(LOG_DEBUG, "Cannot open ptmx, error:%s", buf);
-        mutexPty.unlock();
         return -1;
     }
 #ifdef HDC_HILOG
     fdsan_exchange_owner_tag(ptm, 0, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
 #endif
-    char devname[BUF_SIZE_SMALL] = "";
     if (grantpt(ptm) || unlockpt(ptm)) {
         constexpr int bufSize = 1024;
         char buf[bufSize] = { 0 };
         strerror_r(errno, buf, bufSize);
         WRITE_LOG(LOG_DEBUG, "Cannot open2 ptmx, error:%s", buf);
         Base::CloseFd(ptm);
-        mutexPty.unlock();
-        return -2;
+        return ERR_SHELL_PTY_SETUP;
     }
-    if (ptsname_r(ptm, devname, sizeof(devname)) != 0) {
+    if (ptsname_r(ptm, devname, devSize) != 0) {
         constexpr int bufSize = 1024;
         char buf[bufSize] = { 0 };
         strerror_r(errno, buf, bufSize);
         WRITE_LOG(LOG_DEBUG, "Trouble with ptmx, error:%s", buf);
         Base::CloseFd(ptm);
-        mutexPty.unlock();
-        return -2;
+        return ERR_SHELL_PTY_SETUP;
+    }
+    return ptm;
+}
+
+int ShellSpawnPty(const char *cmd, const char *arg0, const char *arg1,
+                  const char *workDir, int *outPid)
+{
+    if (cmd == nullptr || outPid == nullptr) {
+        return -1;
+    }
+    g_mutexPty.lock();
+    char devname[BUF_SIZE_SMALL] = "";
+    int ptm = OpenPtmSlave(devname, sizeof(devname));
+    if (ptm < 0) {
+        g_mutexPty.unlock();
+        return ptm;
     }
     ShellParams params;
     params.cmdParam = cmd;
@@ -232,19 +245,19 @@ int ShellSpawnPty(const char *cmd, const char *arg0, const char *arg1,
     if (strcpy_s(params.devParam, sizeof(params.devParam), devname) != 0) {
         WRITE_LOG(LOG_FATAL, "copy pts name failed");
         Base::CloseFd(ptm);
-        mutexPty.unlock();
-        return -2;
+        g_mutexPty.unlock();
+        return ERR_SHELL_PTY_SETUP;
     }
     params.workDirParam = (workDir == nullptr) ? "" : workDir;
     int rc = SpawnThread(params);
     if (rc < 0) {
         WRITE_LOG(LOG_WARN, "get pid failed rc:%d", rc);
         Base::CloseFd(ptm);
-        mutexPty.unlock();
-        return -3;
+        g_mutexPty.unlock();
+        return ERR_SHELL_SPAWN_FAILED;
     }
     *outPid = rc;
-    mutexPty.unlock();
+    g_mutexPty.unlock();
     return ptm;
 }
 }  // namespace Adapter

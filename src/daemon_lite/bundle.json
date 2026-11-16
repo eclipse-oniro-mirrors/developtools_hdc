@@ -40,8 +40,7 @@
     },
     "build": {
       "sub_component": [
-        "//developtools/hdc/src/daemon_lite:hdcd_lite",
-        "//developtools/hdc/src/daemon_lite:uart_probe"
+        "//developtools/hdc/src/daemon_lite:hdcd_lite"
       ],
       "inner_kits": [],
       "test": []

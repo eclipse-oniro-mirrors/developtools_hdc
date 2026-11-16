@@ -29,8 +29,8 @@ HdcUSBBase::~HdcUSBBase()
 void HdcUSBBase::ReadUSB(HdcStream *stream, ssize_t nread, const HdcBuffer *buf)
 {
     StartTraceScope("HdcUSBBase::ReadUSB");
-    HSession hSession = (HSession)stream->data;
-    HdcSessionBase *hSessionBase = (HdcSessionBase *)hSession->classInstance;
+    HSession hSession = static_cast<HSession>(stream->data);
+    HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
     CALLSTAT_GUARD(hSession->childLoopStatus, stream->loop, "HdcUSBBase::ReadUSB");
     if (hSessionBase->FetchIOBuf(hSession, hSession->ioBuf, nread) < 0) {
         WRITE_LOG(LOG_FATAL, "ReadUSB FetchIOBuf error sessionId:%s",
@@ -51,9 +51,9 @@ bool HdcUSBBase::ReadyForWorkThread(HSession hSession)
         return false;
     }
     stream->data = hSession;
-    HdcSessionBase *pSession = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *pSession = static_cast<HdcSessionBase *>(hSession->classInstance);
     Base::SetTcpOptions(stream);
-    if (HdcReadStart((HdcStream *)stream, pSession->AllocCallback, ReadUSB)) {
+    if (HdcReadStart(reinterpret_cast<HdcStream *>(stream), pSession->AllocCallback, ReadUSB)) {
         WRITE_LOG(LOG_FATAL, "USBBase ReadyForWorkThread child TCP read failed, sid:%s", sessionIdMaskStr.c_str());
         return false;
     }
@@ -66,8 +66,8 @@ USBHead* HdcUSBBase::BuildPacketHeader(uint32_t sessionId, uint8_t option, uint3
 {
     USBHead* head = new USBHead;
     head->sessionId = htonl(sessionId);
-    head->flag[0] = USB_PACKET_FLAG[0];
-    head->flag[1] = USB_PACKET_FLAG[1];
+    head->flag[0] = usbPacketFlag[0];
+    head->flag[1] = usbPacketFlag[1];
     head->option = option;
     head->dataSize = htonl(dataSize);
     return head;
@@ -120,7 +120,7 @@ bool HdcUSBBase::IsUsbPacketHeader(uint8_t *ioBuf, int ioBytes)
     }
     USBHead *usbPayloadHeader = reinterpret_cast<struct USBHead *>(ioBuf);
     uint32_t maybeSize = ntohl(usbPayloadHeader->dataSize);
-    if (memcmp(usbPayloadHeader->flag, USB_PACKET_FLAG.c_str(), USB_PACKET_FLAG.size())) {
+    if (memcmp(usbPayloadHeader->flag, usbPacketFlag.c_str(), usbPacketFlag.size())) {
         return false;
     }
 

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0. */
 #include "posix_io.h"
+#include <securec.h>
 #include <algorithm>
 #include <arpa/inet.h>
 #include <chrono>
@@ -27,6 +28,11 @@ constexpr size_t HDC_MAX_HANDLES = 256;
 constexpr size_t HDC_MAX_JOBS = 256;
 constexpr size_t HDC_MAX_WRITES = 128;
 constexpr size_t HDC_MAX_WRITE_BYTES = 2 * 1024 * 1024;
+constexpr size_t HDC_READ_ALLOC_SIZE = 64 * 1024; // 64KB, default suggested alloc size for read callbacks
+constexpr int HDC_IP_PORT_MAX = 65535; // max TCP/UDP port number
+constexpr int HDC_RUN_TIMEOUT_MS = 1000; // poll timeout for blocking HdcRun, ms
+constexpr size_t HDC_WAKE_DRAIN_BUF_SIZE = 64; // drain buffer for the wake pipe
+constexpr uint64_t HDC_NS_PER_MS = 1000000; // nanoseconds per millisecond
 struct HdcPendingWrite {
     HdcWriteRequest *request;
     HdcWriteCb callback;
@@ -67,39 +73,50 @@ struct HdcLoopState {
     std::deque<std::function<void()>> completions;
 };
 HdcLoopState *HdcState(HdcLoop *loop) { return loop ? static_cast<HdcLoopState *>(loop->state) : nullptr; }
-HdcHandleState *HdcState(const HdcHandle *handle) {
+HdcHandleState *HdcState(const HdcHandle *handle)
+{
     return handle ? static_cast<HdcHandleState *>(handle->state) : nullptr;
 }
 int HdcError(int rc) { return rc < 0 ? -errno : rc; }
-void HdcWake(HdcLoop *loop) {
+void HdcWake(HdcLoop *loop)
+{
     auto *state = HdcState(loop);
     if (!state) {
         return;
     }
     char byte = 1;
     // Nonblocking coalesced notification: EAGAIN means a wake is already queued.
-    while (write(state->wake[1], &byte, 1) < 0 && errno == EINTR) {
+    // Bounded EINTR retry to guarantee loop termination (G.CTL.03); dropping a
+    // wake is harmless because later operations trigger HdcWake again.
+    constexpr int kWakeEintrRetryMax = 8;
+    for (int retry = 0; retry < kWakeEintrRetryMax; ++retry) {
+        if (write(state->wake[1], &byte, 1) >= 0 || errno != EINTR) {
+            break;
+        }
     }
 }
-int HdcNonblock(int fd) {
+int HdcNonblock(int fd)
+{
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
         return -errno;
     }
     return HdcError(fcntl(fd, F_SETFD, FD_CLOEXEC));
 }
-void HdcSetActive(HdcHandleState *state, bool active) {
+void HdcSetActive(HdcHandleState *state, bool active)
+{
     if (state->active == active) {
         return;
     }
     state->active = active;
     if (active) {
-        ++state->handle->loop->active_handles;
+        ++state->handle->loop->activeHandles;
     } else {
-        --state->handle->loop->active_handles;
+        --state->handle->loop->activeHandles;
     }
 }
-int HdcInit(HdcLoop *loop, HdcHandle *handle, HdcHandleType type) {
+int HdcInit(HdcLoop *loop, HdcHandle *handle, HdcHandleType type)
+{
     auto *state = HdcState(loop);
     if (!state || !handle) {
         return -EINVAL;
@@ -121,7 +138,8 @@ int HdcInit(HdcLoop *loop, HdcHandle *handle, HdcHandleType type) {
     state->handles.push_back(std::move(h));
     return 0;
 }
-int HdcOpen(HdcHandle *handle, int fd, bool owns) {
+int HdcOpen(HdcHandle *handle, int fd, bool owns)
+{
     auto *h = HdcState(handle);
     if (!h || h->closing || h->fd >= 0 || fd < 0) {
         return -EINVAL;
@@ -138,10 +156,11 @@ int HdcOpen(HdcHandle *handle, int fd, bool owns) {
     h->ownsFd = owns;
     return 0;
 }
-bool HdcAlive(HdcLoop *loop) {
+bool HdcAlive(HdcLoop *loop)
+{
     auto *s = HdcState(loop);
     std::lock_guard<std::mutex> lock(s->mutex);
-    if (loop->active_handles || !s->jobs.empty() || !s->completions.empty()) {
+    if (loop->activeHandles || !s->jobs.empty() || !s->completions.empty()) {
         return true;
     }
     for (const auto &h : s->handles) {
@@ -152,7 +171,8 @@ bool HdcAlive(HdcLoop *loop) {
     return false;
 }
 int HdcSubmit(HdcLoop *loop, void *request, std::function<void()> work, std::function<void()> finish,
-              std::function<void()> cancelled) {
+              std::function<void()> cancelled)
+{
     auto *s = HdcState(loop);
     if (!s) {
         return -EINVAL;
@@ -200,7 +220,8 @@ int HdcSubmit(HdcLoop *loop, void *request, std::function<void()> work, std::fun
     context.release();
     return 0;
 }
-void HdcDrain(HdcLoop *loop) {
+void HdcDrain(HdcLoop *loop)
+{
     auto *s = HdcState(loop);
     std::vector<std::shared_ptr<HdcJob>> done;
     std::deque<std::function<void()>> completions;
@@ -251,7 +272,8 @@ void HdcDrain(HdcLoop *loop) {
         }
     }
 }
-void HdcFlush(HdcHandleState *h) {
+void HdcFlush(HdcHandleState *h)
+{
     while (!h->writes.empty() && !h->closing) {
         auto &w = h->writes.front();
         int result = 0;
@@ -296,7 +318,8 @@ void HdcFlush(HdcHandleState *h) {
         }
     }
 }
-void HdcReady(HdcHandleState *h, short events) {
+void HdcReady(HdcHandleState *h, short events)
+{
     if (h->closing) {
         return;
     }
@@ -324,7 +347,7 @@ void HdcReady(HdcHandleState *h, short events) {
         return;
     }
     HdcBuffer buffer{};
-    h->alloc(h->handle, 64 * 1024, &buffer);
+    h->alloc(h->handle, HDC_READ_ALLOC_SIZE, &buffer);
     ssize_t n = -ENOBUFS;
     sockaddr_storage address{};
     socklen_t length = sizeof(address);
@@ -354,7 +377,8 @@ void HdcReady(HdcHandleState *h, short events) {
 }
 } // namespace
 
-int HdcLoopInit(HdcLoop *loop) {
+int HdcLoopInit(HdcLoop *loop)
+{
     if (!loop) {
         return -EINVAL;
     }
@@ -372,10 +396,11 @@ int HdcLoopInit(HdcLoop *loop) {
         return rc;
     }
     loop->state = s.release();
-    loop->active_handles = 0;
+    loop->activeHandles = 0;
     return 0;
 }
-int HdcLoopSetWorkLimit(HdcLoop *loop, unsigned limit) {
+int HdcLoopSetWorkLimit(HdcLoop *loop, unsigned limit)
+{
     auto *state = HdcState(loop);
     if (!state || limit == 0 || limit > HDC_MAX_JOBS) {
         return -EINVAL;
@@ -387,12 +412,14 @@ int HdcLoopSetWorkLimit(HdcLoop *loop, unsigned limit) {
     state->workLimit = limit;
     return 0;
 }
-HdcLoop *HdcDefaultLoop() {
+HdcLoop *HdcDefaultLoop()
+{
     static HdcLoop loop{};
     static const int result = HdcLoopInit(&loop);
     return result == 0 ? &loop : nullptr;
 }
-int HdcLoopClose(HdcLoop *loop) {
+int HdcLoopClose(HdcLoop *loop)
+{
     auto *s = HdcState(loop);
     if (!s) {
         return -EINVAL;
@@ -406,7 +433,8 @@ int HdcLoopClose(HdcLoop *loop) {
     loop->state = nullptr;
     return 0;
 }
-int HdcRun(HdcLoop *loop, HdcRunMode mode) {
+int HdcRun(HdcLoop *loop, HdcRunMode mode)
+{
     auto *s = HdcState(loop);
     if (!s) {
         return -EINVAL;
@@ -419,7 +447,7 @@ int HdcRun(HdcLoop *loop, HdcRunMode mode) {
         if (!HdcAlive(loop)) {
             break;
         }
-        int timeout = mode == HDC_IO_RUN_NOWAIT ? 0 : 1000;
+        int timeout = mode == HDC_IO_RUN_NOWAIT ? 0 : HDC_RUN_TIMEOUT_MS;
         const auto now = HdcNow(loop);
         auto handles = s->handles;
         for (auto &h : handles) {
@@ -476,7 +504,7 @@ int HdcRun(HdcLoop *loop, HdcRunMode mode) {
             return -errno;
         }
         if (fds[0].revents) {
-            char bytes[64];
+            char bytes[HDC_WAKE_DRAIN_BUF_SIZE];
             while (read(s->wake[0], bytes, sizeof(bytes)) > 0) {
             }
         }
@@ -489,13 +517,15 @@ int HdcRun(HdcLoop *loop, HdcRunMode mode) {
     } while (mode == HDC_IO_RUN_DEFAULT);
     return HdcAlive(loop) ? 1 : 0;
 }
-void HdcStop(HdcLoop *loop) {
+void HdcStop(HdcLoop *loop)
+{
     if (auto *s = HdcState(loop)) {
         s->stop = true;
         HdcWake(loop);
     }
 }
-void HdcWalk(HdcLoop *loop, void (*cb)(HdcHandle *, void *), void *arg) {
+void HdcWalk(HdcLoop *loop, void (*cb)(HdcHandle *, void *), void *arg)
+{
     auto *s = HdcState(loop);
     if (!s || !cb) {
         return;
@@ -507,7 +537,8 @@ void HdcWalk(HdcLoop *loop, void (*cb)(HdcHandle *, void *), void *arg) {
         }
     }
 }
-void HdcClose(HdcHandle *handle, HdcCloseCb cb) {
+void HdcClose(HdcHandle *handle, HdcCloseCb cb)
+{
     auto *h = HdcState(handle);
     if (!h || h->closing) {
         return;
@@ -517,11 +548,13 @@ void HdcClose(HdcHandle *handle, HdcCloseCb cb) {
     HdcSetActive(h, false);
     HdcWake(handle->loop);
 }
-int HdcIsClosing(const HdcHandle *h) {
+int HdcIsClosing(const HdcHandle *h)
+{
     auto *s = HdcState(h);
     return !s || s->closing;
 }
-int HdcAsyncInit(HdcLoop *l, HdcAsync *h, void (*cb)(HdcAsync *)) {
+int HdcAsyncInit(HdcLoop *l, HdcAsync *h, void (*cb)(HdcAsync *))
+{
     int rc = HdcInit(l, h, HDC_IO_ASYNC);
     if (!rc) {
         HdcState(h)->callback = cb;
@@ -529,7 +562,8 @@ int HdcAsyncInit(HdcLoop *l, HdcAsync *h, void (*cb)(HdcAsync *)) {
     }
     return rc;
 }
-int HdcAsyncSend(HdcAsync *h) {
+int HdcAsyncSend(HdcAsync *h)
+{
     auto *s = HdcState(h);
     if (!s) {
         return -EINVAL;
@@ -542,7 +576,8 @@ int HdcAsyncSend(HdcAsync *h) {
     return 0;
 }
 int HdcTimerInit(HdcLoop *l, HdcTimer *h) { return HdcInit(l, h, HDC_IO_TIMER); }
-int HdcTimerStart(HdcTimer *h, HdcTimerCb cb, uint64_t timeout, uint64_t repeat) {
+int HdcTimerStart(HdcTimer *h, HdcTimerCb cb, uint64_t timeout, uint64_t repeat)
+{
     auto *s = HdcState(h);
     if (!s || s->closing || !cb) {
         return -EINVAL;
@@ -553,7 +588,8 @@ int HdcTimerStart(HdcTimer *h, HdcTimerCb cb, uint64_t timeout, uint64_t repeat)
     HdcSetActive(s, true);
     return 0;
 }
-int HdcTimerStop(HdcTimer *h) {
+int HdcTimerStop(HdcTimer *h)
+{
     auto *s = HdcState(h);
     if (!s) {
         return -EINVAL;
@@ -562,7 +598,8 @@ int HdcTimerStop(HdcTimer *h) {
     return 0;
 }
 int HdcIdleInit(HdcLoop *l, HdcIdle *h) { return HdcInit(l, h, HDC_IO_IDLE); }
-int HdcIdleStart(HdcIdle *h, HdcIdleCb cb) {
+int HdcIdleStart(HdcIdle *h, HdcIdleCb cb)
+{
     auto *s = HdcState(h);
     if (!s || s->closing) {
         return -EINVAL;
@@ -571,7 +608,8 @@ int HdcIdleStart(HdcIdle *h, HdcIdleCb cb) {
     HdcSetActive(s, true);
     return 0;
 }
-int HdcPollInitSocket(HdcLoop *l, HdcPoll *h, int fd) {
+int HdcPollInitSocket(HdcLoop *l, HdcPoll *h, int fd)
+{
     if (fd < 0 || fcntl(fd, F_GETFD) < 0) {
         return -EBADF;
     }
@@ -590,7 +628,8 @@ int HdcPollInitSocket(HdcLoop *l, HdcPoll *h, int fd) {
     }
     return rc;
 }
-int HdcPollStart(HdcPoll *h, int events, HdcPollCb cb) {
+int HdcPollStart(HdcPoll *h, int events, HdcPollCb cb)
+{
     auto *s = HdcState(h);
     if (!s || s->closing || s->fd < 0) {
         return -EINVAL;
@@ -600,7 +639,8 @@ int HdcPollStart(HdcPoll *h, int events, HdcPollCb cb) {
     HdcSetActive(s, true);
     return 0;
 }
-int HdcPollStop(HdcPoll *h) {
+int HdcPollStop(HdcPoll *h)
+{
     auto *s = HdcState(h);
     if (!s) {
         return -EINVAL;
@@ -608,7 +648,8 @@ int HdcPollStop(HdcPoll *h) {
     HdcSetActive(s, false);
     return 0;
 }
-int HdcQueueWork(HdcLoop *l, HdcWorkRequest *r, HdcWorkCb work, HdcAfterWorkCb cb) {
+int HdcQueueWork(HdcLoop *l, HdcWorkRequest *r, HdcWorkCb work, HdcAfterWorkCb cb)
+{
     if (!r || !work) {
         return -EINVAL;
     }
@@ -623,7 +664,8 @@ int HdcQueueWork(HdcLoop *l, HdcWorkRequest *r, HdcWorkCb work, HdcAfterWorkCb c
         },
         [=] { *cancelled = true; });
 }
-int HdcCancel(HdcWorkRequest *r) {
+int HdcCancel(HdcWorkRequest *r)
+{
     auto *s = r ? HdcState(r->loop) : nullptr;
     if (!s) {
         return -EINVAL;
@@ -645,7 +687,8 @@ int HdcTcpOpen(HdcTcp *h, int fd) { return HdcOpen(h, fd, true); }
 int HdcPipeInit(HdcLoop *l, HdcPipe *h, int ipc) { return ipc ? -ENOTSUP : HdcInit(l, h, HDC_IO_NAMED_PIPE); }
 int HdcPipeOpen(HdcPipe *h, int fd) { return HdcOpen(h, fd, true); }
 namespace {
-int HdcBind(HdcHandle *h, const sockaddr *addr, bool reuse, int type) {
+int HdcBind(HdcHandle *h, const sockaddr *addr, bool reuse, int type)
+{
     auto *s = HdcState(h);
     if (!s || s->closing || !addr) {
         return -EINVAL;
@@ -672,7 +715,8 @@ int HdcBind(HdcHandle *h, const sockaddr *addr, bool reuse, int type) {
 }
 } // namespace
 int HdcTcpBind(HdcTcp *h, const sockaddr *addr, unsigned) { return HdcBind(h, addr, true, SOCK_STREAM); }
-int HdcTcpGetsockname(const HdcTcp *h, sockaddr *addr, int *len) {
+int HdcTcpGetsockname(const HdcTcp *h, sockaddr *addr, int *len)
+{
     auto *s = HdcState(h);
     if (!s || !len) {
         return -EINVAL;
@@ -682,7 +726,8 @@ int HdcTcpGetsockname(const HdcTcp *h, sockaddr *addr, int *len) {
     *len = n;
     return rc;
 }
-int HdcTcpKeepalive(HdcTcp *h, int enabled, unsigned delay) {
+int HdcTcpKeepalive(HdcTcp *h, int enabled, unsigned delay)
+{
     auto *s = HdcState(h);
     if (!s) {
         return -EINVAL;
@@ -699,7 +744,8 @@ int HdcTcpKeepalive(HdcTcp *h, int enabled, unsigned delay) {
 #endif
     return 0;
 }
-int HdcListen(HdcStream *h, int backlog, HdcConnectionCb cb) {
+int HdcListen(HdcStream *h, int backlog, HdcConnectionCb cb)
+{
     auto *s = HdcState(h);
     if (!s || !cb) {
         return -EINVAL;
@@ -711,7 +757,8 @@ int HdcListen(HdcStream *h, int backlog, HdcConnectionCb cb) {
     HdcSetActive(s, true);
     return 0;
 }
-int HdcAccept(HdcStream *server, HdcStream *client) {
+int HdcAccept(HdcStream *server, HdcStream *client)
+{
     auto *s = HdcState(server);
     if (!s) {
         return -EINVAL;
@@ -726,7 +773,8 @@ int HdcAccept(HdcStream *server, HdcStream *client) {
     }
     return rc;
 }
-int HdcReadStart(HdcStream *h, HdcAllocCb alloc, HdcReadCb cb) {
+int HdcReadStart(HdcStream *h, HdcAllocCb alloc, HdcReadCb cb)
+{
     auto *s = HdcState(h);
     if (!s || s->closing || s->fd < 0 || !alloc || !cb) {
         return -EINVAL;
@@ -736,7 +784,8 @@ int HdcReadStart(HdcStream *h, HdcAllocCb alloc, HdcReadCb cb) {
     HdcSetActive(s, true);
     return 0;
 }
-int HdcWrite(HdcWriteRequest *r, HdcStream *h, const HdcBuffer *bufs, unsigned count, HdcWriteCb cb) {
+int HdcWrite(HdcWriteRequest *r, HdcStream *h, const HdcBuffer *bufs, unsigned count, HdcWriteCb cb)
+{
     auto *s = HdcState(h);
     if (!r || !s || s->closing || s->fd < 0 || !bufs || !count) {
         return -EINVAL;
@@ -757,19 +806,23 @@ int HdcWrite(HdcWriteRequest *r, HdcStream *h, const HdcBuffer *bufs, unsigned c
     HdcWake(h->loop);
     return 0;
 }
-size_t HdcStreamGetWriteQueueSize(const HdcStream *h) {
+size_t HdcStreamGetWriteQueueSize(const HdcStream *h)
+{
     auto *s = HdcState(h);
     return s ? s->writeBytes : 0;
 }
-int HdcIsWritable(const HdcStream *h) {
+int HdcIsWritable(const HdcStream *h)
+{
     auto *s = HdcState(h);
     return s && !s->closing && s->fd >= 0;
 }
 int HdcUdpInit(HdcLoop *l, HdcUdp *h) { return HdcInit(l, h, HDC_IO_UDP); }
-int HdcUdpBind(HdcUdp *h, const sockaddr *addr, unsigned flags) {
+int HdcUdpBind(HdcUdp *h, const sockaddr *addr, unsigned flags)
+{
     return HdcBind(h, addr, flags & HDC_IO_UDP_REUSEADDR, SOCK_DGRAM);
 }
-int HdcUdpRecvStart(HdcUdp *h, HdcAllocCb alloc, HdcUdpRecvCb cb) {
+int HdcUdpRecvStart(HdcUdp *h, HdcAllocCb alloc, HdcUdpRecvCb cb)
+{
     auto *s = HdcState(h);
     if (!s || s->closing || s->fd < 0) {
         return -EINVAL;
@@ -779,7 +832,8 @@ int HdcUdpRecvStart(HdcUdp *h, HdcAllocCb alloc, HdcUdpRecvCb cb) {
     HdcSetActive(s, true);
     return 0;
 }
-int HdcUdpRecvStop(HdcUdp *h) {
+int HdcUdpRecvStop(HdcUdp *h)
+{
     auto *s = HdcState(h);
     if (!s) {
         return -EINVAL;
@@ -789,7 +843,8 @@ int HdcUdpRecvStop(HdcUdp *h) {
     return 0;
 }
 int HdcUdpSend(HdcUdpSendRequest *r, HdcUdp *h, const HdcBuffer *bufs, unsigned count, const sockaddr *addr,
-               HdcUdpSendCb cb) {
+               HdcUdpSendCb cb)
+{
     auto *s = HdcState(h);
     if (!r || !s || s->closing || !addr || !bufs || !count) {
         return -EINVAL;
@@ -821,7 +876,8 @@ int HdcUdpSend(HdcUdpSendRequest *r, HdcUdp *h, const HdcBuffer *bufs, unsigned 
     HdcWake(h->loop);
     return 0;
 }
-int HdcFileno(const HdcHandle *h, int *fd) {
+int HdcFileno(const HdcHandle *h, int *fd)
+{
     auto *s = HdcState(h);
     if (!s || !fd || s->fd < 0) {
         return -EBADF;
@@ -830,7 +886,8 @@ int HdcFileno(const HdcHandle *h, int *fd) {
     return 0;
 }
 namespace {
-int HdcSocketBuffer(HdcHandle *h, int *size, int option) {
+int HdcSocketBuffer(HdcHandle *h, int *size, int option)
+{
     auto *s = HdcState(h);
     if (!s || !size) {
         return -EINVAL;
@@ -852,7 +909,8 @@ struct HdcDirectory {
     size_t next = 0;
 };
 int HdcFsSubmit(HdcLoop *loop, HdcFsRequest *request, int type, HdcFsCb cb,
-                std::function<ssize_t(HdcFsRequest *)> operation) {
+                std::function<ssize_t(HdcFsRequest *)> operation)
+{
     if (cb && (!loop || !request)) {
         return -EINVAL;
     }
@@ -860,21 +918,22 @@ int HdcFsSubmit(HdcLoop *loop, HdcFsRequest *request, int type, HdcFsCb cb,
     auto *r = request ? request : &local;
     r->loop = loop;
     r->result = 0;
-    r->fs_type = type;
+    r->fsType = type;
     r->ptr = nullptr;
     if (!cb) {
         r->result = operation(r);
         return static_cast<int>(r->result);
     }
-    int rc = HdcSubmit(
-        loop, r, [=] { r->result = operation(r); }, [=] { cb(r); }, [=] { r->result = -ECANCELED; });
+    int rc = HdcSubmit(loop, r, [r, operation] { r->result = operation(r); }, [r, cb] { cb(r); },
+                       [r] { r->result = -ECANCELED; });
     if (rc) {
         r->result = rc;
     }
     return rc;
 }
 ssize_t HdcFsResult(ssize_t result) { return result < 0 ? -errno : result; }
-void HdcCopyStat(HdcStat &to, const struct stat &from) {
+void HdcCopyStat(HdcStat &to, const struct stat &from)
+{
     to.st_dev = from.st_dev;
     to.st_mode = from.st_mode;
     to.st_nlink = from.st_nlink;
@@ -884,26 +943,29 @@ void HdcCopyStat(HdcStat &to, const struct stat &from) {
     to.st_ino = from.st_ino;
     to.st_size = from.st_size;
     to.st_blksize = from.st_blksize;
-    to.st_blocks = from.st_blocks;
+    to.stBlocks = from.st_blocks;
     to.st_atim = from.st_atim;
     to.st_mtim = from.st_mtim;
     to.st_ctim = from.st_ctim;
-    to.st_birthtim = {};
+    to.stBirthtim = {};
 }
-ssize_t HdcFsIo(int fd, const std::vector<HdcBuffer> &buffers, int64_t offset, bool writing) {
+// One positioned/plain read-or-write step shared by HdcFsIo's EINTR retry loop.
+ssize_t HdcFsOp(int fd, char *base, size_t len, int64_t offset, ssize_t total, bool writing)
+{
+    if (writing) {
+        return offset < 0 ? write(fd, base, len) : pwrite(fd, base, len, offset + total);
+    }
+    return offset < 0 ? read(fd, base, len) : pread(fd, base, len, offset + total);
+}
+ssize_t HdcFsIo(int fd, const std::vector<HdcBuffer> &buffers, int64_t offset, bool writing)
+{
     ssize_t total = 0;
     for (const auto &buf : buffers) {
         size_t done = 0;
         while (done < buf.len) {
             ssize_t n;
             do {
-                if (writing) {
-                    n = offset < 0 ? write(fd, buf.base + done, buf.len - done)
-                                   : pwrite(fd, buf.base + done, buf.len - done, offset + total);
-                } else {
-                    n = offset < 0 ? read(fd, buf.base + done, buf.len - done)
-                                   : pread(fd, buf.base + done, buf.len - done, offset + total);
-                }
+                n = HdcFsOp(fd, buf.base + done, buf.len - done, offset, total, writing);
             } while (n < 0 && errno == EINTR);
             if (n < 0) {
                 return total ? total : -errno;
@@ -923,7 +985,8 @@ ssize_t HdcFsIo(int fd, const std::vector<HdcBuffer> &buffers, int64_t offset, b
     return total;
 }
 } // namespace
-int HdcFsOpen(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, int mode, HdcFsCb cb) {
+int HdcFsOpen(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, int mode, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
@@ -936,11 +999,13 @@ int HdcFsOpen(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, int mode
         return HdcFsResult(fd);
     });
 }
-int HdcFsClose(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb) {
+int HdcFsClose(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb)
+{
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(close(fd)); });
 }
 int HdcFsRead(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsigned count, int64_t offset,
-              HdcFsCb cb) {
+              HdcFsCb cb)
+{
     if (!bufs || !count) {
         return -EINVAL;
     }
@@ -949,7 +1014,8 @@ int HdcFsRead(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsign
                        [=](HdcFsRequest *) { return HdcFsIo(fd, v, offset, false); });
 }
 int HdcFsWrite(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsigned count, int64_t offset,
-               HdcFsCb cb) {
+               HdcFsCb cb)
+{
     if (!bufs || !count) {
         return -EINVAL;
     }
@@ -957,7 +1023,8 @@ int HdcFsWrite(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsig
     return HdcFsSubmit(l, r, HDC_IO_FS_WRITE, cb,
                        [=](HdcFsRequest *) { return HdcFsIo(fd, v, offset, true); });
 }
-int HdcFsStat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb) {
+int HdcFsStat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
@@ -971,7 +1038,8 @@ int HdcFsStat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb) {
         return HdcFsResult(rc);
     });
 }
-int HdcFsLstat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb) {
+int HdcFsLstat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
@@ -985,7 +1053,8 @@ int HdcFsLstat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb) {
         return HdcFsResult(rc);
     });
 }
-int HdcFsFstat(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb) {
+int HdcFsFstat(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb)
+{
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *q) {
         struct stat st {};
         int rc = fstat(fd, &st);
@@ -995,63 +1064,74 @@ int HdcFsFstat(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb) {
         return HdcFsResult(rc);
     });
 }
-int HdcFsFsync(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb) {
+int HdcFsFsync(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb)
+{
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(fsync(fd)); });
 }
-int HdcFsFtruncate(HdcLoop *l, HdcFsRequest *r, int fd, int64_t length, HdcFsCb cb) {
+int HdcFsFtruncate(HdcLoop *l, HdcFsRequest *r, int fd, int64_t length, HdcFsCb cb)
+{
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(ftruncate(fd, length)); });
 }
-int HdcFsFutime(HdcLoop *l, HdcFsRequest *r, int fd, double atime, double mtime, HdcFsCb cb) {
+int HdcFsFutime(HdcLoop *l, HdcFsRequest *r, int fd, double atime, double mtime, HdcFsCb cb)
+{
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) {
         timespec times[2]{{time_t(atime), long((atime - time_t(atime)) * 1e9)},
                           {time_t(mtime), long((mtime - time_t(mtime)) * 1e9)}};
         return HdcFsResult(futimens(fd, times));
     });
 }
-int HdcFsAccess(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb) {
+int HdcFsAccess(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
     std::string p(path);
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(access(p.c_str(), mode)); });
 }
-int HdcFsChmod(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb) {
+int HdcFsChmod(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
     std::string p(path);
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(chmod(p.c_str(), mode)); });
 }
-int HdcFsChown(HdcLoop *l, HdcFsRequest *r, const char *path, unsigned uid, unsigned gid, HdcFsCb cb) {
+int HdcFsChown(HdcLoop *l, HdcFsRequest *r, const char *path, unsigned uid, unsigned gid, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
     std::string p(path);
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(chown(p.c_str(), uid, gid)); });
 }
-int HdcFsRename(HdcLoop *l, HdcFsRequest *r, const char *from, const char *to, HdcFsCb cb) {
+int HdcFsRename(HdcLoop *l, HdcFsRequest *r, const char *from, const char *to, HdcFsCb cb)
+{
     if (!from || !to) {
         return -EINVAL;
     }
-    std::string a(from), b(to);
+    std::string a(from);
+    std::string b(to);
     return HdcFsSubmit(l, r, 0, cb,
                        [=](HdcFsRequest *) { return HdcFsResult(rename(a.c_str(), b.c_str())); });
 }
-int HdcFsMkdir(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb) {
+int HdcFsMkdir(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
     std::string p(path);
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(mkdir(p.c_str(), mode)); });
 }
-int HdcFsRmdir(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb) {
+int HdcFsRmdir(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
     std::string p(path);
     return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(rmdir(p.c_str())); });
 }
-int HdcFsScandir(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, HdcFsCb cb) {
+int HdcFsScandir(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, HdcFsCb cb)
+{
     if (!path || flags) {
         return -EINVAL;
     }
@@ -1063,12 +1143,14 @@ int HdcFsScandir(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, HdcFs
         }
         auto result = std::make_unique<HdcDirectory>();
         int error = 0;
-        for (;;) {
+        bool reading = true;
+        while (reading) {
             errno = 0;
             auto *entry = readdir(dir);
             if (!entry) {
                 error = errno;
-                break;
+                reading = false;
+                continue;
             }
             if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) {
                 continue;
@@ -1079,7 +1161,8 @@ int HdcFsScandir(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, HdcFs
             std::string child = p + "/" + entry->d_name;
             if (lstat(child.c_str(), &st) < 0) {
                 error = errno;
-                break;
+                reading = false;
+                continue;
             }
             int type = S_ISREG(st.st_mode)   ? HDC_IO_DIRENT_FILE
                        : S_ISDIR(st.st_mode) ? HDC_IO_DIRENT_DIR
@@ -1097,8 +1180,9 @@ int HdcFsScandir(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, HdcFs
         return n;
     });
 }
-int HdcFsScandirNext(HdcFsRequest *r, HdcDirent *entry) {
-    if (!r || !entry || r->fs_type != HDC_IO_FS_SCANDIR) {
+int HdcFsScandirNext(HdcFsRequest *r, HdcDirent *entry)
+{
+    if (!r || !entry || r->fsType != HDC_IO_FS_SCANDIR) {
         return -EINVAL;
     }
     auto *dir = static_cast<HdcDirectory *>(r->ptr);
@@ -1106,11 +1190,17 @@ int HdcFsScandirNext(HdcFsRequest *r, HdcDirent *entry) {
         return HDC_IO_EOF;
     }
     auto &item = dir->entries[dir->next++];
-    entry->name = item.first.c_str();
+    // G.STD.04: copy the name into the caller-owned buffer instead of holding a
+    // pointer returned by std::string::c_str()
+    if (item.first.size() >= HDC_DIRENT_NAME_MAX) {
+        return -ENAMETOOLONG;
+    }
+    std::memcpy(entry->name, item.first.c_str(), item.first.size() + 1);
     entry->type = item.second;
     return 0;
 }
-int HdcFsStatfs(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb) {
+int HdcFsStatfs(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
+{
     if (!path) {
         return -EINVAL;
     }
@@ -1125,25 +1215,27 @@ int HdcFsStatfs(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb) {
         return 0;
     });
 }
-void HdcFsReqCleanup(HdcFsRequest *r) {
+void HdcFsReqCleanup(HdcFsRequest *r)
+{
     if (!r) {
         return;
     }
-    if (r->fs_type == HDC_IO_FS_SCANDIR) {
+    if (r->fsType == HDC_IO_FS_SCANDIR) {
         delete static_cast<HdcDirectory *>(r->ptr);
-    } else if (r->fs_type == HDC_IO_FS_STATFS) {
+    } else if (r->fsType == HDC_IO_FS_STATFS) {
         delete static_cast<HdcStatfs *>(r->ptr);
     }
     r->ptr = nullptr;
     // result/statbuf/loop/data must survive cleanup: original completion handlers
     // clean the request before interpreting the result or scheduling follow-up.
 }
-uint64_t HdcHrtime() {
+uint64_t HdcHrtime()
+{
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
-uint64_t HdcNow(const HdcLoop *) { return HdcHrtime() / 1000000; }
+uint64_t HdcNow(const HdcLoop *) { return HdcHrtime() / HDC_NS_PER_MS; }
 void HdcSleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 HdcThread HdcThreadSelf() { return pthread_self(); }
 int HdcRwlockInit(HdcRwlock *l) { return -pthread_rwlock_init(l, nullptr); }
@@ -1152,8 +1244,9 @@ void HdcRwlockRdlock(HdcRwlock *l) { pthread_rwlock_rdlock(l); }
 void HdcRwlockRdunlock(HdcRwlock *l) { pthread_rwlock_unlock(l); }
 void HdcRwlockWrlock(HdcRwlock *l) { pthread_rwlock_wrlock(l); }
 void HdcRwlockWrunlock(HdcRwlock *l) { pthread_rwlock_unlock(l); }
-int HdcIp4Addr(const char *ip, int port, sockaddr_in *addr) {
-    if (!ip || !addr || port < 0 || port > 65535) {
+int HdcIp4Addr(const char *ip, int port, sockaddr_in *addr)
+{
+    if (!ip || !addr || port < 0 || port > HDC_IP_PORT_MAX) {
         return -EINVAL;
     }
     *addr = {};
@@ -1161,8 +1254,9 @@ int HdcIp4Addr(const char *ip, int port, sockaddr_in *addr) {
     addr->sin_port = htons(port);
     return inet_pton(AF_INET, ip, &addr->sin_addr) == 1 ? 0 : -EINVAL;
 }
-int HdcIp6Addr(const char *ip, int port, sockaddr_in6 *addr) {
-    if (!ip || !addr || port < 0 || port > 65535) {
+int HdcIp6Addr(const char *ip, int port, sockaddr_in6 *addr)
+{
+    if (!ip || !addr || port < 0 || port > HDC_IP_PORT_MAX) {
         return -EINVAL;
     }
     *addr = {};
@@ -1170,7 +1264,8 @@ int HdcIp6Addr(const char *ip, int port, sockaddr_in6 *addr) {
     addr->sin6_port = htons(port);
     return inet_pton(AF_INET6, ip, &addr->sin6_addr) == 1 ? 0 : -EINVAL;
 }
-int HdcCwd(char *buf, size_t *size) {
+int HdcCwd(char *buf, size_t *size)
+{
     if (!buf || !size) {
         return -EINVAL;
     }
@@ -1180,7 +1275,8 @@ int HdcCwd(char *buf, size_t *size) {
     *size = strlen(buf);
     return 0;
 }
-int HdcExepath(char *buf, size_t *size) {
+int HdcExepath(char *buf, size_t *size)
+{
     if (!buf || !size || !*size) {
         return -EINVAL;
     }
@@ -1195,7 +1291,8 @@ int HdcExepath(char *buf, size_t *size) {
     *size = n;
     return 0;
 }
-int HdcOsTmpdir(char *buf, size_t *size) {
+int HdcOsTmpdir(char *buf, size_t *size)
+{
     if (!buf || !size) {
         return -EINVAL;
     }
@@ -1208,11 +1305,14 @@ int HdcOsTmpdir(char *buf, size_t *size) {
         *size = n + 1;
         return -ENOBUFS;
     }
-    memcpy(buf, tmp, n + 1);
+    if (memcpy_s(buf, *size, tmp, n + 1) != EOK) {
+        return -EINVAL;
+    }
     *size = n;
     return 0;
 }
-int HdcRandom(HdcLoop *, void *, void *buffer, size_t size, unsigned flags, void *callback) {
+int HdcRandom(HdcLoop *, void *, void *buffer, size_t size, unsigned flags, void *callback)
+{
     if ((!buffer && size) || flags || callback) {
         return -EINVAL;
     }
@@ -1237,9 +1337,13 @@ int HdcRandom(HdcLoop *, void *, void *buffer, size_t size, unsigned flags, void
     return error;
 }
 int HdcKill(int pid, int signal) { return HdcError(kill(pid, signal)); }
-char *HdcStrerrorR(int code, char *buf, size_t size) {
+char *HdcStrerrorR(int code, char *buf, size_t size)
+{
     if (buf && size) {
-        snprintf(buf, size, "%s", code == HDC_IO_EOF ? "end of stream" : strerror(code < 0 ? -code : code));
+        if (snprintf_s(buf, size, size - 1, "%s",
+                       code == HDC_IO_EOF ? "end of stream" : strerror(code < 0 ? -code : code)) < 0) {
+            buf[0] = '\0';
+        }
     }
     return buf;
 }

@@ -20,6 +20,9 @@
 
 namespace Hdc {
 
+// G.CNS.02: named file-mode constant instead of magic number
+constexpr mode_t FILE_MODE_RWX_RX_RX = 0755; // owner rwx, group/other r-x
+
 static bool FindCommandInject(const std::string& input)
 {
     static const std::string injectChars = "|;&$<>`\\!\n";
@@ -187,7 +190,7 @@ void HdcDaemonApp::PackageShell(bool installOrUninstall, const char *options, co
 {
     ++refCount;
     // asynccmd Other processes, no RunningProtect protection
-    chmod(package.c_str(), 0755);
+    chmod(package.c_str(), FILE_MODE_RWX_RX_RX);
     // the package-manager command line is OS-specific and comes from the adapter
     string doBuf = installOrUninstall ? Adapter::AppInstallCmd(options, package)
                                       : Adapter::AppUninstallCmd(options, package);

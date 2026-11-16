@@ -49,13 +49,12 @@ HdcSessionBase::HdcSessionBase(bool serverOrDaemonIn, size_t uvThreadSize) : loo
     ctxUSB = nullptr;
     wantRestart = false;
     threadSessionMain = HdcThreadSelf();
-
 }
 
 HdcSessionBase::~HdcSessionBase()
 {
 #ifndef FUZZ_TEST
-    Base::TryCloseHandle((HdcHandle *)&asyncMainLoop);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&asyncMainLoop));
 #endif
     HdcLoopClose(&loopMain);
     // clear base
@@ -86,13 +85,13 @@ bool HdcSessionBase::TryRemoveTask(HTaskInfo hTask)
 void HdcSessionBase::TaskClassDeleteRetry(HdcTimer *handle)
 {
     StartTraceScope("HdcSessionBase::BeginRemoveTask taskClassDeleteRetry");
-    HTaskInfo hTask = (HTaskInfo)handle->data;
+    HTaskInfo hTask = static_cast<HTaskInfo>(handle->data);
     if (hTask == nullptr) {
         WRITE_LOG(LOG_WARN, "TaskClassDeleteRetry hTask is null.");
-        Base::TryCloseHandle((HdcHandle *)handle, Base::CloseTimerCallback);
+        Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
         return;
     }
-    HdcSessionBase *thisClass = (HdcSessionBase *)hTask->ownerSessionClass;
+    HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hTask->ownerSessionClass);
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hTask->sessionId);
     if (hTask->isCleared == false) {
         hTask->isCleared = true;
@@ -119,7 +118,7 @@ void HdcSessionBase::TaskClassDeleteRetry(HdcTimer *handle)
     WRITE_LOG(LOG_WARN, "TaskDelay task remove finish, channelId:%u", hTask->channelId);
     delete hTask;
     thisClass->taskCount--;
-    Base::TryCloseHandle((HdcHandle *)handle, Base::CloseTimerCallback);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
 }
 
 // remove step1
@@ -184,7 +183,7 @@ void HdcSessionBase::ClearSessions()
     // no need to lock mapSession
     // broadcast free signal
     for (auto v : mapSession) {
-        HSession hSession = (HSession)v.second;
+        HSession hSession = v.second;
         if (!hSession->isDead) {
             FreeSession(hSession->sessionId);
         }
@@ -195,12 +194,12 @@ void HdcSessionBase::ReMainLoopForInstanceClear()
 {  // reloop
     StartTraceScope("HdcSessionBase::ReMainLoopForInstanceClear");
     auto clearSessionsForFinish = [](HdcIdle *handle) -> void {
-        HdcSessionBase *thisClass = (HdcSessionBase *)handle->data;
+        HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(handle->data);
         if (thisClass->sessionRef > 0) {
             return;
         }
         // all task has been free
-        HdcClose((HdcHandle *)handle, Base::CloseIdleCallback);
+        HdcClose(reinterpret_cast<HdcHandle *>(handle), Base::CloseIdleCallback);
         HdcStop(&thisClass->loopMain);
     };
     if (Base::IdleUvTask(&loopMain, this, clearSessionsForFinish)) {
@@ -265,8 +264,8 @@ HSession HdcSessionBase::QueryUSBDeviceRegister(void *pDev, uint8_t busIDIn, uin
 
 void HdcSessionBase::AsyncMainLoopTask(HdcIdle *handle)
 {
-    AsyncParam *param = (AsyncParam *)handle->data;
-    HdcSessionBase *thisClass = (HdcSessionBase *)param->thisClass;
+    AsyncParam *param = static_cast<AsyncParam *>(handle->data);
+    HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(param->thisClass);
     CALLSTAT_GUARD(thisClass->loopMainStatus, handle->loop, "HdcSessionBase::AsyncMainLoopTask");
     switch (param->method) {
         case ASYNC_FREE_SESSION:
@@ -280,22 +279,22 @@ void HdcSessionBase::AsyncMainLoopTask(HdcIdle *handle)
             break;
     }
     if (param->data) {
-        delete[]((uint8_t *)param->data);
+        delete[] static_cast<uint8_t *>(param->data);
     }
     delete param;
     param = nullptr;
-    Base::TryCloseHandle((HdcHandle *)handle, Base::CloseIdleCallback);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(handle), Base::CloseIdleCallback);
 }
 
 void HdcSessionBase::MainAsyncCallback(HdcAsync *handle)
 {
-    HdcSessionBase *thisClass = (HdcSessionBase *)handle->data;
+    HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(handle->data);
     CALLSTAT_GUARD(thisClass->loopMainStatus, handle->loop, "HdcSessionBase::MainAsyncCallback");
     list<void *>::iterator i;
     list<void *> &lst = thisClass->lstMainThreadOP;
     HdcRwlockWrlock(&thisClass->mainAsync);
     for (i = lst.begin(); i != lst.end();) {
-        AsyncParam *param = (AsyncParam *)*i;
+        AsyncParam *param = static_cast<AsyncParam *>(*i);
         Base::IdleUvTask(&thisClass->loopMain, param, AsyncMainLoopTask);
         i = lst.erase(i);
     }
@@ -313,14 +312,20 @@ void HdcSessionBase::PushAsyncMessage(const uint32_t sessionId, const uint8_t me
     param->thisClass = this;
     param->method = method;
     if (dataSize > 0) {
+        // G.MEM.01: validate allocation size before new
+        if (dataSize > static_cast<int>(HDC_BUF_MAX_BYTES)) {
+            WRITE_LOG(LOG_FATAL, "PushAsyncMessage invalid dataSize:%d", dataSize);
+            delete param;
+            return;
+        }
         param->dataSize = dataSize;
         param->data = new (std::nothrow) uint8_t[param->dataSize]();
         if (!param->data) {
             delete param;
             return;
         }
-        if (memcpy_s((uint8_t *)param->data, param->dataSize, data, dataSize)) {
-            delete[]((uint8_t *)param->data);
+        if (memcpy_s(static_cast<uint8_t *>(param->data), param->dataSize, data, dataSize)) {
+            delete[] static_cast<uint8_t *>(param->data);
             delete param;
             return;
         }
@@ -440,8 +445,8 @@ HSession HdcSessionBase::MallocSession(bool serverOrDaemon, const ConnType connT
     ++hSession->uvHandleRef;
     Base::CreateSocketPair(hSession->ctrlFd);
     size_t handleSize = sizeof(HdcPoll);
-    hSession->pollHandle[STREAM_WORK] = (HdcPoll *)malloc(handleSize);
-    hSession->pollHandle[STREAM_MAIN] = (HdcPoll *)malloc(handleSize);
+    hSession->pollHandle[STREAM_WORK] = static_cast<HdcPoll *>(malloc(handleSize));
+    hSession->pollHandle[STREAM_MAIN] = static_cast<HdcPoll *>(malloc(handleSize));
     HdcPoll *pollHandleMain = hSession->pollHandle[STREAM_MAIN];
     if (pollHandleMain == nullptr || hSession->pollHandle[STREAM_WORK] == nullptr) {
         WRITE_LOG(LOG_FATAL, "MallocSession malloc hSession->pollHandle failed");
@@ -511,7 +516,7 @@ void HdcSessionBase::FreeSessionByConnectType(HSession hSession)
         if (!hUART) {
             return;
         }
-        HdcUARTBase *uartBase = (HdcUARTBase *)hSession->classModule;
+        HdcUARTBase *uartBase = static_cast<HdcUARTBase *>(hSession->classModule);
         // tell uart session will be free
         uartBase->StopSession(hSession);
         delete hSession->hUART;
@@ -547,7 +552,7 @@ void HdcSessionBase::FreeSessionFinally(HdcIdle *handle)
     HdcAuth::FreeKey(!hSession->serverOrDaemon, hSession->listKey);
     handle->data = nullptr;
     delete hSession;
-    Base::TryCloseHandle((const HdcHandle *)handle, Base::CloseIdleCallback);
+    Base::TryCloseHandle(reinterpret_cast<const HdcHandle *>(handle), Base::CloseIdleCallback);
     --thisClass->sessionRef;
 }
 
@@ -555,9 +560,9 @@ void HdcSessionBase::FreeSessionFinally(HdcIdle *handle)
 void HdcSessionBase::FreeSessionContinue(HSession hSession)
 {
     auto closeSessionTCPHandle = [](HdcHandle *handle) -> void {
-        HSession hSession = (HSession)handle->data;
+        HSession hSession = static_cast<HSession>(handle->data);
         --hSession->uvHandleRef;
-        Base::TryCloseHandle((HdcHandle *)handle);
+        Base::TryCloseHandle(handle);
         if (handle == reinterpret_cast<HdcHandle *>(hSession->pollHandle[STREAM_MAIN])) {
             WRITE_LOG(LOG_INFO, "closeSessionTCPHandle CloseSocketPair ctrlFd, sid:%s",
                 Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
@@ -569,7 +574,7 @@ void HdcSessionBase::FreeSessionContinue(HSession hSession)
         // Turn off TCP to prevent continuing writing
         WRITE_LOG(LOG_INFO, "FreeSessionContinue start close hWorkTCP, sid:%s",
             Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
-        Base::TryCloseHandle((HdcHandle *)&hSession->hWorkTCP, true, closeSessionTCPHandle);
+        Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&hSession->hWorkTCP), true, closeSessionTCPHandle);
         Base::CloseFd(hSession->dataFd[STREAM_WORK]);
     }
     hSession->availTailIndex = 0;
@@ -577,8 +582,8 @@ void HdcSessionBase::FreeSessionContinue(HSession hSession)
         delete[] hSession->ioBuf;
         hSession->ioBuf = nullptr;
     }
-    Base::TryCloseHandle((HdcHandle *)hSession->pollHandle[STREAM_MAIN], true, closeSessionTCPHandle);
-    Base::TryCloseHandle((HdcHandle *)&hSession->dataPipe[STREAM_MAIN], true, closeSessionTCPHandle);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(hSession->pollHandle[STREAM_MAIN]), true, closeSessionTCPHandle);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&hSession->dataPipe[STREAM_MAIN]), true, closeSessionTCPHandle);
     FreeSessionByConnectType(hSession);
     // finish
     Base::IdleUvTask(&loopMain, hSession, FreeSessionFinally);
@@ -592,9 +597,9 @@ void HdcSessionBase::FreeSessionContinue(HSession hSession)
 void HdcSessionBase::FreeSessionOpeate(HdcTimer *handle)
 {
     StartTraceScope("HdcSessionBase::FreeSessionOpeate");
-    HSession hSession = (HSession)handle->data;
+    HSession hSession = static_cast<HSession>(handle->data);
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
-    HdcSessionBase *thisClass = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hSession->classInstance);
     if (hSession->ref > 0) {
         WRITE_LOG(LOG_WARN, "FreeSessionOpeate sid:%s ref:%u > 0", sessionIdMaskStr.c_str(), uint32_t(hSession->ref));
         return;
@@ -606,22 +611,22 @@ void HdcSessionBase::FreeSessionOpeate(HdcTimer *handle)
         Base::SendToPollFd(hSession->ctrlFd[STREAM_MAIN], ctrl.data(), ctrl.size());
         WRITE_LOG(LOG_INFO, "FreeSessionOpeate, send workthread for free. sessionId:%s", sessionIdMaskStr.c_str());
         auto callbackCheckFreeSessionContinue = [](HdcTimer *handle) -> void {
-            HSession hSession = (HSession)handle->data;
-            HdcSessionBase *thisClass = (HdcSessionBase *)hSession->classInstance;
+            HSession hSession = static_cast<HSession>(handle->data);
+            HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hSession->classInstance);
             if (!hSession->childCleared.load()) {
                 WRITE_LOG(LOG_INFO, "FreeSessionOpeate childCleared:%d sessionId:%s",
                     static_cast<int>(hSession->childCleared.load()),
                     Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
                 return;
             }
-            Base::TryCloseHandle((HdcHandle *)handle, Base::CloseTimerCallback);
+            Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
             thisClass->FreeSessionContinue(hSession);
         };
         Base::TimerUvTask(&thisClass->loopMain, hSession, callbackCheckFreeSessionContinue);
     } else {
         thisClass->FreeSessionContinue(hSession);
     }
-    Base::TryCloseHandle((HdcHandle *)handle, Base::CloseTimerCallback);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
 }
 
 void HdcSessionBase::FreeSession(const uint32_t sessionId)
@@ -808,21 +813,10 @@ static void PrintDefaultInfo(HSession hSession)
     printCount.fetch_sub(1);
 }
 
-int HdcSessionBase::SendByProtocol(HSession hSession, uint8_t *bufPtr, const int bufLen, bool echo)
+// Writes one protocol frame over the session's live connection; consumes bufPtr.
+int HdcSessionBase::SendByConnType(HSession hSession, uint8_t *bufPtr, const int bufLen, bool echo)
 {
-    StartTraceScope("HdcSessionBase::SendByProtocol");
-    if (hSession->isDead) {
-        delete[] bufPtr;
-        WRITE_LOG(LOG_WARN, "SendByProtocol session dead error");
-        return ERR_SESSION_NOFOUND;
-    }
     int ret = ERR_GENERIC;
-    if (hSession->classModule == nullptr) {
-        delete[] bufPtr;
-        WRITE_LOG(LOG_FATAL, "SendByProtocol classModule is null, sid:%s",
-            Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
-        return ERR_SESSION_NOFOUND;
-    }
     switch (hSession->connType) {
         case CONN_TCP: {
 #ifdef HDC_SUPPORT_TCP
@@ -860,6 +854,23 @@ int HdcSessionBase::SendByProtocol(HSession hSession, uint8_t *bufPtr, const int
             break;
     }
     return ret;
+}
+
+int HdcSessionBase::SendByProtocol(HSession hSession, uint8_t *bufPtr, const int bufLen, bool echo)
+{
+    StartTraceScope("HdcSessionBase::SendByProtocol");
+    if (hSession->isDead) {
+        delete[] bufPtr;
+        WRITE_LOG(LOG_WARN, "SendByProtocol session dead error");
+        return ERR_SESSION_NOFOUND;
+    }
+    if (hSession->classModule == nullptr) {
+        delete[] bufPtr;
+        WRITE_LOG(LOG_FATAL, "SendByProtocol classModule is null, sid:%s",
+            Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
+        return ERR_SESSION_NOFOUND;
+    }
+    return SendByConnType(hSession, bufPtr, bufLen, echo);
 }
 
 int HdcSessionBase::Send(const uint32_t sessionId, const uint32_t channelId, const uint16_t commandFlag,
@@ -999,7 +1010,7 @@ int HdcSessionBase::OnRead(HSession hSession, uint8_t *bufPtr, const int bufLen)
 // Returns <0 error;> 0 receives the number of bytes; 0 untreated
 int HdcSessionBase::FetchIOBuf(HSession hSession, uint8_t *ioBuf, int read)
 {
-    HdcSessionBase *ptrConnect = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *ptrConnect = static_cast<HdcSessionBase *>(hSession->classInstance);
     int indexBuf = 0;
     int childRet = 0;
     StartTraceScope("HdcSessionBase::FetchIOBuf");
@@ -1073,50 +1084,51 @@ void HdcSessionBase::AllocCallback(HdcHandle *handle, size_t sizeWanted, HdcBuff
 {
     HSession context = (HSession)handle->data;
     Base::ReallocBuf(&context->ioBuf, &context->bufSize, HDC_SOCKETPAIR_SIZE);
-    buf->base = (char *)context->ioBuf + context->availTailIndex;
+    buf->base = reinterpret_cast<char *>(context->ioBuf) + context->availTailIndex;
     int size = context->bufSize - context->availTailIndex;
     buf->len = std::min(size, static_cast<int>(sizeWanted));
 }
 
 void HdcSessionBase::FinishWriteSessionTCP(HdcWriteRequest *req, int status)
 {
-    HSession hSession = (HSession)req->handle->data;
+    HSession hSession = static_cast<HSession>(req->handle->data);
     --hSession->ref;
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
-    HdcSessionBase *thisClass = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hSession->classInstance);
     if (status < 0) {
         WRITE_LOG(LOG_WARN, "FinishWriteSessionTCP status:%d sessionId:%s isDead:%d ref:%u",
             status, sessionIdMaskStr.c_str(), static_cast<int>(hSession->isDead.load()), uint32_t(hSession->ref));
-        Base::TryCloseHandle((HdcHandle *)req->handle);
+        Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(req->handle));
         if (!hSession->isDead && !hSession->ref) {
             WRITE_LOG(LOG_INFO, "FinishWriteSessionTCP freesession:%s", sessionIdMaskStr.c_str());
             thisClass->FreeSession(hSession->sessionId);
         }
     }
-    delete[]((uint8_t *)req->data);
+    delete[] static_cast<uint8_t *>(req->data);
     delete req;
 }
 
 bool HdcSessionBase::DispatchSessionThreadCommand(const uint8_t *baseBuf, const int bytesIO)
 {
-    bool ret = true;
-    uint8_t flag = *const_cast<uint8_t *>(baseBuf);
-
-    // daemon_lite: HDC_LITE_TRIM — SP_JDWP_NEWFD/SP_ARK_NEWFD dispatch removed with the JDWP module
-    switch (flag) {
-        default:
-            WRITE_LOG(LOG_WARN, "Not support session command");
-            break;
-    }
-    return ret;
+    // daemon_lite: HDC_LITE_TRIM — SP_JDWP_NEWFD/SP_ARK_NEWFD dispatch removed with the JDWP module;
+    // no session-thread commands remain, so a switch with a single default branch is not needed
+    (void)baseBuf;
+    (void)bytesIO;
+    WRITE_LOG(LOG_WARN, "Not support session command");
+    return true;
 }
 
 void HdcSessionBase::ReadCtrlFromSession(HdcPoll *poll, int /* status */, int /* events */)
 {
-    HSession hSession = (HSession)poll->data;
+    HSession hSession = static_cast<HSession>(poll->data);
     CALLSTAT_GUARD(hSession->childLoopStatus, poll->loop, "HdcSessionBase::ReadCtrlFromSession");
-    HdcSessionBase *hSessionBase = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
     const int size = Base::GetMaxBufSizeStable();
+    // G.MEM.01: validate allocation size before new
+    if (size <= 0 || size > static_cast<int>(HDC_BUF_MAX_BYTES)) {
+        WRITE_LOG(LOG_FATAL, "ReadCtrlFromSession invalid buffer size:%d", size);
+        return;
+    }
     char *buf = reinterpret_cast<char *>(new uint8_t[size]());
     ssize_t nread = Base::ReadFromFd(hSession->ctrlFd[STREAM_MAIN], buf, size);
     while (true) {
@@ -1174,7 +1186,7 @@ void HdcSessionBase::WorkThreadInitSession(HSession hSession, SessionHandShake &
     handshake.authType = AUTH_NONE;
     // told daemon, we support RSA_3072_SHA512 auth
     Base::TlvAppend(handshake.buf, TAG_AUTH_TYPE, std::to_string(AuthVerifyType::RSA_3072_SHA512));
-    HdcSessionBase *hSessionBase = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
     hSessionBase->SetFeature(handshake, hSession->connType);
 }
 
@@ -1185,7 +1197,7 @@ bool HdcSessionBase::WorkThreadStartSession(HSession hSession)
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
     if (hSession->connType == CONN_TCP) {
 #ifdef HDC_SUPPORT_TCP
-        HdcTCPBase *pTCPBase = (HdcTCPBase *)hSession->classModule;
+        HdcTCPBase *pTCPBase = static_cast<HdcTCPBase *>(hSession->classModule);
         hSession->hChildWorkTCP.data = hSession;
         if (HdcTcpInit(&hSession->childLoop, &hSession->hChildWorkTCP) < 0) {
             WRITE_LOG(LOG_FATAL, "WorkThreadStartSession HdcTcpInit failed sid:%s", sessionIdMaskStr.c_str());
@@ -1200,18 +1212,18 @@ bool HdcSessionBase::WorkThreadStartSession(HSession hSession)
                 hSession->fdChildWorkTCP, buf, sessionIdMaskStr.c_str());
             return false;
         }
-        Base::SetTcpOptions((HdcTcp *)&hSession->hChildWorkTCP);
-        HdcReadStart((HdcStream *)&hSession->hChildWorkTCP, AllocCallback, pTCPBase->ReadStream);
+        Base::SetTcpOptions(&hSession->hChildWorkTCP);
+        HdcReadStart(reinterpret_cast<HdcStream *>(&hSession->hChildWorkTCP), AllocCallback, pTCPBase->ReadStream);
         regOK = true;
 #endif
 #ifdef HDC_SUPPORT_UART
     } else if (hSession->connType == CONN_SERIAL) { // UART
-        HdcUARTBase *pUARTBase = (HdcUARTBase *)hSession->classModule;
+        HdcUARTBase *pUARTBase = static_cast<HdcUARTBase *>(hSession->classModule);
         WRITE_LOG(LOG_INFO, "UART ReadyForWorkThread sid:%s", sessionIdMaskStr.c_str());
         regOK = pUARTBase->ReadyForWorkThread(hSession);
 #endif
     } else {  // USB
-        HdcUSBBase *pUSBBase = (HdcUSBBase *)hSession->classModule;
+        HdcUSBBase *pUSBBase = static_cast<HdcUSBBase *>(hSession->classModule);
         WRITE_LOG(LOG_INFO, "USB ReadyForWorkThread sid:%s", sessionIdMaskStr.c_str());
         regOK = pUSBBase->ReadyForWorkThread(hSession);
     }
@@ -1268,12 +1280,12 @@ bool HdcSessionBase::DispatchMainThreadCommand(HSession hSession, const CtrlStru
         }
         case SP_STOP_SESSION: {
             WRITE_LOG(LOG_WARN, "Dispatch MainThreadCommand STOP_SESSION sessionId:%s", sessionIdMaskStr.c_str());
-            HdcSessionBase *hSessionBase = (HdcSessionBase *)hSession->classInstance;
+            HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
             hSessionBase->StopHeartbeatWork(hSession);
             auto closeSessionChildThreadTCPHandle = [](HdcHandle *handle) -> void {
-                HSession hSession = (HSession)handle->data;
-                Base::TryCloseHandle((HdcHandle *)handle);
-                if (handle == (HdcHandle *)hSession->pollHandle[STREAM_WORK]) {
+                HSession hSession = static_cast<HSession>(handle->data);
+                Base::TryCloseHandle(handle);
+                if (handle == reinterpret_cast<HdcHandle *>(hSession->pollHandle[STREAM_WORK])) {
                     free(hSession->pollHandle[STREAM_WORK]);
                 }
                 if (--hSession->uvChildRef == 0) {
@@ -1288,11 +1300,12 @@ bool HdcSessionBase::DispatchMainThreadCommand(HSession hSession, const CtrlStru
                 ++hSession->uvChildRef;
                 WRITE_LOG(LOG_INFO, "Dispatch MainThreadCommand try close hChildWorkTCP, sid:%s",
                     sessionIdMaskStr.c_str());
-                Base::TryCloseHandle((HdcHandle *)&hSession->hChildWorkTCP, true, closeSessionChildThreadTCPHandle);
+                Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&hSession->hChildWorkTCP), true,
+                                     closeSessionChildThreadTCPHandle);
             }
-            Base::TryCloseHandle((HdcHandle *)hSession->pollHandle[STREAM_WORK], true,
+            Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(hSession->pollHandle[STREAM_WORK]), true,
                                  closeSessionChildThreadTCPHandle);
-            Base::TryCloseHandle((HdcHandle *)&hSession->dataPipe[STREAM_WORK], true,
+            Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&hSession->dataPipe[STREAM_WORK]), true,
                                  closeSessionChildThreadTCPHandle);
             break;
         }
@@ -1321,12 +1334,17 @@ bool HdcSessionBase::DispatchMainThreadCommand(HSession hSession, const CtrlStru
 // Several bytes of control instructions, generally do not stick
 void HdcSessionBase::ReadCtrlFromMain(HdcPoll *poll, int /* status */, int /* events */)
 {
-    HSession hSession = (HSession)poll->data;
+    HSession hSession = static_cast<HSession>(poll->data);
     CALLSTAT_GUARD(hSession->childLoopStatus, poll->loop, "HdcSessionBase::ReadCtrlFromMain");
-    HdcSessionBase *hSessionBase = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
     int formatCommandSize = sizeof(CtrlStruct);
     int index = 0;
     const int size = Base::GetMaxBufSizeStable();
+    // G.MEM.01: validate allocation size before new
+    if (size <= 0 || size > static_cast<int>(HDC_BUF_MAX_BYTES)) {
+        WRITE_LOG(LOG_FATAL, "ReadCtrlFromMain invalid buffer size:%d", size);
+        return;
+    }
     char *buf = reinterpret_cast<char *>(new uint8_t[size]());
     ssize_t nread = Base::ReadFromFd(hSession->ctrlFd[STREAM_WORK], buf, size);
     while (true) {
@@ -1363,9 +1381,9 @@ void HdcSessionBase::ReChildLoopForSessionClear(HSession hSession)
     WRITE_LOG(LOG_INFO, "ReChildLoopForSessionClear sessionId:%s",
         Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
     auto clearTaskForSessionFinish = [](HdcTimer *handle) -> void {
-        HSession hSession = (HSession)handle->data;
+        HSession hSession = static_cast<HSession>(handle->data);
         hSession->clearTaskTimes++;
-        HdcSessionBase *thisClass = (HdcSessionBase *)hSession->classInstance;
+        HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hSession->classInstance);
         if (thisClass->taskCount && (hSession->clearTaskTimes < 50)) {    //50: 50 * 120ms = 6s
             return;
         }
@@ -1373,7 +1391,7 @@ void HdcSessionBase::ReChildLoopForSessionClear(HSession hSession)
             WRITE_LOG(LOG_FATAL, "ReChildLoopForSessionClear exited due to timeout of 6s");
         }
         // all task has been free
-        HdcClose((HdcHandle *)handle, Base::CloseTimerCallback);
+        HdcClose(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
         HdcStop(&hSession->childLoop);  // stop ReChildLoopForSessionClear pendding
     };
     Base::TimerUvTask(&hSession->childLoop, hSession, clearTaskForSessionFinish,
@@ -1397,7 +1415,7 @@ void HdcSessionBase::StopHeartbeatWork(HSession hSession)
 // send heartbeat msg
 void HdcSessionBase::SendHeartbeatMsg(HdcTimer *handle)
 {
-    HSession hSession = (HSession)handle->data;
+    HSession hSession = static_cast<HSession>(handle->data);
     if (!hSession->heartbeat.GetSupportHeartbeat()) {
         WRITE_LOG(LOG_INFO, "session %s not support heatbeat",
             Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
@@ -1419,7 +1437,7 @@ void HdcSessionBase::SendHeartbeatMsg(HdcTimer *handle)
     heartbeat.heartbeatCount = hSession->heartbeat.GetHeartbeatCount();
     hSession->heartbeat.AddHeartbeatCount();
     string s = SerialStruct::SerializeToString(heartbeat);
-    HdcSessionBase *thisClass = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hSession->classInstance);
     thisClass->Send(hSession->sessionId, 0, CMD_HEARTBEAT_MSG,
         reinterpret_cast<uint8_t *>(const_cast<char *>(s.c_str())), s.size());
 }
@@ -1437,8 +1455,8 @@ void HdcSessionBase::StartHeartbeatWork(HSession hSession)
 
 void HdcSessionBase::SessionWorkThread(HdcWorkRequest *arg)
 {
-    HSession hSession = (HSession)arg->data;
-    HdcSessionBase *thisClass = (HdcSessionBase *)hSession->classInstance;
+    HSession hSession = static_cast<HSession>(arg->data);
+    HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hSession->classInstance);
     hSession->hWorkChildThread = HdcThreadSelf();
 
     HdcPoll *pollHandle = hSession->pollHandle[STREAM_WORK];
@@ -1450,7 +1468,7 @@ void HdcSessionBase::SessionWorkThread(HdcWorkRequest *arg)
     }
     HdcPollStart(pollHandle, HDC_IO_READABLE, ReadCtrlFromMain);
     // start heartbeat rimer
-    HdcSessionBase *hSessionBase = (HdcSessionBase *)hSession->classInstance;
+    HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
     hSessionBase->StartHeartbeatWork(hSession);
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
     WRITE_LOG(LOG_INFO, "!!!Workthread run begin, sid:%s instance:%s", sessionIdMaskStr.c_str(),

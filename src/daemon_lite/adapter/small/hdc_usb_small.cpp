@@ -62,7 +62,7 @@ void HdcDaemonUSB::Stop()
     // Here only clean up the IO-related resources, session related resources clear reason to clean up the session
     // module
     modRunning = false;
-    Base::TryCloseHandle((HdcHandle *)&checkEP);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&checkEP));
     CloseEndpoint(&usbHandle);
     WRITE_LOG(LOG_DEBUG, "HdcDaemonUSB Stop free main session finish");
 }
@@ -114,13 +114,18 @@ int HdcDaemonUSB::Initial()
     }
     ctxRecv.thisClass = this;
     ctxRecv.bufSizeMax = Base::GetUsbffsBulkSize();
+    // G.MEM.01: validate allocation size before new
+    if (ctxRecv.bufSizeMax <= 0 || static_cast<uint32_t>(ctxRecv.bufSizeMax) > MAX_USBFFS_BULK) {
+        WRITE_LOG(LOG_FATAL, "Init invalid usb bulk size:%d", ctxRecv.bufSizeMax);
+        return ERR_BUF_ALLOC;
+    }
     ctxRecv.buf = new uint8_t[ctxRecv.bufSizeMax]();
     if (!ctxRecv.buf) {
         WRITE_LOG(LOG_FATAL, "Init alloc memory failed");
         return ERR_BUF_ALLOC;
     }
 
-    HdcDaemon *daemon = (HdcDaemon *)clsMainBase;
+    HdcDaemon *daemon = static_cast<HdcDaemon *>(clsMainBase);
     HdcTimerInit(&daemon->loopMain, &checkEP);
     checkEP.data = this;
     HdcTimerStart(&checkEP, WatchEPTimer, 0, TIME_BASE);
@@ -153,7 +158,9 @@ int HdcDaemonUSB::ConnectEPPoint(HUSB hUSB)
     int ret = ERR_GENERIC;
     struct UsbFunctionfsDescV2 descUsbFfs = {};
     FillUsbV2Head(descUsbFfs);
-    while (true) {
+    // linear init sequence with error exits; do-while(false) instead of a
+    // never-iterating while(true) whose trailing break is unconditional (G.OTH.01)
+    do {
         if (controlEp <= 0) {
             // After the control port sends the instruction, the device is initialized by the device to the HOST host,
             // which can be found for USB devices. Do not send initialization to the EP0 control port, the USB
@@ -196,8 +203,7 @@ int HdcDaemonUSB::ConnectEPPoint(HUSB hUSB)
 
         WRITE_LOG(LOG_INFO, "New bulk in\\out open bulkout:%d bulkin:%d", hUSB->bulkOut, hUSB->bulkIn);
         ret = RET_SUCCESS;
-        break;
-    }
+    } while (false);
     if (ret != RET_SUCCESS) {
         CloseEndpoint(hUSB, true);
     }
@@ -244,7 +250,8 @@ void HdcDaemonUSB::ResetOldSession(uint32_t sessionId, bool isSoftReset)
 int HdcDaemonUSB::AvailablePacket(uint8_t *ioBuf, int ioBytes, uint32_t *sessionId)
 {
     int ret = RET_SUCCESS;
-    while (true) {
+    // linear decision sequence, not a real loop (G.OTH.01)
+    do {
         if (!IsUsbPacketHeader(ioBuf, ioBytes)) {
             break;
         }
@@ -260,8 +267,7 @@ int HdcDaemonUSB::AvailablePacket(uint8_t *ioBuf, int ioBytes, uint32_t *session
             break;
         }
         *sessionId = inSessionId;
-        break;
-    }
+    } while (false);
     return ret;
 }
 
@@ -291,7 +297,7 @@ int HdcDaemonUSB::CloseBulkEp(bool bulkInOut, int bulkFd, HdcLoop *loop)
     bulkInOut ? ctx->thisClass->usbHandle.isBulkInClosing = true : ctx->thisClass->usbHandle.isBulkOutClosing = true;
     WRITE_LOG(LOG_INFO, "CloseBulkEp bulkFd:%d", bulkFd);
     HdcFsClose(loop, req, bulkFd, [](HdcFsRequest *req) {
-        auto ctx = (CtxCloseBulkEp *)req->data;
+        auto ctx = static_cast<CtxCloseBulkEp *>(req->data);
         WRITE_LOG(LOG_INFO, "Try to abort blukin write callback %s", ctx->bulkInOut ? "bulkin" : "bulkout");
         if (ctx->bulkInOut) {
             ctx->thisClass->usbHandle.bulkIn = -1;
@@ -344,7 +350,7 @@ int HdcDaemonUSB::SendUSBIOSync(HSession hSession, HUSB hMainUSB, const uint8_t 
 int HdcDaemonUSB::SendUSBRaw(HSession hSession, uint8_t *data, const int length)
 {
     StartTraceScope("HdcDaemonUSB::SendUSBRaw");
-    HdcDaemon *daemon = (HdcDaemon *)hSession->classInstance;
+    HdcDaemon *daemon = static_cast<HdcDaemon *>(hSession->classInstance);
     uint32_t sessionId = hSession->sessionId;
     std::unique_lock<std::mutex> lock(mutexUsbFfs);
     if (Base::IsSessionDeleted(sessionId)) {
@@ -403,7 +409,7 @@ static void FuncNewSessionUp(HdcTimer *handle)
         return;
     }
     HSession hChildSession = hSessionInfo->hSession;
-    if (hChildSession->childLoop.active_handles == 0) {
+    if (hChildSession->childLoop.activeHandles == 0) {
         return;
     }
     if (!hChildSession->isDead) {
@@ -429,7 +435,7 @@ HSession HdcDaemonUSB::PrepareNewSession(uint32_t sessionId)
     currentSessionId = sessionId;
     Base::StartWorkThread(&daemon->loopMain, daemon->SessionWorkThread, Base::FinishWorkThread, hChildSession);
     // wait for thread up
-    while (hChildSession->childLoop.active_handles == 0) {
+    while (hChildSession->childLoop.activeHandles == 0) {
         WRITE_LOG(LOG_DEBUG, "wait for thread up");
         usleep(UV_DEFAULT_INTERVAL);
     }
@@ -483,7 +489,8 @@ int HdcDaemonUSB::UsbToStream(HdcStream *stream, const uint8_t *buf, const int s
         return ERR_BUF_ALLOC;
     }
     HdcBuffer bfr;
-    while (true) {
+    // linear submit sequence with error exits, not a real loop (G.OTH.01)
+    do {
         UvData *uvData = new(std::nothrow) UvData();
         if (uvData == nullptr) {
             WRITE_LOG(LOG_FATAL, "UsbToStream new uvData failed size:%d", size);
@@ -498,7 +505,7 @@ int HdcDaemonUSB::UsbToStream(HdcStream *stream, const uint8_t *buf, const int s
         uvData->daemonUsb = this;
         uvData->buf = buf;
         reqWrite->data = reinterpret_cast<void *>(uvData);
-        bfr.base = (char *)buf;
+        bfr.base = reinterpret_cast<char *>(const_cast<uint8_t *>(buf));
         bfr.len = size;
         if (!HdcIsWritable(stream)) {
             WRITE_LOG(LOG_WARN, "UsbToStream HdcIsWritable false size:%d", size);
@@ -525,18 +532,22 @@ int HdcDaemonUSB::UsbToStream(HdcStream *stream, const uint8_t *buf, const int s
             break;
         }
         ret = size;
-        break;
-    }
+    } while (false);
     return ret;
 }
 
 int HdcDaemonUSB::UsbToHdcProtocol(HdcStream *stream, uint8_t *appendData, int dataSize)
 {
     StartTraceScope("HdcDaemonUSB::UsbToHdcProtocol");
+    // G.MEM.01: validate allocation size before new
+    if (dataSize <= 0 || static_cast<uint32_t>(dataSize) > MAX_USBFFS_BULK) {
+        WRITE_LOG(LOG_WARN, "UsbToHdcProtocol invalid dataSize:%d", dataSize);
+        return -1;
+    }
 #ifndef CONFIG_USE_JEMALLOC_DFX_INIF
     uint8_t *data = cirbuf.Malloc();
 #else
-    uint8_t *data = new uint8_t[dataSize];
+    uint8_t *data = new (std::nothrow) uint8_t[dataSize];
 #endif
     if (data == nullptr) {
         WRITE_LOG(LOG_WARN, "UsbToHdcProtocol data nullptr");
@@ -653,7 +664,7 @@ void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
                 break;
             }
             // guess is head of packet
-            if ((childRet = thisClass->AvailablePacket((uint8_t *)bufPtr, bytesIOBytes, &sessionId)) != RET_SUCCESS) {
+            if ((childRet = thisClass->AvailablePacket(bufPtr, bytesIOBytes, &sessionId)) != RET_SUCCESS) {
                 if (childRet != ERR_IO_SOFT_RESET) {
                     WRITE_LOG(LOG_WARN, "AvailablePacket check failed, ret:%d buf:%-50s", bytesIOBytes, bufPtr);
                     break;
@@ -717,7 +728,7 @@ bool HdcDaemonUSB::IsUSBBulkClosing(const HUSB hUSB)
 // Because USB can connect to only one host，daemonUSB is only one Session by default
 void HdcDaemonUSB::WatchEPTimer(HdcTimer *handle)
 {
-    HdcDaemonUSB *thisClass = (HdcDaemonUSB *)handle->data;
+    HdcDaemonUSB *thisClass = static_cast<HdcDaemonUSB *>(handle->data);
     HUSB hUSB = &thisClass->usbHandle;
     HdcDaemon *daemon = reinterpret_cast<HdcDaemon *>(thisClass->clsMainBase);
     CALLSTAT_GUARD(daemon->loopMainStatus, handle->loop, "HdcDaemonUSB::WatchEPTimer");

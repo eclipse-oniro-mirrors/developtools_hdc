@@ -61,8 +61,8 @@ void LogOutput(int level, const char *file, int line, const char *msg)
 void LogOutput(int level, const char *file, int line, const char *msg)
 {
     (void)level;
-    // printf fallback for non-hilog small-system builds
-    fprintf(stdout, "[HDC][%s:%d] %s\n", file, line, msg);
+    // printf fallback for non-hilog small-system builds; output is best-effort
+    ((void)fprintf(stdout, "[HDC][%s:%d] %s\n", file, line, msg));
 }
 #endif
 }  // namespace Adapter

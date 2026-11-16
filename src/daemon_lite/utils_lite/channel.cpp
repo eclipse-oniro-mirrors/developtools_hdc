@@ -45,8 +45,8 @@ HdcChannelBase::HdcChannelBase(const bool serverOrClient, const string &addrStri
     if (ret != 0) {
         HdcStrerrorR(ret, buf, bufSize);
         WRITE_LOG(LOG_FATAL, "Failed to initialize lockMapChannel rwlock: %s", buf);
-        if (!HdcIsClosing((HdcHandle *)&asyncMainLoop)) {
-            HdcClose((HdcHandle *)&asyncMainLoop, nullptr);
+        if (!HdcIsClosing(reinterpret_cast<HdcHandle *>(&asyncMainLoop))) {
+            HdcClose(reinterpret_cast<HdcHandle *>(&asyncMainLoop), nullptr);
         }
         HdcRwlockDestroy(&mainAsync);
         return;
@@ -59,8 +59,8 @@ HdcChannelBase::~HdcChannelBase()
 {
     ClearChannels();
     // clear
-    if (!HdcIsClosing((HdcHandle *)&asyncMainLoop)) {
-        HdcClose((HdcHandle *)&asyncMainLoop, nullptr);
+    if (!HdcIsClosing(reinterpret_cast<HdcHandle *>(&asyncMainLoop))) {
+        HdcClose(reinterpret_cast<HdcHandle *>(&asyncMainLoop), nullptr);
     }
 
     HdcRwlockDestroy(&mainAsync);
@@ -77,7 +77,8 @@ vector<uint8_t> HdcChannelBase::GetChannelHandshake(string &connectKey) const
     if (strcpy_s(handshake.connectKey, sizeof(handshake.connectKey), connectKey.c_str()) != EOK) {
         return ret;
     }
-    ret.insert(ret.begin(), (uint8_t *)&handshake, (uint8_t *)&handshake + sizeof(ChannelHandShake));
+    ret.insert(ret.begin(), reinterpret_cast<uint8_t *>(&handshake),
+               reinterpret_cast<uint8_t *>(&handshake) + sizeof(ChannelHandShake));
     return ret;
 }
 
@@ -123,7 +124,7 @@ bool HdcChannelBase::SetChannelTCPString(const string &addrString)
 void HdcChannelBase::ClearChannels()
 {
     for (auto v : mapChannel) {
-        HChannel hChannel = (HChannel)v.second;
+        HChannel hChannel = v.second;
         if (!hChannel->isDead) {
             FreeChannel(hChannel->channelId);
         }
@@ -144,8 +145,8 @@ void HdcChannelBase::ReadStream(HdcStream *tcp, ssize_t nread, const HdcBuffer *
     uint32_t indexBuf = 0;
     int childRet = 0;
     bool needExit = false;
-    HChannel hChannel = (HChannel)tcp->data;
-    HdcChannelBase *thisClass = (HdcChannelBase *)hChannel->clsChannel;
+    HChannel hChannel = static_cast<HChannel>(tcp->data);
+    HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(hChannel->clsChannel);
     uint32_t channelId = hChannel->channelId;
     CALLSTAT_GUARD(*(hChannel->loopStatus), tcp->loop, "HdcChannelBase::ReadStream");
 
@@ -157,7 +158,7 @@ void HdcChannelBase::ReadStream(HdcStream *tcp, ssize_t nread, const HdcBuffer *
         WRITE_LOG(LOG_DEBUG, "ReadStream idle read channelId:%u", channelId);
         return;
     } else if (nread < 0) {
-        Base::TryCloseHandle((HdcHandle *)tcp);
+        Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(tcp));
         constexpr int bufSize = 1024;
         char buffer[bufSize] = { 0 };
         HdcErrNameR(nread, buffer, bufSize);
@@ -215,25 +216,25 @@ void HdcChannelBase::FileCmdWriteCallback(HdcWriteRequest *req, int status)
 
 void HdcChannelBase::WriteCallback(HdcWriteRequest *req, int status)
 {
-    HChannel hChannel = (HChannel)req->handle->data;
+    HChannel hChannel = static_cast<HChannel>(req->handle->data);
     --hChannel->ref;
-    HdcChannelBase *thisClass = (HdcChannelBase *)hChannel->clsChannel;
+    HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(hChannel->clsChannel);
     CALLSTAT_GUARD(*(hChannel->loopStatus), req->handle->loop, "HdcChannelBase::WriteCallback");
     if (status < 0) {
         hChannel->writeFailedTimes++;
-        Base::TryCloseHandle((HdcHandle *)req->handle);
+        Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(req->handle));
         if (!hChannel->isDead && !hChannel->ref) {
             thisClass->FreeChannel(hChannel->channelId);
         }
     }
-    delete[]((uint8_t *)req->data);
+    delete[] static_cast<uint8_t *>(req->data);
     delete req;
 }
 
 void HdcChannelBase::AsyncMainLoopTask(HdcIdle *handle)
 {
-    AsyncParam *param = (AsyncParam *)handle->data;
-    HdcChannelBase *thisClass = (HdcChannelBase *)param->thisClass;
+    AsyncParam *param = static_cast<AsyncParam *>(handle->data);
+    HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(param->thisClass);
     CALLSTAT_GUARD(thisClass->loopMainStatus, handle->loop, "HdcChannelBase::AsyncMainLoopTask");
     switch (param->method) {
         case ASYNC_FREE_CHANNEL: {
@@ -245,10 +246,10 @@ void HdcChannelBase::AsyncMainLoopTask(HdcIdle *handle)
             break;
     }
     if (param->data) {
-        delete[]((uint8_t *)param->data);
+        delete[] static_cast<uint8_t *>(param->data);
     }
     delete param;
-    HdcClose((HdcHandle *)handle, Base::CloseIdleCallback);
+    HdcClose(reinterpret_cast<HdcHandle *>(handle), Base::CloseIdleCallback);
 }
 
 // multiple HdcAsyncSend() calls may be merged by libuv，so not each call will yield callback as expected.
@@ -256,9 +257,9 @@ void HdcChannelBase::AsyncMainLoopTask(HdcIdle *handle)
 // if HdcAsyncSend() is called again after callback calling, it will be called again.
 void HdcChannelBase::MainAsyncCallback(HdcAsync *handle)
 {
-    HdcChannelBase *thisClass = (HdcChannelBase *)handle->data;
+    HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(handle->data);
     CALLSTAT_GUARD(thisClass->loopMainStatus, handle->loop, "HdcChannelBase::MainAsyncCallback");
-    if (HdcIsClosing((HdcHandle *)thisClass->loopMain)) {
+    if (HdcIsClosing(reinterpret_cast<HdcHandle *>(thisClass->loopMain))) {
         WRITE_LOG(LOG_WARN, "MainAsyncCallback HdcIsClosing loopMain");
         return;
     }
@@ -266,14 +267,14 @@ void HdcChannelBase::MainAsyncCallback(HdcAsync *handle)
     list<void *> &lst = thisClass->lstMainThreadOP;
     HdcRwlockWrlock(&thisClass->mainAsync);
     for (i = lst.begin(); i != lst.end();) {
-        AsyncParam *param = (AsyncParam *)*i;
+        AsyncParam *param = static_cast<AsyncParam *>(*i);
         if (!param) {
             i = lst.erase(i);
             return;
         }
         if (!Base::IdleUvTask(thisClass->loopMain, param, AsyncMainLoopTask)) {
             if (param->data) {
-                delete[]((uint8_t *)param->data);
+                delete[] static_cast<uint8_t *>(param->data);
             }
             delete param;
         }
@@ -285,7 +286,7 @@ void HdcChannelBase::MainAsyncCallback(HdcAsync *handle)
 void HdcChannelBase::PushAsyncMessage(const uint32_t channelId, const uint8_t method, const void *data,
                                       const int dataSize)
 {
-    if (HdcIsClosing((HdcHandle *)&asyncMainLoop)) {
+    if (HdcIsClosing(reinterpret_cast<HdcHandle *>(&asyncMainLoop))) {
         WRITE_LOG(LOG_WARN, "PushAsyncMessage HdcIsClosing asyncMainLoop");
         return;
     }
@@ -297,14 +298,20 @@ void HdcChannelBase::PushAsyncMessage(const uint32_t channelId, const uint8_t me
     param->thisClass = this;
     param->method = method;
     if (dataSize > 0) {
+        // G.MEM.01: validate allocation size before new
+        if (dataSize > static_cast<int>(HDC_BUF_MAX_BYTES)) {
+            WRITE_LOG(LOG_FATAL, "PushAsyncMessage invalid dataSize:%d", dataSize);
+            delete param;
+            return;
+        }
         param->dataSize = dataSize;
-        param->data = new uint8_t[param->dataSize]();
+        param->data = new (std::nothrow) uint8_t[param->dataSize]();
         if (!param->data) {
             delete param;
             return;
         }
-        if (memcpy_s((uint8_t *)param->data, param->dataSize, data, dataSize)) {
-            delete[]((uint8_t *)param->data);
+        if (memcpy_s(static_cast<uint8_t *>(param->data), param->dataSize, data, dataSize)) {
+            delete[] static_cast<uint8_t *>(param->data);
             delete param;
             return;
         }
@@ -367,9 +374,9 @@ void HdcChannelBase::SendWithCmd(const uint32_t channelId, const uint16_t comman
 HdcStream *HdcChannelBase::GetSendStream(HChannel hChannel)
 {
     if (hChannel->hWorkThread == HdcThreadSelf()) {
-        return (HdcStream *)&hChannel->hWorkTCP;
+        return reinterpret_cast<HdcStream *>(&hChannel->hWorkTCP);
     }
-    return (HdcStream *)&hChannel->hChildWorkTCP;
+    return reinterpret_cast<HdcStream *>(&hChannel->hChildWorkTCP);
 }
 
 void HdcChannelBase::SendChannel(HChannel hChannel, uint8_t *bufPtr, const int size, const uint16_t commandFlag)
@@ -393,13 +400,13 @@ void HdcChannelBase::SendChannel(HChannel hChannel, uint8_t *bufPtr, const int s
     }
 
     HdcStream *sendStream = GetSendStream(hChannel);
-    if (!HdcIsClosing((const HdcHandle *)sendStream) && HdcIsWritable(sendStream)) {
+    if (!HdcIsClosing(reinterpret_cast<const HdcHandle *>(sendStream)) && HdcIsWritable(sendStream)) {
         ++hChannel->ref;
         int ret = -1;
         if (commandFlag == CMD_FILE_DATA || commandFlag == CMD_APP_DATA) {
-            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, (void *)FileCmdWriteCallback, data);
+            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, reinterpret_cast<void *>(FileCmdWriteCallback), data);
         } else {
-            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, (void *)WriteCallback, data);
+            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, reinterpret_cast<void *>(WriteCallback), data);
         }
         if (ret < 0) {
             WRITE_LOG(LOG_WARN, "SendChannel SendToStreamEx failed ret:%d sizeNewBuf:%d", ret, sizeNewBuf);
@@ -502,8 +509,8 @@ uint32_t HdcChannelBase::MallocChannel(HChannel *hOutChannel)
 // work when libuv-handle at struct of HdcSession has all callback finished
 void HdcChannelBase::FreeChannelFinally(HdcIdle *handle)
 {
-    HChannel hChannel = (HChannel)handle->data;
-    HdcChannelBase *thisClass = (HdcChannelBase *)hChannel->clsChannel;
+    HChannel hChannel = static_cast<HChannel>(handle->data);
+    HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(hChannel->clsChannel);
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hChannel->targetSessionId);
     if (hChannel->uvHandleRef > 0) {
         if (hChannel->serverOrClient) {
@@ -527,7 +534,7 @@ void HdcChannelBase::FreeChannelFinally(HdcIdle *handle)
             hChannel->channelId, sessionIdMaskStr.c_str());
     }
     delete hChannel;
-    Base::TryCloseHandle((const HdcHandle *)handle, Base::CloseIdleCallback);
+    Base::TryCloseHandle(reinterpret_cast<const HdcHandle *>(handle), Base::CloseIdleCallback);
 }
 
 void HdcChannelBase::FreeChannelContinue(HChannel hChannel)
@@ -540,7 +547,7 @@ void HdcChannelBase::FreeChannelContinue(HChannel hChannel)
         }
         HChannel channel = reinterpret_cast<HChannel>(handle->data);
         --channel->uvHandleRef;
-        Base::TryCloseHandle((HdcHandle *)handle);
+        Base::TryCloseHandle(handle);
     };
     hChannel->availTailIndex = 0;
     if (hChannel->ioBuf) {
@@ -548,13 +555,13 @@ void HdcChannelBase::FreeChannelContinue(HChannel hChannel)
         hChannel->ioBuf = nullptr;
     }
     if (!hChannel->serverOrClient) {
-        Base::TryCloseHandle((HdcHandle *)&hChannel->stdinTty, closeChannelHandle);
-        Base::TryCloseHandle((HdcHandle *)&hChannel->stdoutTty, closeChannelHandle);
+        Base::TryCloseHandle(&hChannel->stdinTty, closeChannelHandle);
+        Base::TryCloseHandle(&hChannel->stdoutTty, closeChannelHandle);
     }
-    if (HdcIsClosing((const HdcHandle *)&hChannel->hWorkTCP)) {
+    if (HdcIsClosing(reinterpret_cast<const HdcHandle *>(&hChannel->hWorkTCP))) {
         --hChannel->uvHandleRef;
     } else {
-        Base::TryCloseHandle((HdcHandle *)&hChannel->hWorkTCP, closeChannelHandle);
+        Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&hChannel->hWorkTCP), closeChannelHandle);
     }
     Base::IdleUvTask(loopMain, hChannel, FreeChannelFinally);
 }
@@ -565,8 +572,8 @@ void HdcChannelBase::FreeChannelOpeate(HdcTimer *handle)
         return;
     }
     StartTraceScope("HdcChannelBase::FreeChannelOpeate");
-    HChannel hChannel = (HChannel)handle->data;
-    HdcChannelBase *thisClass = (HdcChannelBase *)hChannel->clsChannel;
+    HChannel hChannel = static_cast<HChannel>(handle->data);
+    HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(hChannel->clsChannel);
     if (hChannel->ref > 0) {
         return;
     }
@@ -581,21 +588,21 @@ void HdcChannelBase::FreeChannelOpeate(HdcTimer *handle)
             hChannel->childCleared = true;
         }
         auto callbackCheckFreeChannelContinue = [](HdcTimer *handle) -> void {
-            HChannel hChannel = (HChannel)handle->data;
-            HdcChannelBase *thisClass = (HdcChannelBase *)hChannel->clsChannel;
+            HChannel hChannel = static_cast<HChannel>(handle->data);
+            HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(hChannel->clsChannel);
             if (!hChannel->childCleared) {
                 WRITE_LOG(LOG_WARN, "FreeChannelOpeate childCleared:%d channelId:%u sid:%s", hChannel->childCleared,
                     hChannel->channelId, Hdc::MaskSessionIdToString(hChannel->targetSessionId).c_str());
                 return;
             }
-            Base::TryCloseHandle((HdcHandle *)handle, Base::CloseTimerCallback);
+            Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
             thisClass->FreeChannelContinue(hChannel);
         };
         Base::TimerUvTask(thisClass->loopMain, hChannel, callbackCheckFreeChannelContinue);
     } else {
         thisClass->FreeChannelContinue(hChannel);
     }
-    Base::TryCloseHandle((HdcHandle *)handle, Base::CloseTimerCallback);
+    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
 }
 
 void HdcChannelBase::FreeChannel(const uint32_t channelId)
@@ -681,10 +688,10 @@ void HdcChannelBase::EchoToClient(HChannel hChannel, uint8_t *bufPtr, const int 
         delete[] data;
         return;
     }
-    sendStream = (HdcStream *)&hChannel->hChildWorkTCP;
-    if (!HdcIsClosing((const HdcHandle *)sendStream) && HdcIsWritable(sendStream)) {
+    sendStream = reinterpret_cast<HdcStream *>(&hChannel->hChildWorkTCP);
+    if (!HdcIsClosing(reinterpret_cast<const HdcHandle *>(sendStream)) && HdcIsWritable(sendStream)) {
         ++hChannel->ref;
-        int ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, (void *)WriteCallback, data);
+        int ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, reinterpret_cast<void *>(WriteCallback), data);
         if (ret < 0) {
             WRITE_LOG(LOG_WARN, "EchoToClient SendToStreamEx failed ret:%d channelId:%u", ret, hChannel->channelId);
             delete[] data;
@@ -699,11 +706,11 @@ void HdcChannelBase::EchoToClient(HChannel hChannel, uint8_t *bufPtr, const int 
 void HdcChannelBase::EchoToAllChannelsViaSessionId(uint32_t targetSessionId, const string &echo)
 {
     for (auto v : mapChannel) {
-        HChannel hChannel = (HChannel)v.second;
+        HChannel hChannel = v.second;
         if (!hChannel->isDead && hChannel->targetSessionId == targetSessionId) {
             WRITE_LOG(LOG_INFO, "%s:%s %s", __FUNCTION__,
                 Hdc::MaskSessionIdToString(targetSessionId).c_str(), echo.c_str());
-            EchoToClient(hChannel, (uint8_t *)echo.c_str(), echo.size());
+            EchoToClient(hChannel, reinterpret_cast<uint8_t *>(const_cast<char *>(echo.c_str())), echo.size());
         }
     }
 }

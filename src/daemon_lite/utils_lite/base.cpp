@@ -32,9 +32,10 @@
 #endif
 #include <sys/wait.h>
 #include <fstream>
-using namespace std::chrono;
 
 #include "hdc_log.h"
+
+using namespace std::chrono;
 
 namespace Hdc {
 namespace Base {
@@ -44,6 +45,8 @@ namespace Base {
     uint16_t g_logFileCount = MAX_LOG_FILE_COUNT;
     bool g_heartbeatSwitch = true;
     constexpr int DEF_FILE_PERMISSION = 0750;
+    constexpr int LOG_FILE_PERMISSION = 0664; // owner/group rw, other r
+    constexpr int OPEN_FILE_PERMISSION = 0666; // open() default mode, umask applies
     std::atomic<bool> g_isServer = false;   // default false for client
 
     // global variables for subserver feature (spawn-sub command)
@@ -202,14 +205,14 @@ namespace Base {
         if (fd < 0) {
             if (!g_isSubserver) {
                 char buffer[BUF_SIZE_DEFAULT] = { 0 };
-                HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+                HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
                 HdcFsReqCleanup(&req);
                 PrintMessage("LogToPath HdcFsOpen %s error %s", path, buffer);
             }
             return;
         }
         string text(str);
-        HdcBuffer wbf = HdcBufInit((char *)str, text.size());
+        HdcBuffer wbf = HdcBufInit(const_cast<char *>(str), text.size());
         HdcFsReqCleanup(&req);
         HdcFsWrite(nullptr, &req, fd, &wbf, 1, -1, nullptr);
         HdcFsClose(nullptr, &req, fd, nullptr);
@@ -552,7 +555,7 @@ namespace Base {
     {
         string path = GetLogDirName() + LOG_FILE_NAME;
         HdcFsRequest req = {};
-        int rc = HdcFsChmod(nullptr, &req, path.c_str(), 0664, nullptr);
+        int rc = HdcFsChmod(nullptr, &req, path.c_str(), LOG_FILE_PERMISSION, nullptr);
         if (rc < 0) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
             HdcStrerrorR(rc, buffer, BUF_SIZE_DEFAULT);
@@ -671,8 +674,8 @@ static void EchoLog(string &buf)
         // if MAX_SIZE_IOBUF==5k,bufMaxSize at least 40k. It must be set to io 8 times is more appropriate,
         // otherwise asynchronous IO is too fast, a lot of IO is wasted on IOloop, transmission speed will decrease
 
-        HdcRecvBufferSize((HdcHandle *)tcpHandle, &bufMaxSize);
-        HdcSendBufferSize((HdcHandle *)tcpHandle, &bufMaxSize);
+        HdcRecvBufferSize(reinterpret_cast<HdcHandle *>(tcpHandle), &bufMaxSize);
+        HdcSendBufferSize(reinterpret_cast<HdcHandle *>(tcpHandle), &bufMaxSize);
     }
 
     void ReallocBuf(uint8_t **origBuf, int *nOrigSize, size_t sizeWanted)
@@ -702,7 +705,7 @@ static void EchoLog(string &buf)
             HdcStrerrorR(status, buf, bufSize);
             WRITE_LOG(LOG_WARN, "SendCallback failed,status:%d %s", status, buf);
         }
-        delete[]((uint8_t *)req->data);
+        delete[] static_cast<uint8_t *>(req->data);
         delete req;
     }
 
@@ -723,13 +726,13 @@ static void EchoLog(string &buf)
                     WRITE_LOG(LOG_WARN, "%s close busy,try:%d", callerName, closeRetry);
                 }
 
-                if (ptrLoop->active_handles >= 2) { // 2:at least 2 handles for read & write.
+                if (ptrLoop->activeHandles >= 2) { // 2:at least 2 handles for read & write.
                     WRITE_LOG(LOG_DEBUG, "TryCloseLoop issue");
                 }
                 auto clearLoopTask = [](HdcHandle *handle, void* /* arg */) -> void { TryCloseHandle(handle); };
                 HdcWalk(ptrLoop, clearLoopTask, nullptr);
                 // If all processing ends, Then return0,this call will block
-                if (!ptrLoop->active_handles) {
+                if (!ptrLoop->activeHandles) {
                     ret = true;
                     break;
                 }
@@ -764,7 +767,7 @@ static void EchoLog(string &buf)
                     WRITE_LOG(LOG_WARN, "%s close busy,try:%d", callerName, closeRetry);
                 }
 
-                if (ptrLoop->active_handles >= 2) { // 2:at least 2 handles for read & write.
+                if (ptrLoop->activeHandles >= 2) { // 2:at least 2 handles for read & write.
                     WRITE_LOG(LOG_DEBUG, "TryCloseLoop issue");
                 }
                 auto clearLoopTask = [](HdcHandle *handle, void* /* arg */) -> void { TryCloseHandle(handle); };
@@ -800,12 +803,12 @@ static void EchoLog(string &buf)
     {
         bool hasCallClose = false;
         if (handle->loop && !HdcIsClosing(handle)) {
-            DispUvStreamInfo((const HdcStream *)handle, "before uv handle close");
-            HdcClose((HdcHandle *)handle, closeCallBack);
+            DispUvStreamInfo(reinterpret_cast<const HdcStream *>(handle), "before uv handle close");
+            HdcClose(const_cast<HdcHandle *>(handle), closeCallBack);
             hasCallClose = true;
         }
         if (!hasCallClose && alwaysCallback) {
-            closeCallBack((HdcHandle *)handle);
+            closeCallBack(const_cast<HdcHandle *>(handle));
         }
     }
 
@@ -872,8 +875,8 @@ static void EchoLog(string &buf)
         }
         HdcBuffer bfr;
         while (true) {
-            reqWrite->data = (void *)pWriteReqData;
-            bfr.base = (char *)buf;
+            reqWrite->data = const_cast<void *>(pWriteReqData);
+            bfr.base = reinterpret_cast<char *>(const_cast<uint8_t *>(buf));
             bfr.len = bufLen;
             if (!HdcIsWritable(handleStream)) {
                 WRITE_LOG(LOG_WARN, "SendToStreamEx, HdcIsWritable false, size:%d", bufLen);
@@ -884,7 +887,7 @@ static void EchoLog(string &buf)
             // posix_io counterpart and no daemon-side caller passes handleSend,
             // so both branches funnel into HdcWrite; see LIBUV_POSIX_REPLACEMENT.md.
             (void)handleSend;
-            ret = HdcWrite(reqWrite, handleStream, &bfr, 1, (HdcWriteCb)finishCallback);
+            ret = HdcWrite(reqWrite, handleStream, &bfr, 1, reinterpret_cast<HdcWriteCb>(const_cast<void *>(finishCallback)));
             if (ret < 0) {
                 WRITE_LOG(LOG_WARN, "SendToStreamEx, HdcWrite false, size:%d", bufLen);
                 delete reqWrite;
@@ -1143,33 +1146,6 @@ static void EchoLog(string &buf)
         return argv;
     }
 
-    bool RunPipeComand(const char *cmdString, char *outBuf, uint16_t sizeOutBuf, bool ignoreTailLf)
-    {
-        if (cmdString == nullptr || outBuf == nullptr) {
-            return false;
-        }
-        FILE *pipeHandle = popen(cmdString, "r");
-        if (pipeHandle == nullptr) {
-            return false;
-        }
-        size_t bytesRead = 0;
-        size_t bytesOnce = 0;
-        while (!feof(pipeHandle)) {
-            bytesOnce = fread(outBuf, 1, sizeOutBuf - bytesRead, pipeHandle);
-            if (bytesOnce == 0) {
-                break;
-            }
-            bytesRead += bytesOnce;
-        }
-        if (bytesRead > 0 && bytesRead <= sizeOutBuf && ignoreTailLf) {
-            if (outBuf[bytesRead - 1] == '\n') {
-                outBuf[bytesRead - 1] = '\0';
-            }
-        }
-        pclose(pipeHandle);
-        return bytesRead > 0;
-    }
-
     // bufLen == 0: alloc buffer in heap, need free it later
     // >0: read max nBuffLen bytes to *buff
     // ret value: <0 or bytes read
@@ -1181,7 +1157,7 @@ static void EchoLog(string &buf)
         int ret = HdcFsStat(nullptr, &req, pathName, nullptr);
         if (ret < 0) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             HdcFsReqCleanup(&req);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_FATAL, "ReadBinFile HdcFsStat %s error %s", pathName, buffer);
@@ -1219,12 +1195,12 @@ static void EchoLog(string &buf)
 
         string srcPath(pathName);
         string resolvedPath = CanonicalizeSpecPath(srcPath);
-        HdcBuffer rbf = HdcBufInit((char *)pDst, readMax);
+        HdcBuffer rbf = HdcBufInit(reinterpret_cast<char *>(pDst), readMax);
         HdcFsReqCleanup(&req);
         int fd = HdcFsOpen(nullptr, &req, resolvedPath.c_str(), O_RDONLY, 0, nullptr);
         if (fd < 0) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_FATAL, "ReadBinFile HdcFsOpen %s error %s", resolvedPath.c_str(), buffer);
             } else {
@@ -1238,7 +1214,7 @@ static void EchoLog(string &buf)
         HdcFsClose(nullptr, nullptr, fd, nullptr);
         if (byteIO < 0 || static_cast<size_t>(byteIO) != readMax) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_FATAL, "ReadBinFile HdcFsRead %s error %s byteIO:%d readMax:%llu",
                           resolvedPath.c_str(), buffer, byteIO, readMax);
@@ -1284,7 +1260,7 @@ static void EchoLog(string &buf)
         int fd = HdcFsOpen(nullptr, &req, resolvedPath.c_str(), flags, mode, nullptr);
         if (fd < 0) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             HdcFsReqCleanup(&req);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_FATAL, "WriteBinFile HdcFsOpen %s error %s", resolvedPath.c_str(), buffer);
@@ -1294,13 +1270,13 @@ static void EchoLog(string &buf)
             }
             return ERR_FILE_OPEN;
         }
-        HdcBuffer wbf = HdcBufInit((char *)buf, bufLen);
+        HdcBuffer wbf = HdcBufInit(reinterpret_cast<char *>(const_cast<uint8_t *>(buf)), bufLen);
         HdcFsReqCleanup(&req);
         int bytesDone = HdcFsWrite(nullptr, &req, fd, &wbf, 1, 0, nullptr);
         HdcFsClose(nullptr, &req, fd, nullptr);
         if (bytesDone < 0 ||  static_cast<size_t>(bytesDone) != bufLen) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             HdcFsReqCleanup(&req);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_FATAL, "WriteBinFile HdcFsWrite %s error %s bytesDone:%d bufLen:%llu",
@@ -1316,12 +1292,12 @@ static void EchoLog(string &buf)
 
     void CloseIdleCallback(HdcHandle *handle)
     {
-        delete (HdcIdle *)handle;
+        delete reinterpret_cast<HdcIdle *>(handle);
     };
 
     void CloseTimerCallback(HdcHandle *handle)
     {
-        delete (HdcTimer *)handle;
+        delete reinterpret_cast<HdcTimer *>(handle);
     };
 
     // return value: <0 error; 0 can start new server instance; >0 server already exists
@@ -1351,10 +1327,10 @@ static void EchoLog(string &buf)
         // no need to CanonicalizeSpecPath, else not work
         umask(0);
         HdcFsRequest req;
-        int fd = HdcFsOpen(nullptr, &req, bufPath, O_RDWR | O_CREAT, 0666, nullptr);  // 0666:permission
+        int fd = HdcFsOpen(nullptr, &req, bufPath, O_RDWR | O_CREAT, OPEN_FILE_PERMISSION, nullptr);
         if (fd < 0) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             HdcFsReqCleanup(&req);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_DEBUG, "Open mutex file %s failed!!! %s", bufPath, buffer);
@@ -1385,7 +1361,7 @@ static void EchoLog(string &buf)
         rc = HdcFsFtruncate(nullptr, &req, fd, 0, nullptr);
         if (rc == -1) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             HdcFsClose(nullptr, &req, fd, nullptr);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_FATAL, "ftruncate file %s failed!!! %s", bufPath, buffer);
@@ -1400,7 +1376,7 @@ static void EchoLog(string &buf)
         rc = HdcFsWrite(nullptr, &req, fd, &wbf, 1, 0, nullptr);
         if (rc == -1) {
             char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR((int)req.result, buffer, BUF_SIZE_DEFAULT);
+            HdcStrerrorR(static_cast<int>(req.result), buffer, BUF_SIZE_DEFAULT);
             HdcFsClose(nullptr, &req, fd, nullptr);
             if (GetCaller() == Caller::CLIENT) {
                 WRITE_LOG(LOG_FATAL, "write file %s failed!!! %s", bufPath, buffer);
@@ -1578,7 +1554,7 @@ static void EchoLog(string &buf)
             if (r) {
                 constexpr int bufSize = 1024;
                 char buf[bufSize] = { 0 };
-                HdcStrerrorR((int)req.result, buf, bufSize);
+                HdcStrerrorR(static_cast<int>(req.result), buf, bufSize);
                 BuildErrorString(localPath, "lstat", buf, errStr);
             }
 
@@ -1593,7 +1569,7 @@ static void EchoLog(string &buf)
                     const char *op = readWrite ? "access R_OK" : "access W_OK";
                     constexpr int bufSize = 1024;
                     char buf[bufSize] = { 0 };
-                    HdcStrerrorR((int)req.result, buf, bufSize);
+                    HdcStrerrorR(static_cast<int>(req.result), buf, bufSize);
                     BuildErrorString(localPath, op, buf, errStr);
                 }
                 HdcFsReqCleanup(&req);
@@ -1630,7 +1606,7 @@ static void EchoLog(string &buf)
             if (r < 0) {
                 constexpr int bufSize = 1024;
                 char buf[bufSize] = { 0 };
-                HdcStrerrorR((int)req.result, buf, bufSize);
+                HdcStrerrorR(static_cast<int>(req.result), buf, bufSize);
                 if (GetCaller() == Caller::CLIENT) {
                     WRITE_LOG(LOG_WARN, "create dir %s failed %s", path.c_str(), buf);
                 } else {
@@ -1767,7 +1743,7 @@ static void EchoLog(string &buf)
 
     void ReverseBytes(void *start, int size)
     {
-        uint8_t *istart = (uint8_t *)start;
+        uint8_t *istart = static_cast<uint8_t *>(start);
         uint8_t *iend = istart + size;
         std::reverse(istart, iend);
     }
@@ -1876,10 +1852,10 @@ static void EchoLog(string &buf)
             std::function<void(const uint8_t, string &, const void *)> cb;
         };
         auto funcDelayDo = [](HdcTimer *handle) -> void {
-            DelayDoParam *st = (DelayDoParam *)handle->data;
+            DelayDoParam *st = static_cast<DelayDoParam *>(handle->data);
             st->cb(st->flag, st->msg, st->data);
-            HdcClose((HdcHandle *)handle, [](HdcHandle *handle) {
-                DelayDoParam *st = (DelayDoParam *)handle->data;
+            HdcClose(reinterpret_cast<HdcHandle *>(handle), [](HdcHandle *handle) {
+                DelayDoParam *st = static_cast<DelayDoParam *>(handle->data);
                 delete st;
             });
         };
@@ -1951,7 +1927,7 @@ static void EchoLog(string &buf)
     {
         HdcSocket dupFd = -1;
         HdcFileFd fdOs;
-        if (HdcFileno((const HdcHandle *)tcp, &fdOs) < 0) {
+        if (HdcFileno(reinterpret_cast<const HdcHandle *>(tcp), &fdOs) < 0) {
             return ERR_API_FAIL;
         }
         dupFd = fcntl(HdcOpenOsfhandle(fdOs), F_DUPFD_CLOEXEC, HdcOpenOsfhandle(fdOs));

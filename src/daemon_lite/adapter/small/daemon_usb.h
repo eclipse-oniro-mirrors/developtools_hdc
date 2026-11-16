@@ -17,6 +17,8 @@
 #include "usb.h"
 
 namespace Hdc {
+struct UvData;  // write-request side-car defined in hdc_usb_small.cpp
+
 class HdcDaemonUSB : public HdcUSBBase {
 public:
     HdcDaemonUSB(const bool serverOrDaemonIn, void *ptrMainBase);
@@ -37,10 +39,19 @@ private:
         bool atPollQueue;
         HdcFsRequest req;
     };
+    // Outcome of dispatching one non-empty USB payload in OnUSBRead.
+    enum UsbPayloadState {
+        USB_PAYLOAD_PROCEED,    // keep the read loop going
+        USB_PAYLOAD_BREAK_OK,   // stop the loop; the read already succeeded
+        USB_PAYLOAD_BREAK_FAIL, // stop the loop; the read failed
+    };
     static void OnUSBRead(HdcFsRequest *req);
     static void WatchEPTimer(HdcTimer *handle);
     static void UvWriteCallback(HdcWriteRequest *req, int status);
     static bool IsUSBBulkClosing(const HUSB hUSB);
+    static bool HandleUsbReadError(HdcDaemonUSB *thisClass, ssize_t bytesIOBytes);
+    static UsbPayloadState HandleUsbPayload(HdcDaemonUSB *thisClass, uint8_t *bufPtr, ssize_t bytesIOBytes,
+                                            uint32_t &sessionId, int &childRet);
     int ConnectEPPoint(HUSB hUSB);
     int DispatchToWorkThread(uint32_t sessionId, uint8_t *readBuf, int readBytes);
     int AvailablePacket(uint8_t *ioBuf, int ioBytes, uint32_t *sessionId);
@@ -57,6 +68,9 @@ private:
     int UsbToHdcProtocol(HdcStream *stream, uint8_t *appendData, int dataSize) override;
     void FillUsbV2Head(struct UsbFunctionfsDescV2 &descUsbFfs);
     int UsbToStream(HdcStream *stream, const uint8_t *buf, const int size);
+    int SubmitUsbStreamWrite(HdcStream *stream, const uint8_t *buf, const int size, HdcWriteRequest *reqWrite,
+                             UvData *uvData);
+    void FreeUsbStreamBuf(const uint8_t *buf);
 
     HdcUSB usbHandle = {};
     string basePath;                // usb device's base path

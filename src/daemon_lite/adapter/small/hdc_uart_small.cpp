@@ -260,8 +260,8 @@ HSession HdcDaemonUART::PrepareNewSession(uint32_t sessionId)
     auto funcNewSessionUp = [](HdcTimer *handle) -> void {
         HSession hSession = reinterpret_cast<HSession>(handle->data);
         HdcDaemon &daemonSession = *reinterpret_cast<HdcDaemon *>(hSession->classInstance);
-        if (hSession->childLoop.active_handles == 0) {
-            WRITE_LOG(LOG_DEBUG, "No active_handles.");
+        if (hSession->childLoop.activeHandles == 0) {
+            WRITE_LOG(LOG_DEBUG, "No activeHandles.");
             return;
         }
         if (!hSession->isDead) {

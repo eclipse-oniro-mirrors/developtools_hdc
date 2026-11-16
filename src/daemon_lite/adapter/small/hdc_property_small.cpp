@@ -36,6 +36,8 @@ namespace {
 constexpr const char *K_PROP_FILE = "/etc/hdc_lite/param.cfg";
 constexpr const char *K_PROP_DIR = "/etc/hdc_lite";
 constexpr size_t K_PROP_FILE_MAX = 16 * 1024; // sanity cap
+// G.CNS.02: permission bits for the /etc/hdc_lite directory created on demand.
+constexpr mode_t K_PROP_DIR_MODE = 0755; // owner rwx, group/other r-x
 
 std::mutex g_propLock;
 
@@ -99,7 +101,7 @@ bool PropertySet(const char *key, const char *value)
         kept += "\n";
     }
     kept += std::string(key) + "=" + value + "\n";
-    mkdir(K_PROP_DIR, 0755); // ok if exists
+    mkdir(K_PROP_DIR, K_PROP_DIR_MODE); // ok if exists
     std::ofstream of(K_PROP_FILE, std::ios::trunc);
     if (!of.is_open()) {
         WRITE_LOG(LOG_WARN, "PropertySet: cannot open %s", K_PROP_FILE);

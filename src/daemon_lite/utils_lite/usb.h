@@ -42,7 +42,7 @@ protected:
     void *clsMainBase;
     bool modRunning;
     bool serverOrDaemon;
-    const string USB_PACKET_FLAG = "UB";  // must 2bytes
+    const string usbPacketFlag = "UB";  // must 2bytes
 
 private:
     static void ReadUSB(HdcStream *stream, ssize_t nread, const HdcBuffer *buf);

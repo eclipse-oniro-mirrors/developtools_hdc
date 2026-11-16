@@ -10,7 +10,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
-#include <signal.h>
+#include <csignal>  // G.STD.01: new-style standard header instead of signal.h
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -19,7 +19,7 @@
 // I/O worker. Only HdcAsyncSend and HdcStop are cross-thread handle operations.
 struct HdcLoop {
     void *state;
-    std::atomic<unsigned> active_handles;
+    std::atomic<unsigned> activeHandles;
 };
 enum HdcHandleType {
     HDC_IO_UNKNOWN,
@@ -80,21 +80,22 @@ using HdcUdpRecvCb = void (*)(HdcUdp *, ssize_t, const HdcBuffer *, const sockad
 using HdcUdpSendCb = void (*)(HdcUdpSendRequest *, int);
 using HdcPollCb = void (*)(HdcPoll *, int, int);
 struct HdcStat {
-    uint64_t st_dev, st_mode, st_nlink, st_uid, st_gid, st_rdev, st_ino, st_size, st_blksize, st_blocks;
-    timespec st_atim, st_mtim, st_ctim, st_birthtim;
+    uint64_t st_dev, st_mode, st_nlink, st_uid, st_gid, st_rdev, st_ino, st_size, st_blksize, stBlocks;
+    timespec st_atim, st_mtim, st_ctim, stBirthtim;
 };
 struct HdcStatfs {
     uint64_t f_type, f_bsize, f_blocks, f_bfree, f_bavail, f_files, f_ffree;
 };
+constexpr size_t HDC_DIRENT_NAME_MAX = 256; // NAME_MAX (255) + terminating '\0'
 struct HdcDirent {
-    const char *name;
+    char name[HDC_DIRENT_NAME_MAX]; // owns the name copy (G.STD.04: never hold c_str())
     int type;
 };
 struct HdcFsRequest {
     void *data;
     HdcLoop *loop;
     ssize_t result;
-    int fs_type;
+    int fsType;
     HdcStat statbuf;
     void *ptr; // owned directory/statfs result; released only by HdcFsReqCleanup
 };
