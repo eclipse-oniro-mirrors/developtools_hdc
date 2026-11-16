@@ -31,7 +31,6 @@
 #include "daemon_base.h"
 
 namespace Hdc {
-
 HdcShell::HdcShell(HTaskInfo hTaskInfo)
     : HdcTaskBase(hTaskInfo)
 {

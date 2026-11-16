@@ -231,9 +231,9 @@ bool Entry::WriteToTar(std::ofstream &file)
             std::ifstream inFile(name, std::ios::binary);
             if (!inFile) {
                 // Only the client sees the raw path; the daemon side gets the masked one.
-                const char *logName = (Base::GetCaller() == Base::Caller::CLIENT)
-                                          ? name.c_str() : Hdc::MaskString(name).c_str();
-                WRITE_LOG(LOG_FATAL, "open %s fail", logName);
+                std::string logName = (Base::GetCaller() == Base::Caller::CLIENT)
+                                          ? name : Hdc::MaskString(name);
+                WRITE_LOG(LOG_FATAL, "open %s fail", logName.c_str());
             }
             file << inFile.rdbuf();
             auto pading = HEADER_LEN - (needSize % HEADER_LEN);

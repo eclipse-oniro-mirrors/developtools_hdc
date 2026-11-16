@@ -67,7 +67,7 @@ OpenSSL RAND 系列线程安全——以锁补齐）。TLS `conf_rng`、OAEP pad
 ## 2. 无一一对应 / 移除项（HDC_HOST 死分支）
 
 daemon_lite 永不定义 `HDC_HOST`，以下 host 专属代码本轮**整体移除**（既无法脱离
-OpenSSL/libuv 头编译，也与第一/三轮"死分支不移植"原则一致）；L2 `src/common/auth.cpp`、
+OpenSSL/libuv 头编译，也与第一/三轮"死分支不移植"原则一致）；标准系统 `src/common/auth.cpp`、
 `src/common/connect_validation.cpp` 仍是这些路径的唯一所有者：
 
 - auth.cpp/h：`GenerateKey`/`WritePublicKeyfile`/`RSA2RSAPublicKey`（BN 数学）、`ReadKey`、
@@ -135,7 +135,7 @@ OpenSSL/libuv 头编译，也与第一/三轮"死分支不移植"原则一致）
 |---|---|
 | hdc shell / install / uninstall / file send/recv | 无（不触及加密层；Base64 帮助函数字节级等价） |
 | USB/TCP/UART 数据通道 | 无（通道层不含加密调用；UART 独立构建链接缺 c_utils 属既有环境限制） |
-| RSA 鉴权（RSA_3072_SHA512 / RSA_ENCRYPT / 旧式 hdckey.pub） | 无——三条验签路径与 L2 OpenSSL host 产出的签名格式逐字节等价（回环 B/C/D 证明）；`RSAPublicKey` 结构体布局不变，旧 hdckey.pub 兼容 |
-| TLS 加密 TCP（AUTH_SSL_TLS_PSK） | 无——TLS1.3 + TLS_AES_128_GCM_SHA256(0x1301) + PSK(identity="Client_identity", 32B) 与 L2 host（OpenSSL TLS1.3-PSK）协商参数一致；内存 BIO 语义（WANT_READ 重试/增量读）保持原控制流 |
+| RSA 鉴权（RSA_3072_SHA512 / RSA_ENCRYPT / 旧式 hdckey.pub） | 无——三条验签路径与 标准系统 OpenSSL host 产出的签名格式逐字节等价（回环 B/C/D 证明）；`RSAPublicKey` 结构体布局不变，旧 hdckey.pub 兼容 |
+| TLS 加密 TCP（AUTH_SSL_TLS_PSK） | 无——TLS1.3 + TLS_AES_128_GCM_SHA256(0x1301) + PSK(identity="Client_identity", 32B) 与 标准系统 host（OpenSSL TLS1.3-PSK）协商参数一致；内存 BIO 语义（WANT_READ 重试/增量读）保持原控制流 |
 | 协议/枚举 | 无改动：define.h 命令字、`TLS_AES_128_GCM_SHA256` 常量、SessionHandShake 序列化均未变 |
-| 资源占用 | mbedtls 单库（crypto+TLS 合一）小于 OpenSSL 双库；RAM 增量 = 每会话 SSL 上下文（~数 KB）+ 进程级 CTR-DRBG（~0.5KB），符合 L1 预算 |
+| 资源占用 | mbedtls 单库（crypto+TLS 合一）小于 OpenSSL 双库；RAM 增量 = 每会话 SSL 上下文（~数 KB）+ 进程级 CTR-DRBG（~0.5KB），符合 轻量系统 预算 |

@@ -19,7 +19,6 @@
 #include <dirent.h>
 
 namespace Hdc {
-
 // G.CNS.02: named file-mode constant instead of magic number
 constexpr mode_t FILE_MODE_RWX_RX_RX = 0755; // owner rwx, group/other r-x
 

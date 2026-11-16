@@ -74,12 +74,12 @@ int ChildForkDo(int pts, const ShellParams &params)
     }
 
     char *env = nullptr;
-    const char *workDir = params.workDirParam.empty() ? nullptr : params.workDirParam.c_str();
-    if (workDir != nullptr && strlen(workDir) > 0 && chdir(workDir) == 0) {
-        WRITE_LOG(LOG_DEBUG, "chdir to %s", workDir);
+    const std::string &workDir = params.workDirParam;
+    if (!workDir.empty() && chdir(workDir.c_str()) == 0) {
+        WRITE_LOG(LOG_DEBUG, "chdir to %s", workDir.c_str());
     } else if (((env = getenv("HOME")) && chdir(env) < 0) || chdir("/")) {
-        if (workDir != nullptr && strlen(workDir) > 0) {
-            WRITE_LOG(LOG_FATAL, "chdir bundlePath %s failed, %s", workDir, strerror(errno));
+        if (!workDir.empty()) {
+            WRITE_LOG(LOG_FATAL, "chdir bundlePath %s failed, %s", workDir.c_str(), strerror(errno));
         }
     }
     int ret = execl(params.cmdParam, params.cmdParam, params.arg0Param, params.arg1Param, nullptr);

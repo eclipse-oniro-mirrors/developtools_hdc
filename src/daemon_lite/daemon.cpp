@@ -700,7 +700,6 @@ bool HdcDaemon::AuthVerify(HSession hSession, const string &encryptToken, const 
 bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, const string &token,
                               mbedtls_pk_context *pubkey)
 {
-    const unsigned char *tokenp = reinterpret_cast<const unsigned char *>(encryptToken.c_str());
     unsigned char tokenDecode[BUF_SIZE_DEFAULT] = { 0 };
 
     // for rsa encrypt, the length of encryptToken can't bigger than BUF_SIZE_DEFAULT
@@ -713,7 +712,8 @@ bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, con
         return false;
     }
     size_t tbytes = 0;
-    if (mbedtls_base64_decode(tokenDecode, sizeof(tokenDecode), &tbytes, tokenp, encryptToken.length()) != 0) {
+    if (mbedtls_base64_decode(tokenDecode, sizeof(tokenDecode), &tbytes,
+        reinterpret_cast<const unsigned char *>(encryptToken.c_str()), encryptToken.length()) != 0) {
         WRITE_LOG(LOG_FATAL, "base64 decode pubkey failed");
         return false;
     }
