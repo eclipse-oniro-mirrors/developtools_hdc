@@ -1,0 +1,50 @@
+{
+  "name": "@ohos/hdc_lite",
+  "description": "Lightweight HDC daemon (hdcd_lite) for L1 small/mini devices, trimmed from the L2 hdcd.",
+  "version": "3.2.0",
+  "license": "Apache License 2.0",
+  "publishAs": "code-segment",
+  "homePage": "https://gitee.com/openharmony",
+  "repository": "https://gitee.com/openharmony/developtools_hdc",
+  "supplier": "Origanization: OpenHarmony",
+  "segment": {
+    "destPath": "developtools/hdc"
+  },
+  "dirs": {},
+  "scripts": {},
+  "component": {
+    "name": "hdc_lite",
+    "subsystem": "developtools",
+    "syscap": [],
+    "features": [
+      "hdc_lite_support_tcp",
+      "hdc_lite_support_encrypt_tcp",
+      "hdc_lite_support_uart",
+      "hdc_lite_uart_node",
+      "hdc_lite_uart_baudrate",
+      "hdc_lite_uv_thread_size",
+      "hdc_lite_hilog",
+      "hdc_lite_os"
+    ],
+    "adapted_system_type": [ "small" ],
+    "rom": "500KB",
+    "ram": "3MB",
+    "deps": {
+      "components": [
+        "bounds_checking_function"
+      ],
+      "third_party": [
+        "mbedtls",
+        "lz4"
+      ]
+    },
+    "build": {
+      "sub_component": [
+        "//developtools/hdc/src/daemon_lite:hdcd_lite",
+        "//developtools/hdc/src/daemon_lite:uart_probe"
+      ],
+      "inner_kits": [],
+      "test": []
+    }
+  }
+}

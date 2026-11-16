@@ -1,0 +1,46 @@
+# Copyright (C) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# daemon_lite feature switches for L1 (mini/small) devices.
+# All trimmed modules are isolated by feature macros so vendors can re-enable
+# them per product. Defaults follow the L1 lightweight spec:
+#   USB  : always enabled (kept, no macro)
+#   TCP  : compile-time optional, default OFF
+#   UART : compile-time optional, default OFF
+declare_args() {
+  # TCP transport channel (HDC_SUPPORT_TCP). Links tcp.cpp/daemon_tcp.cpp when enabled.
+  hdc_lite_support_tcp = false
+  # TLS encryption over TCP (HDC_SUPPORT_ENCRYPT_TCP). Effective only with TCP on.
+  # Crypto stack is third_party/mbedtls (mbedtls_shared). Product builds must also
+  # set mbedtls_enable_ssl_srv=true (MBEDTLS_SSL_SRV_C) for the TLS1.3 PSK server.
+  hdc_lite_support_encrypt_tcp = true
+  # UART transport channel (HDC_SUPPORT_UART). Links uart.cpp/daemon_uart.cpp.
+  hdc_lite_support_uart = false
+  # UART device node (HDC_LITE_UART_NODE in adapter/small). hispark_taurus
+  # (Hi3516DV300): ttyAMA0 is kernel console + getty, so the free PL011 port
+  # is ttyAMA1; the L2 default "/dev/ttyS4" does not exist on this board.
+  hdc_lite_uart_node = "/dev/ttyAMA1"
+  # UART baud rate (HDC_LITE_UART_BAUDRATE in adapter/small). 115200 is the
+  # zero-divider-error gear (PL011 baud_base=115200, on-target verified by
+  # tools/uart_probe in round 9). The host side must match this rate.
+  hdc_lite_uart_baudrate = 115200
+  # libuv worker thread pool size for the lite daemon (RAM budget: smaller than L2's 4).
+  hdc_lite_uv_thread_size = 2
+  # HiLog backend for the lite daemon. Default OFF: L1 products ship hilog_lite
+  # which has no HILOG_IMPL; the printf/file fallback in utils_lite/base.cpp is
+  # used instead. Enabling requires the L2 hilog component (HILOG_IMPL).
+  hdc_lite_hilog = false
+  # OS adapter selection: "small" (Linux kernel L1) or "mini" (LiteOS kernel L1).
+  # Selects adapter/small or adapter/adapter sources and HDC_LITE_OS_SMALL/MINI.
+  hdc_lite_os = "small"
+}
