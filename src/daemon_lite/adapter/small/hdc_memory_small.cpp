@@ -16,8 +16,8 @@
 #include "hdc_memory.h"
 
 #include <cstdlib>
-#include <cstring>
 #include <malloc.h>
+#include <securec.h>
 
 namespace Hdc {
 namespace Adapter {
@@ -33,6 +33,9 @@ constexpr size_t MEM_ALLOC_MAX_SIZE = 64 * 1024 * 1024; // 64MB sanity cap
 // untouched, exactly like realloc.
 void *MemGrowCopy(void *ptr, size_t newSize)
 {
+    if (newSize == 0 || newSize > MEM_ALLOC_MAX_SIZE) {
+        return nullptr;
+    }
     void *newPtr = malloc(newSize);
     if (newPtr == nullptr) {
         return nullptr;
@@ -40,8 +43,9 @@ void *MemGrowCopy(void *ptr, size_t newSize)
     if (ptr != nullptr) {
         size_t oldSize = malloc_usable_size(ptr);
         size_t copySize = (oldSize < newSize) ? oldSize : newSize;
-        if (copySize > 0) {
-            memcpy(newPtr, ptr, copySize);
+        if (copySize > 0 && memcpy_s(newPtr, newSize, ptr, copySize) != EOK) {
+            free(newPtr);  // copy failed: report failure, original block intact
+            return nullptr;
         }
         free(ptr);
     }

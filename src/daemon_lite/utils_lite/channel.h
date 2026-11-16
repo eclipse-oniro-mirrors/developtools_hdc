@@ -47,6 +47,11 @@ protected:
     {
         return 0;
     }
+    // Packet loop of ReadStream (extracted for the function-size rule):
+    // consumes complete length-prefixed packets from ioBuf and returns the
+    // consumed offset; sets *needExit when the channel must be torn down.
+    static uint32_t ReadStreamPackets(HdcChannelBase *thisClass, HChannel hChannel,
+                                      uint32_t channelId, bool *needExit);
     virtual void NotifyInstanceChannelFree(HChannel /* hChannel */) {};
     void Send(const uint32_t channelId, uint8_t *bufPtr, const int size);
     void SendChannel(HChannel hChannel, uint8_t *bufPtr, const int size, const uint16_t commandFlag = 0);

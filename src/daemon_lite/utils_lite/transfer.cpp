@@ -515,71 +515,85 @@ void HdcTransferBase::OnFileOpen(HdcFsRequest *req)
     context->isFdOpen = true;
     context->openFd = req->result;
     if (context->master) { // master just read, and slave just write.
-        // init master
-        HdcFsRequest fs = {};
-        int rc = HdcFsFstat(nullptr, &fs, context->openFd, nullptr);
-        if (rc < 0) {
-            HdcFsReqCleanup(&fs);
-            char buffer[BUF_SIZE_DEFAULT] = { 0 };
-            HdcStrerrorR(rc, buffer, BUF_SIZE_DEFAULT);
-            std::string path = context->localPath;
-            thisClass->LogMsg(MSG_FAIL, "stat path:%s error:%s", path.c_str(), buffer);
-            WRITE_LOG(LOG_FATAL, "stat path:%s error:%s",
-                (Base::GetCaller() != Base::Caller::CLIENT ? Hdc::MaskString(path) : path).c_str(), buffer);
-            OnFileOpenFailed(context);
-            return;
-        }
-        WRITE_LOG(LOG_DEBUG, "HdcFsFstat result:%d fileSize:%llu",
-            context->openFd, fs.statbuf.st_size);
-        TransferConfig &st = context->transferConfig;
-        st.fileSize = fs.statbuf.st_size;
-        st.optionalName = context->localName;
-        if (st.holdTimestamp) {
-            st.atime = static_cast<uint64_t>(fs.statbuf.st_atim.tv_sec * HDC_TIME_CONVERT_BASE
-                                             + fs.statbuf.st_atim.tv_nsec);
-            st.mtime = static_cast<uint64_t>(fs.statbuf.st_mtim.tv_sec * HDC_TIME_CONVERT_BASE
-                                             + fs.statbuf.st_mtim.tv_nsec);
-        }
-        st.path = context->remotePath;
-        // update ctxNow=context child value
-        context->fileSize = st.fileSize;
-        context->fileMode.perm = fs.statbuf.st_mode;
-        context->fileMode.uId = fs.statbuf.st_uid;
-        context->fileMode.gId = fs.statbuf.st_gid;
-#if defined(SURPPORT_SELINUX)
-        char *con = nullptr;
-        int getfileconRet = getfilecon(context->localPath.c_str(), &con);
-        if (getfileconRet < 0) {
-            WRITE_LOG(LOG_WARN, "getfilecon failed, ret:%d, errno:%d", getfileconRet, errno);
-        } else if (con != nullptr) {
-            context->fileMode.context = con;
-            freecon(con);
-        }
-#endif
-        HdcFsReqCleanup(&fs);
-        thisClass->CheckMaster(context);
+        OnFileOpenMaster(context);
     } else {  // write
-        if (context->fileModeSync) {
-            FileMode &mode = context->fileMode;
-            HdcFsRequest fs = {};
-            HdcFsChmod(nullptr, &fs, context->localPath.c_str(), mode.perm, nullptr);
-            HdcFsChown(nullptr, &fs, context->localPath.c_str(), mode.uId, mode.gId, nullptr);
-            HdcFsReqCleanup(&fs);
+        OnFileOpenWrite(thisClass, context);
+    }
+}
+
+// Master half of OnFileOpen (extracted: G.FUD.05 function-size rule): stat the
+// freshly opened fd, fill the transfer config and hand over to CheckMaster.
+void HdcTransferBase::OnFileOpenMaster(CtxFile *context)
+{
+    HdcTransferBase *thisClass = static_cast<HdcTransferBase *>(context->thisClass);
+    HdcFsRequest fs = {};
+    int rc = HdcFsFstat(nullptr, &fs, context->openFd, nullptr);
+    if (rc < 0) {
+        HdcFsReqCleanup(&fs);
+        char buffer[BUF_SIZE_DEFAULT] = { 0 };
+        HdcStrerrorR(rc, buffer, BUF_SIZE_DEFAULT);
+        std::string path = context->localPath;
+        thisClass->LogMsg(MSG_FAIL, "stat path:%s error:%s", path.c_str(), buffer);
+        WRITE_LOG(LOG_FATAL, "stat path:%s error:%s",
+            (Base::GetCaller() != Base::Caller::CLIENT ? Hdc::MaskString(path) : path).c_str(), buffer);
+        OnFileOpenFailed(context);
+        return;
+    }
+    WRITE_LOG(LOG_DEBUG, "HdcFsFstat result:%d fileSize:%llu",
+        context->openFd, fs.statbuf.st_size);
+    TransferConfig &st = context->transferConfig;
+    st.fileSize = fs.statbuf.st_size;
+    st.optionalName = context->localName;
+    if (st.holdTimestamp) {
+        st.atime = static_cast<uint64_t>(fs.statbuf.st_atim.tv_sec * HDC_TIME_CONVERT_BASE +
+                                         fs.statbuf.st_atim.tv_nsec);
+        st.mtime = static_cast<uint64_t>(fs.statbuf.st_mtim.tv_sec * HDC_TIME_CONVERT_BASE +
+                                         fs.statbuf.st_mtim.tv_nsec);
+    }
+    st.path = context->remotePath;
+    // update ctxNow=context child value
+    context->fileSize = st.fileSize;
+    context->fileMode.perm = fs.statbuf.st_mode;
+    context->fileMode.uId = fs.statbuf.st_uid;
+    context->fileMode.gId = fs.statbuf.st_gid;
+#if defined(SURPPORT_SELINUX)
+    char *con = nullptr;
+    int getfileconRet = getfilecon(context->localPath.c_str(), &con);
+    if (getfileconRet < 0) {
+        WRITE_LOG(LOG_WARN, "getfilecon failed, ret:%d, errno:%d", getfileconRet, errno);
+    } else if (con != nullptr) {
+        context->fileMode.context = con;
+        freecon(con);
+    }
+#endif
+    HdcFsReqCleanup(&fs);
+    thisClass->CheckMaster(context);
+}
+
+// Write half of OnFileOpen (extracted: G.FUD.05 function-size rule): restore
+// file mode/context on the slave and answer the master with feature flags.
+void HdcTransferBase::OnFileOpenWrite(HdcTransferBase *thisClass, CtxFile *context)
+{
+    if (context->fileModeSync) {
+        FileMode &mode = context->fileMode;
+        HdcFsRequest fs = {};
+        HdcFsChmod(nullptr, &fs, context->localPath.c_str(), mode.perm, nullptr);
+        HdcFsChown(nullptr, &fs, context->localPath.c_str(), mode.uId, mode.gId, nullptr);
+        HdcFsReqCleanup(&fs);
 
 #if defined(SURPPORT_SELINUX)
-            if (!mode.context.empty()) {
-                WRITE_LOG(LOG_DEBUG, "setfilecon from master = %s", mode.context.c_str());
-                setfilecon(context->localPath.c_str(), mode.context.c_str());
-            }
+        if (!mode.context.empty()) {
+            WRITE_LOG(LOG_DEBUG, "setfilecon from master = %s", mode.context.c_str());
+            setfilecon(context->localPath.c_str(), mode.context.c_str());
+        }
 #endif
-        }
-        union FeatureFlagsUnion f{};
-        if (!thisClass->AddFeatures(f)) {
-            WRITE_LOG(LOG_FATAL, "AddFeatureFlag failed");
-            thisClass->SendToAnother(thisClass->commandBegin, nullptr, 0);
-        } else {
-            thisClass->SendToAnother(thisClass->commandBegin, f.raw, sizeof(f));
-        }
+    }
+    union FeatureFlagsUnion f{};
+    if (!thisClass->AddFeatures(f)) {
+        WRITE_LOG(LOG_FATAL, "AddFeatureFlag failed");
+        thisClass->SendToAnother(thisClass->commandBegin, nullptr, 0);
+    } else {
+        thisClass->SendToAnother(thisClass->commandBegin, f.raw, sizeof(f));
     }
 }
 

@@ -115,8 +115,10 @@ protected:
     mbedtls_ssl_context ssl = {};    // ex SSL
     int ciphersuites[2] = { 0, 0 };  // conf_ciphersuites keeps the pointer, must outlive sslConf
     // mutable: the (const) BIO accessors mutate the buffers, as the old BIO* members did
-    mutable HdcMemBio inBio;   // ex inBIO: SSL decrypt: BIO_write from buffer to "in" , then SSL read from "in" to another buffer.
-    mutable HdcMemBio outBio;  // ex outBIO: SSL encrypt: SSL_write form buffer, then BIO_read from "out" to another buffer.
+    // ex inBIO: SSL decrypt: BIO_write from buffer to "in" , then SSL read from "in" to another buffer.
+    mutable HdcMemBio inBio;
+    // ex outBIO: SSL encrypt: SSL_write form buffer, then BIO_read from "out" to another buffer.
+    mutable HdcMemBio outBio;
 };
 } // namespace Hdc
 #endif // HDC_SSL_H

@@ -131,7 +131,6 @@ using HUSB = struct HdcUSB *;
 
 #ifdef HDC_SUPPORT_UART
 struct HdcUART {
-
     // we also make this for daemon side
     int devUartHandle = -1;
     // if we want to cancel io (read thread exit)

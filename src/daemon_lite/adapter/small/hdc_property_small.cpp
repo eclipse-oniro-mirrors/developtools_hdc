@@ -123,8 +123,8 @@ bool DeviceReboot(const std::string &cmd)
         WRITE_LOG(LOG_WARN, "DeviceReboot: cmd too long, size:%zu", cmd.size());
         return false;
     }
-    if (cmd != "" && cmd != "recovery" && cmd != "bootloader" && cmd != "fastboot" && cmd != "shutdown"
-        && cmd != "restart" && cmd != "cold" && cmd != "flashd") {
+    if (cmd != "" && cmd != "recovery" && cmd != "bootloader" && cmd != "fastboot" &&
+        cmd != "shutdown" && cmd != "restart" && cmd != "cold" && cmd != "flashd") {
         WRITE_LOG(LOG_WARN, "DeviceReboot: unauthorized reboot target:%s", cmd.c_str());
         return false;
     }

@@ -43,7 +43,7 @@ bool CheckBundlePath(const std::string &bundleName, std::string &mountPath)
         HdcFsReqCleanup(&req);
         return false;
     }
-    if (req.statbuf.st_mode & S_IFLNK) {
+    if (req.statbuf.stMode & S_IFLNK) {
         WRITE_LOG(LOG_FATAL, "debug path %s is a symlink", bundlePath.c_str());
         HdcFsReqCleanup(&req);
         return false;

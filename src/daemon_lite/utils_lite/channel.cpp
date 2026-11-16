@@ -138,12 +138,43 @@ void HdcChannelBase::WorkerPendding()
     HdcLoopClose(loopMain);
 }
 
+// Packet loop of ReadStream (extracted: G.FUD.05 function-size rule).
+uint32_t HdcChannelBase::ReadStreamPackets(HdcChannelBase *thisClass, HChannel hChannel,
+                                           uint32_t channelId, bool *needExit)
+{
+    uint32_t indexBuf = 0;
+    while (hChannel->availTailIndex > DWORD_SERIALIZE_SIZE) {
+        uint32_t size = ntohl(*reinterpret_cast<uint32_t *>(hChannel->ioBuf + indexBuf));  // big endian
+        if (size == 0 || size > HDC_BUF_MAX_BYTES) {
+            WRITE_LOG(LOG_FATAL, "ReadStream size:%u channelId:%u", size, channelId);
+            *needExit = true;
+            break;
+        }
+        if (static_cast<uint32_t>(hChannel->availTailIndex - DWORD_SERIALIZE_SIZE) < size) {
+            break;
+        }
+        int childRet = thisClass->ReadChannel(hChannel, reinterpret_cast<uint8_t *>(hChannel->ioBuf) +
+                                                       DWORD_SERIALIZE_SIZE + indexBuf, size);
+        if (childRet < 0) {
+            WRITE_LOG(LOG_WARN, "ReadStream childRet:%d channelId:%u keepAlive:%d",
+                childRet, channelId, hChannel->keepAlive);
+            if (!hChannel->keepAlive) {
+                *needExit = true;
+                break;
+            }
+        }
+        // update io
+        hChannel->availTailIndex -= DWORD_SERIALIZE_SIZE;
+        hChannel->availTailIndex -= static_cast<int>(size);
+        indexBuf += DWORD_SERIALIZE_SIZE + size;
+    }
+    return indexBuf;
+}
+
 void HdcChannelBase::ReadStream(HdcStream *tcp, ssize_t nread, const HdcBuffer *buf)
 {
     StartTraceScope("HdcChannelBase::ReadStream");
-    uint32_t size = 0;
     uint32_t indexBuf = 0;
-    int childRet = 0;
     bool needExit = false;
     HChannel hChannel = static_cast<HChannel>(tcp->data);
     HdcChannelBase *thisClass = static_cast<HdcChannelBase *>(hChannel->clsChannel);
@@ -169,31 +200,7 @@ void HdcChannelBase::ReadStream(HdcStream *tcp, ssize_t nread, const HdcBuffer *
     } else {
         hChannel->availTailIndex += nread;
     }
-    while (hChannel->availTailIndex > DWORD_SERIALIZE_SIZE) {
-        size = ntohl(*reinterpret_cast<uint32_t *>(hChannel->ioBuf + indexBuf));  // big endian
-        if (size == 0 || size > HDC_BUF_MAX_BYTES) {
-            WRITE_LOG(LOG_FATAL, "ReadStream size:%u channelId:%u", size, channelId);
-            needExit = true;
-            break;
-        }
-        if (static_cast<uint32_t>(hChannel->availTailIndex - DWORD_SERIALIZE_SIZE) < size) {
-            break;
-        }
-        childRet = thisClass->ReadChannel(hChannel, reinterpret_cast<uint8_t *>(hChannel->ioBuf) +
-                                          DWORD_SERIALIZE_SIZE + indexBuf, size);
-        if (childRet < 0) {
-            WRITE_LOG(LOG_WARN, "ReadStream childRet:%d channelId:%u keepAlive:%d",
-                childRet, channelId, hChannel->keepAlive);
-            if (!hChannel->keepAlive) {
-                needExit = true;
-                break;
-            }
-        }
-        // update io
-        hChannel->availTailIndex -= DWORD_SERIALIZE_SIZE;
-        hChannel->availTailIndex -= static_cast<int>(size);
-        indexBuf += DWORD_SERIALIZE_SIZE + size;
-    }
+    indexBuf = ReadStreamPackets(thisClass, hChannel, channelId, &needExit);
     if (indexBuf > 0 && hChannel->availTailIndex > 0) {
         if (memmove_s(hChannel->ioBuf, hChannel->bufSize, hChannel->ioBuf + indexBuf, hChannel->availTailIndex)) {
             needExit = true;
@@ -404,9 +411,11 @@ void HdcChannelBase::SendChannel(HChannel hChannel, uint8_t *bufPtr, const int s
         ++hChannel->ref;
         int ret = -1;
         if (commandFlag == CMD_FILE_DATA || commandFlag == CMD_APP_DATA) {
-            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, reinterpret_cast<void *>(FileCmdWriteCallback), data);
+            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr,
+                                       reinterpret_cast<void *>(FileCmdWriteCallback), data);
         } else {
-            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, reinterpret_cast<void *>(WriteCallback), data);
+            ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr,
+                                       reinterpret_cast<void *>(WriteCallback), data);
         }
         if (ret < 0) {
             WRITE_LOG(LOG_WARN, "SendChannel SendToStreamEx failed ret:%d sizeNewBuf:%d", ret, sizeNewBuf);
@@ -691,7 +700,8 @@ void HdcChannelBase::EchoToClient(HChannel hChannel, uint8_t *bufPtr, const int 
     sendStream = reinterpret_cast<HdcStream *>(&hChannel->hChildWorkTCP);
     if (!HdcIsClosing(reinterpret_cast<const HdcHandle *>(sendStream)) && HdcIsWritable(sendStream)) {
         ++hChannel->ref;
-        int ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr, reinterpret_cast<void *>(WriteCallback), data);
+        int ret = Base::SendToStreamEx(sendStream, data, sizeNewBuf, nullptr,
+                                       reinterpret_cast<void *>(WriteCallback), data);
         if (ret < 0) {
             WRITE_LOG(LOG_WARN, "EchoToClient SendToStreamEx failed ret:%d channelId:%u", ret, hChannel->channelId);
             delete[] data;

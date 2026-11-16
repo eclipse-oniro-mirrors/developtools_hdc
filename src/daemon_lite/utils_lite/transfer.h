@@ -125,6 +125,9 @@ protected:
     };
 
     static void OnFileOpen(HdcFsRequest *req);
+    // OnFileOpen halves (extracted for G.FUD.05 function-size rule)
+    static void OnFileOpenMaster(CtxFile *context);
+    static void OnFileOpenWrite(HdcTransferBase *thisClass, CtxFile *context);
     static void OnFileOpenFailed(CtxFile *context);
     static void OnFileClose(CtxFile *context);
     bool CheckSandboxOptionCompatibility(const string &option, CtxFile *context);

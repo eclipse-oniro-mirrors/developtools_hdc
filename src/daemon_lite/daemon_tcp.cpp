@@ -92,7 +92,7 @@ void HdcDaemonTCP::TransmitConfig(const sockaddr *addrSrc, HdcUdp *handle)
     }
     // HdcUdpSend may defer the actual sendmsg, so the payload must not live on the stack.
     int rc = HdcUdpSend(req, handle, &sndbuf, 1,
-                         reinterpret_cast<const struct sockaddr *>(&addrDst), SendUDPFinish);
+                        reinterpret_cast<const struct sockaddr *>(&addrDst), SendUDPFinish);
     if (rc < 0) {
         WRITE_LOG(LOG_WARN, "TransmitConfig HdcUdpSend failed rc:%d", rc);
         delete req;  // the callback is not invoked when HdcUdpSend fails
@@ -126,7 +126,7 @@ void HdcDaemonTCP::AcceptClient(HdcStream *server, int /* status */)
     Base::TryCloseHandle((HdcHandle *)&hSession->hWorkTCP);
     Base::StartWorkThread(ptrLoop, ptrConnect->SessionWorkThread, Base::FinishWorkThread, hSession);
     // wait for thread up
-    while (hSession->childLoop.active_handles == 0) {
+    while (hSession->childLoop.activeHandles == 0) {
         usleep(maxWaitTime);
     }
     Base::SendToPollFd(hSession->ctrlFd[STREAM_MAIN], ctrl.data(), ctrl.size());

@@ -30,7 +30,7 @@ bool Compress::AddPath(std::string path)
         }
         return false;
     }
-    if (req.statbuf.st_mode & S_IFREG) {
+    if (req.statbuf.stMode & S_IFREG) {
         return AddEntry(path);
     }
     if (!AddEntry(path)) {
@@ -93,7 +93,7 @@ bool Compress::SaveToFile(std::string localPath)
     }
     HdcFsRequest req;
     int rc = HdcFsLstat(nullptr, &req, localPath.c_str(), nullptr);
-    if (rc == 0 && req.statbuf.st_mode & S_IFDIR) {
+    if (rc == 0 && req.statbuf.stMode & S_IFDIR) {
         return false;
     }
 

@@ -138,9 +138,9 @@ bool HdcDaemonApp::CommandDispatch(const uint16_t command, uint8_t *payload, con
                 taskInfo->channelId, Hdc::MaskSessionIdToString(taskInfo->sessionId).c_str(),
                 Hdc::MaskString(ctxNow.localPath).c_str(), Hdc::MaskString(ctxNow.remotePath).c_str());
             HdcFsOpen(loopTask, openReq, ctxNow.localPath.c_str(),
-                       HDC_IO_FS_O_TRUNC | HDC_IO_FS_O_CREAT | HDC_IO_FS_O_WRONLY | HDC_IO_FS_O_NOFOLLOW,
-                       S_IWUSR | S_IRUSR | S_IRGRP | S_IROTH,
-                       OnFileOpen);
+                      HDC_IO_FS_O_TRUNC | HDC_IO_FS_O_CREAT | HDC_IO_FS_O_WRONLY | HDC_IO_FS_O_NOFOLLOW,
+                      S_IWUSR | S_IRUSR | S_IRGRP | S_IROTH,
+                      OnFileOpen);
             break;
         }
         case CMD_APP_UNINSTALL: {

@@ -139,7 +139,7 @@ void HdcTCPBase::ReadStream(HdcStream *tcp, ssize_t nread, const HdcBuffer *buf)
 
 bool HdcTCPBase::WriteUvSslFd(HdcTcp *tcp, uint8_t *buf, int size, int &cnt)
 {
-    if (!tcp || !buf || size < 0 ||cnt < 0) {
+    if (!tcp || !buf || size < 0 || cnt < 0) {
         WRITE_LOG(LOG_FATAL, "WriteUvSslFd error, input parameter abnormal.");
         return false;
     }
@@ -189,23 +189,25 @@ int HdcTCPBase::WriteUvTcpFd(HdcTcp *tcp, uint8_t *buf, int size)
 #else
         int rc = send(fd, reinterpret_cast<const char*>(data), cnt, 0);
 #endif
-        if (rc < 0) {
-            int err = errno;
-            if (err == EINTR || err == EAGAIN) {
-                if (++intrcnt > intrmax) {
-                    WRITE_LOG(LOG_WARN, "WriteUvTcpFd fd:%d send interrupt err:%d", fd, err);
-                    intrcnt = 0;
-                }
-                std::this_thread::yield();
-                continue;
-            } else {
-                WRITE_LOG(LOG_FATAL, "WriteUvTcpFd fd:%d send rc:%d err:%d", fd, rc, err);
-                cnt = ERR_GENERIC;
-                break;
-            }
+        if (rc > 0) {
+            data += rc;
+            cnt -= rc;
+            continue;
         }
-        data += rc;
-        cnt -= rc;
+        int err = errno;
+        bool retry = (rc < 0) && (err == EINTR || err == EAGAIN);
+        if (!retry) {
+            WRITE_LOG(LOG_FATAL, "WriteUvTcpFd fd:%d send rc:%d err:%d", fd, rc, err);
+            cnt = ERR_GENERIC;
+            break;
+        }
+        // Interrupted or would-block: yield and retry, with a bounded warn
+        // (nesting flattened from 5 to 4 levels, G.FUD.05).
+        if (++intrcnt > intrmax) {
+            WRITE_LOG(LOG_WARN, "WriteUvTcpFd fd:%d send interrupt err:%d", fd, err);
+            intrcnt = 0;
+        }
+        std::this_thread::yield();
     }
     delete[] buf;
     return cnt == 0 ? size : cnt;

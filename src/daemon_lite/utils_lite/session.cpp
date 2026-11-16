@@ -560,14 +560,15 @@ void HdcSessionBase::FreeSessionFinally(HdcIdle *handle)
 void HdcSessionBase::FreeSessionContinue(HSession hSession)
 {
     auto closeSessionTCPHandle = [](HdcHandle *handle) -> void {
-        HSession hSession = static_cast<HSession>(handle->data);
-        --hSession->uvHandleRef;
+        // G.EXP.10: renamed — was `hSession`, shadowing the function parameter.
+        HSession closedSession = static_cast<HSession>(handle->data);
+        --closedSession->uvHandleRef;
         Base::TryCloseHandle(handle);
-        if (handle == reinterpret_cast<HdcHandle *>(hSession->pollHandle[STREAM_MAIN])) {
+        if (handle == reinterpret_cast<HdcHandle *>(closedSession->pollHandle[STREAM_MAIN])) {
             WRITE_LOG(LOG_INFO, "closeSessionTCPHandle CloseSocketPair ctrlFd, sid:%s",
-                Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
-            Base::CloseSocketPair(hSession->ctrlFd);
-            free(hSession->pollHandle[STREAM_MAIN]);
+                Hdc::MaskSessionIdToString(closedSession->sessionId).c_str());
+            Base::CloseSocketPair(closedSession->ctrlFd);
+            free(closedSession->pollHandle[STREAM_MAIN]);
         }
     };
     if (hSession->connType == CONN_TCP) {
@@ -1283,15 +1284,16 @@ bool HdcSessionBase::DispatchMainThreadCommand(HSession hSession, const CtrlStru
             HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
             hSessionBase->StopHeartbeatWork(hSession);
             auto closeSessionChildThreadTCPHandle = [](HdcHandle *handle) -> void {
-                HSession hSession = static_cast<HSession>(handle->data);
+                // G.EXP.10: renamed — was `hSession`, shadowing the outer variable.
+                HSession closedSession = static_cast<HSession>(handle->data);
                 Base::TryCloseHandle(handle);
-                if (handle == reinterpret_cast<HdcHandle *>(hSession->pollHandle[STREAM_WORK])) {
-                    free(hSession->pollHandle[STREAM_WORK]);
+                if (handle == reinterpret_cast<HdcHandle *>(closedSession->pollHandle[STREAM_WORK])) {
+                    free(closedSession->pollHandle[STREAM_WORK]);
                 }
-                if (--hSession->uvChildRef == 0) {
+                if (--closedSession->uvChildRef == 0) {
                     WRITE_LOG(LOG_WARN, "Dispatch MainThreadCommand uv stop childLoop sessionId:%s",
-                        Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
-                    HdcStop(&hSession->childLoop);
+                        Hdc::MaskSessionIdToString(closedSession->sessionId).c_str());
+                    HdcStop(&closedSession->childLoop);
                 };
             };
             constexpr int uvChildRefOffset = 2;
@@ -1381,18 +1383,19 @@ void HdcSessionBase::ReChildLoopForSessionClear(HSession hSession)
     WRITE_LOG(LOG_INFO, "ReChildLoopForSessionClear sessionId:%s",
         Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
     auto clearTaskForSessionFinish = [](HdcTimer *handle) -> void {
-        HSession hSession = static_cast<HSession>(handle->data);
-        hSession->clearTaskTimes++;
-        HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(hSession->classInstance);
-        if (thisClass->taskCount && (hSession->clearTaskTimes < 50)) {    //50: 50 * 120ms = 6s
+        // G.EXP.10: renamed — was `hSession`, shadowing the function parameter.
+        HSession clearSession = static_cast<HSession>(handle->data);
+        clearSession->clearTaskTimes++;
+        HdcSessionBase *thisClass = static_cast<HdcSessionBase *>(clearSession->classInstance);
+        if (thisClass->taskCount && (clearSession->clearTaskTimes < 50)) {    //50: 50 * 120ms = 6s
             return;
         }
-        if (hSession->clearTaskTimes >= 50) {   //50: 50 * 120ms = 6s
+        if (clearSession->clearTaskTimes >= 50) {   //50: 50 * 120ms = 6s
             WRITE_LOG(LOG_FATAL, "ReChildLoopForSessionClear exited due to timeout of 6s");
         }
         // all task has been free
         HdcClose(reinterpret_cast<HdcHandle *>(handle), Base::CloseTimerCallback);
-        HdcStop(&hSession->childLoop);  // stop ReChildLoopForSessionClear pendding
+        HdcStop(&clearSession->childLoop);  // stop ReChildLoopForSessionClear pendding
     };
     Base::TimerUvTask(&hSession->childLoop, hSession, clearTaskForSessionFinish,
                       (GLOBAL_TIMEOUT * TIME_BASE) / UV_DEFAULT_INTERVAL);

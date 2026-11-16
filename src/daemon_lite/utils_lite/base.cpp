@@ -264,7 +264,7 @@ namespace Base {
                 }
             }
             if (req.result == 0) {
-                totalSize += req.statbuf.st_size;
+                totalSize += req.statbuf.stSize;
             }
             HdcFsReqCleanup(&req);
             if (totalSize > limitDirSize) {
@@ -526,7 +526,7 @@ namespace Base {
             }
             return;
         }
-        uint64_t size = fs.statbuf.st_size;
+        uint64_t size = fs.statbuf.stSize;
         if (size < MAX_LOG_FILE_SIZE) {
             return;
         }
@@ -887,7 +887,8 @@ static void EchoLog(string &buf)
             // posix_io counterpart and no daemon-side caller passes handleSend,
             // so both branches funnel into HdcWrite; see LIBUV_POSIX_REPLACEMENT.md.
             (void)handleSend;
-            ret = HdcWrite(reqWrite, handleStream, &bfr, 1, reinterpret_cast<HdcWriteCb>(const_cast<void *>(finishCallback)));
+            ret = HdcWrite(reqWrite, handleStream, &bfr, 1,
+                           reinterpret_cast<HdcWriteCb>(const_cast<void *>(finishCallback)));
             if (ret < 0) {
                 WRITE_LOG(LOG_WARN, "SendToStreamEx, HdcWrite false, size:%d", bufLen);
                 delete reqWrite;
@@ -1167,7 +1168,7 @@ static void EchoLog(string &buf)
             }
             return -1;
         }
-        size_t nFileSize = req.statbuf.st_size;
+        size_t nFileSize = req.statbuf.stSize;
         size_t readMax = 0;
         uint8_t dynamicBuf = 0;
         ret = -3;  // -3:error for ReadBinFile
@@ -1558,7 +1559,7 @@ static void EchoLog(string &buf)
                 BuildErrorString(localPath, "lstat", buf, errStr);
             }
 
-            mode = req.statbuf.st_mode;
+            mode = req.statbuf.stMode;
             HdcFsReqCleanup(&req);
 
             if ((r == 0) && (mode & S_IFDIR)) {
@@ -1616,7 +1617,7 @@ static void EchoLog(string &buf)
                 return false;
             }
         } else {
-            mode_t mode = req.statbuf.st_mode;
+            mode_t mode = req.statbuf.stMode;
             if (!((mode & S_IFMT) == S_IFDIR)) {
                 if (GetCaller() == Caller::CLIENT) {
                     WRITE_LOG(LOG_WARN, "%s exist, not directory", path.c_str());

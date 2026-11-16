@@ -182,7 +182,6 @@ int AsyncCmd::ThreadFork(const string &command, const string &optionPath, int &c
 
 void AsyncCmd::ChildProcessExecute(const string &command, const string &optionPath)
 {
-
     string shellPath = Base::GetShellPath();
     if (shellPath.empty()) {
         WRITE_LOG(LOG_FATAL, "not found shell path");

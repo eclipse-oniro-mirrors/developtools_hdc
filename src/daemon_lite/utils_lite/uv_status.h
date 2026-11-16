@@ -61,8 +61,8 @@ private:
 class CallStatGuard {
 public:
     CallStatGuard(LoopStatus &loopStatus, const HdcLoop *loop, const string &handle) : mCommitted(false),
-                                                                                         mLoop(loop),
-                                                                                         mLoopStatus(loopStatus)
+        mLoop(loop),
+        mLoopStatus(loopStatus)
     {
         mLoopStatus.HandleStart(loop, handle);
     }

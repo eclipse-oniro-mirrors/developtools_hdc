@@ -109,6 +109,9 @@ public:
     int Send(const uint32_t sessionId, const uint32_t channelId, const uint16_t commandFlag, const uint8_t *data,
              const int dataSize);
     int SendByProtocol(HSession hSession, uint8_t *bufPtr, const int bufLen, bool echo = false);
+    // Worker behind SendByProtocol: routes one frame by connType (declared here
+    // because it is an out-of-line member; the revert drop made it undeclared).
+    int SendByConnType(HSession hSession, uint8_t *bufPtr, const int bufLen, bool echo = false);
     virtual HSession AdminSession(const uint8_t op, const uint32_t sessionId, HSession hInput);
     virtual int FetchIOBuf(HSession hSession, uint8_t *ioBuf, int read);
 #ifdef HDC_SUPPORT_ENCRYPT_TCP

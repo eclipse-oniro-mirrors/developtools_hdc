@@ -61,11 +61,11 @@ void LogFatal(const char* format, const std::string& str)
 
 bool ValidateTarFile(const std::string& tarPath, const HdcStat& stat)
 {
-    if (!(stat.st_mode & S_IFREG)) {
+    if (!(stat.stMode & S_IFREG)) {
         LogFatal("%s not exist, or not file", tarPath);
         return false;
     }
-    if (stat.st_size == 0 || stat.st_size % HEADER_LEN != 0) {
+    if (stat.stSize == 0 || stat.stSize % HEADER_LEN != 0) {
         LogFatal("file is not tar %s", tarPath);
         return false;
     }
@@ -74,11 +74,11 @@ bool ValidateTarFile(const std::string& tarPath, const HdcStat& stat)
 
 bool ValidateDecompressPath(const std::string& decPath, const HdcStat& stat)
 {
-    if (stat.st_mode & S_IFLNK) {
+    if (stat.stMode & S_IFLNK) {
         LogFatal("path is a symlink, path traversal attack detected: %s", decPath);
         return false;
     }
-    if (stat.st_mode & S_IFREG) {
+    if (stat.stMode & S_IFREG) {
         LogFatal("path exist, but is not a directory %s", decPath);
         return false;
     }

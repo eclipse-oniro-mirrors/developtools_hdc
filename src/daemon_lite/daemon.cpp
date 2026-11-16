@@ -72,7 +72,7 @@ std::string SanitizeHostname(const std::string& hostname)
 
 // G.CNS.02: key/pubkey material is masked with only its first half before it
 // goes into a log line; the divisor is named instead of a bare /2.
-constexpr size_t maskKeyHalfDiv = 2;
+constexpr size_t MASK_KEY_HALF_DIV = 2;
 
 }
 
@@ -332,7 +332,6 @@ UserPermit HdcDaemon::PostUIConfirm(string hostname, string pubkey)
         return REFUSE;
     }
     hostname = SanitizeHostname(hostname);
-
     // then write para for setting
     if (!Adapter::PropertySet("persist.hdc.client.hostname", hostname.c_str())) {
         WRITE_LOG(LOG_FATAL, "set param(%s) failed", Hdc::MaskString(hostname).c_str());
@@ -360,7 +359,7 @@ UserPermit HdcDaemon::PostUIConfirm(string hostname, string pubkey)
     string authResult;
     if (!Adapter::PropertyGet("persist.hdc.daemon.auth_result", authResult)) {
         WRITE_LOG(LOG_FATAL, "user refuse [%s] this developer [%s]",
-            authResult.c_str(), Hdc::MaskString(hostname).c_str());
+                authResult.c_str(), Hdc::MaskString(hostname).c_str());
         return REFUSE;
     }
     WRITE_LOG(LOG_FATAL, "user permit_result [%s] for this developer [%s]",
@@ -389,7 +388,7 @@ bool HdcDaemon::GetHostPubkeyInfo(const string& buf, string& hostname, string& p
     hostname = buf.substr(0, tmp);
     pubkey = buf.substr(tmp + 1);
     WRITE_LOG(LOG_INFO, "hostname is [%s], pubkey is [%s]", Hdc::MaskString(hostname).c_str(),
-        Hdc::MaskString(pubkey.substr(0, pubkey.size() / maskKeyHalfDiv)).c_str());
+        Hdc::MaskString(pubkey.substr(0, pubkey.size() / MASK_KEY_HALF_DIV)).c_str());
 
     return (!hostname.empty() && !pubkey.empty());
 }
@@ -446,7 +445,7 @@ void HdcDaemon::UpdateKnownHosts(const string& key)
     keyofs.close();
 
     WRITE_LOG(LOG_FATAL, "save new key [%s] into keyfile %s over",
-              Hdc::MaskString(key.substr(0, key.size() / maskKeyHalfDiv)).c_str(), keyfile);
+              Hdc::MaskString(key.substr(0, key.size() / MASK_KEY_HALF_DIV)).c_str(), keyfile);
 
     return;
 }
@@ -470,7 +469,7 @@ bool HdcDaemon::AlreadyInKnownHosts(const string& key)
     }
 
     WRITE_LOG(LOG_FATAL, "key [%s] not in keyfile %s",
-              Hdc::MaskString(key.substr(0, key.size() / maskKeyHalfDiv)).c_str(), keyfile);
+              Hdc::MaskString(key.substr(0, key.size() / MASK_KEY_HALF_DIV)).c_str(), keyfile);
 
     keyifs.close();
     return false;
@@ -500,8 +499,8 @@ bool HdcDaemon::HandDaemonAuthInit(HSession hSession, const uint32_t channelId, 
     }
     string bufString = SerialStruct::SerializeToString(handshake);
     Send(hSession->sessionId, channelId, CMD_KERNEL_HANDSHAKE,
-            reinterpret_cast<uint8_t *>(const_cast<char *>(bufString.c_str())),
-            bufString.size());
+        reinterpret_cast<uint8_t *>(const_cast<char *>(bufString.c_str())),
+        bufString.size());
 
     InitSessionAuthInfo(hSession->sessionId, hSession->tokenRSA);
     return true;
@@ -551,16 +550,7 @@ bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId
             break;
         }
 
-        std::thread notifymsg([this, &handshake, channelId, &hSession]() {
-            std::string confirmmsg = "[E000002]:The device unauthorized.\r\n"\
-                                     "This server's public key is not set.\r\n"\
-                                     "Please check for a confirmation dialog on your device.\r\n"\
-                                     "Otherwise try 'hdc kill' if that seems wrong.";
-            this->HandleAuthFailed(handshake, channelId, hSession, confirmmsg);
-        });
-        notifymsg.detach();
-
-        UserPermit permit = PostUIConfirm(hostname, pubkey);
+        UserPermit permit = ConfirmPubkeyWithUser(hostname, pubkey, handshake, channelId, hSession);
         if (permit == ALLOWONCE) {
             WRITE_LOG(LOG_FATAL, "user allow onece for %s", sessionIdMaskStr.c_str());
             ret = true;
@@ -584,6 +574,23 @@ bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId
         HandleAuthFailed(handshake, channelId, hSession, notifymsg);
     }
     return true;
+}
+
+// Extracted from HandDaemonAuthPubkey (G.FUD.05 function-size rule): fire the
+// "device unauthorized" notice thread, then surface the user confirmation
+// dialog and return its verdict.
+UserPermit HdcDaemon::ConfirmPubkeyWithUser(const string &hostname, const string &pubkey,
+                                            SessionHandShake &handshake, uint32_t channelId, HSession hSession)
+{
+    std::thread notifymsg([this, &handshake, channelId, &hSession]() {
+        std::string confirmmsg = "[E000002]:The device unauthorized.\r\n"\
+                                 "This server's public key is not set.\r\n"\
+                                 "Please check for a confirmation dialog on your device.\r\n"\
+                                 "Otherwise try 'hdc kill' if that seems wrong.";
+        this->HandleAuthFailed(handshake, channelId, hSession, confirmmsg);
+    });
+    notifymsg.detach();
+    return PostUIConfirm(hostname, pubkey);
 }
 
 /*
@@ -652,7 +659,7 @@ bool HdcDaemon::AuthVerifyRsaSign(HSession hSession, const string &tokenSign, co
         // the length of vaild sign result for BASE64 can't bigger than  pubkey modulus size * 2
         if (tokenSign.size() > (mbedtls_pk_get_len(pubkey) * (size_t)2)) {
             WRITE_LOG(LOG_FATAL, "invalid base64 sign size %zd for session %s", tokenSign.size(),
-            Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
+                Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
             break;
         }
         // padding(PSS) / saltlen(AUTO) / signature md(SHA512) are applied inside
@@ -720,7 +727,7 @@ bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, con
         return false;
     }
     if (mbedtls_rsa_rsassa_pkcs1_v15_verify(rsa, MBEDTLS_MD_NONE, token.size(),
-        reinterpret_cast<const unsigned char *>(token.c_str()), tokenDecode) != 0) {
+            reinterpret_cast<const unsigned char *>(token.c_str()), tokenDecode) != 0) {
         WRITE_LOG(LOG_FATAL, "decrypt failed for session %s",
         Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
         return false;
@@ -801,8 +808,8 @@ bool HdcDaemon::HandDaemonAuth(HSession hSession, const uint32_t channelId, Sess
         return true;
     } else if (handshake.version < "Ver: 3.0.0b") {
         WRITE_LOG(LOG_INFO, "session %s client version %s is too low,authType %d",
-                    Hdc::MaskSessionIdToString(hSession->sessionId).c_str(),
-                    handshake.version.c_str(), handshake.authType);
+            Hdc::MaskSessionIdToString(hSession->sessionId).c_str(),
+            handshake.version.c_str(), handshake.authType);
         AuthRejectLowClient(handshake, channelId, hSession);
         return true;
     } else if (connectstatus && !hSession->supportConnValidation) {
@@ -872,7 +879,7 @@ void HdcDaemon::DaemonSessionHandshakeInit(HSession &hSession, SessionHandShake 
 #ifdef HDC_SUPPORT_UART
     if (hSession->connType == CONN_SERIAL and clsUARTServ!= nullptr) {
         WRITE_LOG(LOG_DEBUG, " HdcDaemon::DaemonSessionHandshake %s",
-                    handshake.ToDebugString().c_str());
+            handshake.ToDebugString().c_str());
         if (clsUARTServ != nullptr) {
             Adapter::UartServOnNewHandshakeOK(clsUARTServ, hSession->sessionId);
         }
@@ -1277,19 +1284,19 @@ void HdcDaemon::SendAuthOkMsg(SessionHandShake &handshake, uint32_t channelid,
     handshake.authType = AUTH_OK;
     string bufString = SerialStruct::SerializeToString(handshake);
     Send(hSession->sessionId, channelid, CMD_KERNEL_HANDSHAKE,
-            reinterpret_cast<uint8_t *>(const_cast<char *>(bufString.c_str())), bufString.size());
+        reinterpret_cast<uint8_t *>(const_cast<char *>(bufString.c_str())), bufString.size());
     uint8_t count = 1;
     Send(hSession->sessionId, channelid, CMD_KERNEL_CHANNEL_CLOSE, &count, 1);
 }
 void HdcDaemon::SendAuthSignMsg(SessionHandShake &handshake,
-        uint32_t channelId, uint32_t sessionid, string pubkey, string token)
+    uint32_t channelId, uint32_t sessionid, string pubkey, string token)
 {
     UpdateSessionAuthPubkey(sessionid, pubkey);
     handshake.authType = AUTH_SIGNATURE;
     handshake.buf = token;
     string bufString = SerialStruct::SerializeToString(handshake);
     Send(sessionid, channelId, CMD_KERNEL_HANDSHAKE,
-            reinterpret_cast<uint8_t *>(const_cast<char *>(bufString.c_str())), bufString.size());
+        reinterpret_cast<uint8_t *>(const_cast<char *>(bufString.c_str())), bufString.size());
 }
 void HdcDaemon::SendAuthMsg(SessionHandShake &handshake, const uint32_t channelId,
     HSession &hSession, string pubkey)

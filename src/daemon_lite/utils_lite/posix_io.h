@@ -1,5 +1,17 @@
-/* Copyright (c) 2026 Huawei Device Co., Ltd.
- * Licensed under the Apache License, Version 2.0. */
+/*
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 #ifndef HDC_POSIX_IO_H
 #define HDC_POSIX_IO_H
 
@@ -80,11 +92,13 @@ using HdcUdpRecvCb = void (*)(HdcUdp *, ssize_t, const HdcBuffer *, const sockad
 using HdcUdpSendCb = void (*)(HdcUdpSendRequest *, int);
 using HdcPollCb = void (*)(HdcPoll *, int, int);
 struct HdcStat {
-    uint64_t st_dev, st_mode, st_nlink, st_uid, st_gid, st_rdev, st_ino, st_size, st_blksize, stBlocks;
-    timespec st_atim, st_mtim, st_ctim, stBirthtim;
+    // Members mirror struct stat so HdcCopyStat reads as a field mapping;
+    // camelBack names (G.NAM.03) mark the fields that deviated from it.
+    uint64_t st_dev, st_mode, st_nlink, st_uid, st_gid, st_rdev, st_ino, st_size, stBlksize, stBlocks;
+    timespec st_atim, st_mtim, stCtim, stBirthtim;
 };
 struct HdcStatfs {
-    uint64_t f_type, f_bsize, f_blocks, f_bfree, f_bavail, f_files, f_ffree;
+    uint64_t f_type, f_bsize, f_blocks, f_bfree, f_bavail, f_files, fFfree;
 };
 constexpr size_t HDC_DIRENT_NAME_MAX = 256; // NAME_MAX (255) + terminating '\0'
 struct HdcDirent {

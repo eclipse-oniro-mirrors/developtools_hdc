@@ -69,6 +69,10 @@ private:
     bool DaemonSessionHandshake(HSession hSession, const uint32_t channelId, uint8_t *payload, int payloadSize);
     void TryStopInstance();
     UserPermit PostUIConfirm(string hostname, string pubkey);
+    // PostUIConfirm preceded by the "device unauthorized" notice thread
+    // (extracted from HandDaemonAuthPubkey for the function-size rule).
+    UserPermit ConfirmPubkeyWithUser(const string &hostname, const string &pubkey,
+                                     SessionHandShake &handshake, uint32_t channelId, HSession hSession);
     bool ShowPermitDialog();
     bool HandDaemonAuthInit(HSession hSession, const uint32_t channelId, SessionHandShake &handshake);
     bool HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId, SessionHandShake &handshake);

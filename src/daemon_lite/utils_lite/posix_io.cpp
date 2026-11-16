@@ -1,5 +1,17 @@
-/* Copyright (c) 2026 Huawei Device Co., Ltd.
- * Licensed under the Apache License, Version 2.0. */
+/*
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 #include "posix_io.h"
 #include <securec.h>
 #include <algorithm>
@@ -16,7 +28,7 @@
 #include <mutex>
 #include <netinet/tcp.h>
 #include <poll.h>
-#include <signal.h>
+#include <csignal>  // G.STD.01: new-style standard header instead of signal.h
 #include <string>
 #include <sys/statvfs.h>
 #include <thread>
@@ -194,7 +206,7 @@ int HdcSubmit(HdcLoop *loop, void *request, std::function<void()> work, std::fun
         HdcThreadContext{loop, job, std::move(work), std::move(cancelled)});
     int result = pthread_create(
         &job->thread, nullptr,
-        [](void *opaque) -> void * {
+        [](void *opaque) -> void* {  // G.FMT.14: * stays with the type
             std::unique_ptr<HdcThreadContext> ctx(static_cast<HdcThreadContext *>(opaque));
             auto *state = HdcState(ctx->loop);
             bool cancel;
@@ -318,31 +330,11 @@ void HdcFlush(HdcHandleState *h)
         }
     }
 }
-void HdcReady(HdcHandleState *h, short events)
+// Read/recv half of HdcReady, extracted to keep HdcReady short and simple
+// (G.FUD.05 / oversized-function rule): allocates the read buffer, performs
+// the syscall and delivers the result through the read or recv callback.
+void HdcReadyRead(HdcHandleState *h)
 {
-    if (h->closing) {
-        return;
-    }
-    if (h->poll) {
-        int status = (events & POLLNVAL) ? -EBADF : 0;
-        h->poll(h->handle, status,
-                ((events & (POLLIN | POLLHUP | POLLERR)) ? HDC_IO_READABLE : 0) |
-                    ((events & POLLOUT) ? HDC_IO_WRITABLE : 0));
-        return;
-    }
-    if ((events & (POLLOUT | POLLERR | POLLHUP)) && !h->writes.empty()) {
-        HdcFlush(h);
-    }
-    if (h->closing) {
-        return;
-    }
-    if (!(events & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
-        return;
-    }
-    if (h->accept) {
-        h->accept(h->handle, (events & POLLNVAL) ? -EBADF : 0);
-        return;
-    }
     if (!h->alloc || (!h->read && !h->recv)) {
         return;
     }
@@ -374,6 +366,33 @@ void HdcReady(HdcHandleState *h, short events)
             h->read = nullptr;
         }
     }
+}
+void HdcReady(HdcHandleState *h, short events)
+{
+    if (h->closing) {
+        return;
+    }
+    if (h->poll) {
+        int status = (events & POLLNVAL) ? -EBADF : 0;
+        h->poll(h->handle, status,
+                ((events & (POLLIN | POLLHUP | POLLERR)) ? HDC_IO_READABLE : 0) |
+                    ((events & POLLOUT) ? HDC_IO_WRITABLE : 0));
+        return;
+    }
+    if ((events & (POLLOUT | POLLERR | POLLHUP)) && !h->writes.empty()) {
+        HdcFlush(h);
+    }
+    if (h->closing) {
+        return;
+    }
+    if (!(events & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+        return;
+    }
+    if (h->accept) {
+        h->accept(h->handle, (events & POLLNVAL) ? -EBADF : 0);
+        return;
+    }
+    HdcReadyRead(h);
 }
 } // namespace
 
@@ -433,6 +452,94 @@ int HdcLoopClose(HdcLoop *loop)
     loop->state = nullptr;
     return 0;
 }
+// --- HdcRun phase helpers -------------------------------------------------
+// Extracted from the monolithic HdcRun loop (oversized-function rule: it grew
+// past the size/complexity/nesting limits). Each helper owns one phase; the
+// behavior is unchanged.
+
+// Fire due async/idle/timer callbacks and tighten the poll timeout.
+void HdcRunAdvance(HdcLoopState *s, const uint64_t now, int &timeout)
+{
+    auto handles = s->handles;
+    for (auto &h : handles) {
+        if (h->closing || !h->active) {
+            continue;
+        }
+        bool invoke = false;
+        if (h->handle->type == HDC_IO_ASYNC) {
+            invoke = h->notified.exchange(false);
+        } else if (h->handle->type == HDC_IO_IDLE) {
+            invoke = true;
+            timeout = 0;
+        } else if (h->handle->type == HDC_IO_TIMER) {
+            if (h->due <= now) {
+                invoke = true;
+                if (h->repeat) {
+                    h->due = now + h->repeat;
+                } else {
+                    HdcSetActive(h.get(), false);
+                }
+            }
+            if (h->active) {
+                timeout = std::min<uint64_t>(timeout, h->due > now ? h->due - now : 0);
+            }
+        }
+        if (invoke && h->callback) {
+            h->callback(h->handle);
+            timeout = 0;
+        }
+    }
+}
+
+// Build the pollfd set for fds owned by non-closing handles.
+void HdcRunPreparePoll(HdcLoopState *s, std::vector<pollfd> &fds,
+                       std::vector<std::shared_ptr<HdcHandleState>> &polled)
+{
+    for (auto &h : s->handles) {
+        if (h->closing || h->fd < 0) {
+            continue;
+        }
+        short events = 0;
+        if (h->active && (h->read || h->recv || h->accept || (h->events & HDC_IO_READABLE))) {
+            events |= POLLIN;
+        }
+        if (!h->writes.empty() || (h->active && (h->events & HDC_IO_WRITABLE))) {
+            events |= POLLOUT;
+        }
+        if (events) {
+            fds.push_back({h->fd, events, 0});
+            polled.push_back(h);
+        }
+    }
+}
+
+// Drain the coalesced wake pipe after poll. G.CTL.03: read into an explicit
+// variable and exit when the syscall says so, keeping the loop control update
+// visible.
+void HdcRunDrainWake(HdcLoopState *s, const pollfd &wakeFd)
+{
+    if (!wakeFd.revents) {
+        return;
+    }
+    char bytes[HDC_WAKE_DRAIN_BUF_SIZE];
+    for (;;) {
+        ssize_t nread = read(s->wake[0], bytes, sizeof(bytes));
+        if (nread <= 0) {
+            break;
+        }
+    }
+}
+
+// Deliver poll results to the ready handles.
+void HdcRunDispatch(const std::vector<pollfd> &fds, const std::vector<std::shared_ptr<HdcHandleState>> &polled)
+{
+    for (size_t i = 0; i < polled.size(); ++i) {
+        if (fds[i + 1].revents) {
+            HdcReady(polled[i].get(), fds[i + 1].revents);
+        }
+    }
+}
+
 int HdcRun(HdcLoop *loop, HdcRunMode mode)
 {
     auto *s = HdcState(loop);
@@ -449,70 +556,19 @@ int HdcRun(HdcLoop *loop, HdcRunMode mode)
         }
         int timeout = mode == HDC_IO_RUN_NOWAIT ? 0 : HDC_RUN_TIMEOUT_MS;
         const auto now = HdcNow(loop);
-        auto handles = s->handles;
-        for (auto &h : handles) {
-            if (h->closing || !h->active) {
-                continue;
-            }
-            bool invoke = false;
-            if (h->handle->type == HDC_IO_ASYNC) {
-                invoke = h->notified.exchange(false);
-            } else if (h->handle->type == HDC_IO_IDLE) {
-                invoke = true;
-                timeout = 0;
-            } else if (h->handle->type == HDC_IO_TIMER) {
-                if (h->due <= now) {
-                    invoke = true;
-                    if (h->repeat) {
-                        h->due = now + h->repeat;
-                    } else {
-                        HdcSetActive(h.get(), false);
-                    }
-                }
-                if (h->active) {
-                    timeout = std::min<uint64_t>(timeout, h->due > now ? h->due - now : 0);
-                }
-            }
-            if (invoke && h->callback) {
-                h->callback(h->handle);
-                timeout = 0;
-            }
-        }
+        HdcRunAdvance(s, now, timeout);
         if (s->stop.exchange(false)) {
             break;
         }
         std::vector<pollfd> fds{{s->wake[0], POLLIN, 0}};
         std::vector<std::shared_ptr<HdcHandleState>> polled;
-        for (auto &h : s->handles) {
-            if (h->closing || h->fd < 0) {
-                continue;
-            }
-            short events = 0;
-            if (h->active && (h->read || h->recv || h->accept || (h->events & HDC_IO_READABLE))) {
-                events |= POLLIN;
-            }
-            if (!h->writes.empty() || (h->active && (h->events & HDC_IO_WRITABLE))) {
-                events |= POLLOUT;
-            }
-            if (events) {
-                fds.push_back({h->fd, events, 0});
-                polled.push_back(h);
-            }
-        }
+        HdcRunPreparePoll(s, fds, polled);
         int n = poll(fds.data(), fds.size(), timeout);
         if (n < 0 && errno != EINTR) {
             return -errno;
         }
-        if (fds[0].revents) {
-            char bytes[HDC_WAKE_DRAIN_BUF_SIZE];
-            while (read(s->wake[0], bytes, sizeof(bytes)) > 0) {
-            }
-        }
-        for (size_t i = 0; i < polled.size(); ++i) {
-            if (fds[i + 1].revents) {
-                HdcReady(polled[i].get(), fds[i + 1].revents);
-            }
-        }
+        HdcRunDrainWake(s, fds[0]);
+        HdcRunDispatch(fds, polled);
         HdcDrain(loop);
     } while (mode == HDC_IO_RUN_DEFAULT);
     return HdcAlive(loop) ? 1 : 0;
@@ -942,11 +998,11 @@ void HdcCopyStat(HdcStat &to, const struct stat &from)
     to.st_rdev = from.st_rdev;
     to.st_ino = from.st_ino;
     to.st_size = from.st_size;
-    to.st_blksize = from.st_blksize;
+    to.stBlksize = from.st_blksize;
     to.stBlocks = from.st_blocks;
     to.st_atim = from.st_atim;
     to.st_mtim = from.st_mtim;
-    to.st_ctim = from.st_ctim;
+    to.stCtim = from.st_ctim;
     to.stBirthtim = {};
 }
 // One positioned/plain read-or-write step shared by HdcFsIo's EINTR retry loop.
@@ -1195,7 +1251,11 @@ int HdcFsScandirNext(HdcFsRequest *r, HdcDirent *entry)
     if (item.first.size() >= HDC_DIRENT_NAME_MAX) {
         return -ENAMETOOLONG;
     }
-    std::memcpy(entry->name, item.first.c_str(), item.first.size() + 1);
+    // memcpy_s: bounded, checked copy (unsafe-function rule; the guard above
+    // already proves size + 1 fits, the EOK check keeps it explicit).
+    if (memcpy_s(entry->name, HDC_DIRENT_NAME_MAX, item.first.c_str(), item.first.size() + 1) != EOK) {
+        return -ENAMETOOLONG;
+    }
     entry->type = item.second;
     return 0;
 }

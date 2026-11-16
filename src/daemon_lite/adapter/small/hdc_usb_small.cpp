@@ -137,8 +137,8 @@ void HdcDaemonUSB::FillUsbV2Head(UsbFunctionfsDescV2 &descUsbFfs)
 {
     descUsbFfs.head.magic = LONG_LE(FUNCTIONFS_DESCRIPTORS_MAGIC_V2);
     descUsbFfs.head.length = LONG_LE(sizeof(descUsbFfs));
-    descUsbFfs.head.flags
-        = FUNCTIONFS_HAS_FS_DESC | FUNCTIONFS_HAS_HS_DESC | FUNCTIONFS_HAS_SS_DESC | FUNCTIONFS_HAS_MS_OS_DESC;
+    descUsbFfs.head.flags =
+        FUNCTIONFS_HAS_FS_DESC | FUNCTIONFS_HAS_HS_DESC | FUNCTIONFS_HAS_SS_DESC | FUNCTIONFS_HAS_MS_OS_DESC;
     descUsbFfs.config1Count = CONFIG_COUNT3;
     descUsbFfs.config2Count = CONFIG_COUNT3;
     descUsbFfs.config3Count = CONFIG_COUNT5;
@@ -474,66 +474,64 @@ void HdcDaemonUSB::UvWriteCallback(HdcWriteRequest *req, int status)
     delete req;
 }
 
+// Shared buffer release for the USB write path (extracted: G.FUD.05 size rule;
+// also removes the ifdef-duplicated cleanup blocks).
+void HdcDaemonUSB::FreeUsbStreamBuf(const uint8_t *buf)
+{
+#ifndef CONFIG_USE_JEMALLOC_DFX_INIF
+    cirbuf.Free(buf);
+#else
+    delete[] buf;
+#endif
+}
+
 int HdcDaemonUSB::UsbToStream(HdcStream *stream, const uint8_t *buf, const int size)
 {
     StartTraceScope("HdcDaemonUSB::UsbToStream");
-    int ret = ERR_GENERIC;
     HdcWriteRequest *reqWrite = new HdcWriteRequest();
     if (!reqWrite) {
         WRITE_LOG(LOG_WARN, "UsbToStream new write_t failed size:%d", size);
-#ifndef CONFIG_USE_JEMALLOC_DFX_INIF
-        cirbuf.Free(buf);
-#else
-        delete[] buf;
-#endif
+        FreeUsbStreamBuf(buf);
         return ERR_BUF_ALLOC;
     }
+    UvData *uvData = new(std::nothrow) UvData();
+    if (uvData == nullptr) {
+        WRITE_LOG(LOG_FATAL, "UsbToStream new uvData failed size:%d", size);
+        delete reqWrite;
+        FreeUsbStreamBuf(buf);
+        return ERR_BUF_ALLOC;
+    }
+    return SubmitUsbStreamWrite(stream, buf, size, reqWrite, uvData);
+}
+
+// Tail of UsbToStream (extracted: G.FUD.05 function-size rule). Owns reqWrite
+// and uvData from here on; every failure path releases both and returns the
+// buffer to the pool, exactly like the original inline error exits.
+int HdcDaemonUSB::SubmitUsbStreamWrite(HdcStream *stream, const uint8_t *buf, const int size,
+                                       HdcWriteRequest *reqWrite, UvData *uvData)
+{
+    uvData->daemonUsb = this;
+    uvData->buf = buf;
+    reqWrite->data = reinterpret_cast<void *>(uvData);
     HdcBuffer bfr;
-    // linear submit sequence with error exits, not a real loop (G.OTH.01)
-    do {
-        UvData *uvData = new(std::nothrow) UvData();
-        if (uvData == nullptr) {
-            WRITE_LOG(LOG_FATAL, "UsbToStream new uvData failed size:%d", size);
-#ifndef CONFIG_USE_JEMALLOC_DFX_INIF
-            cirbuf.Free(buf);
-#else
-            delete[] buf;
-#endif
-            delete reqWrite;
-            return ERR_BUF_ALLOC;
-        }
-        uvData->daemonUsb = this;
-        uvData->buf = buf;
-        reqWrite->data = reinterpret_cast<void *>(uvData);
-        bfr.base = reinterpret_cast<char *>(const_cast<uint8_t *>(buf));
-        bfr.len = size;
-        if (!HdcIsWritable(stream)) {
-            WRITE_LOG(LOG_WARN, "UsbToStream HdcIsWritable false size:%d", size);
-            delete reqWrite;
-#ifndef CONFIG_USE_JEMALLOC_DFX_INIF
-            cirbuf.Free(buf);
-#else
-            delete[] buf;
-#endif
-            delete uvData;
-            break;
-        }
-        ret = HdcWrite(reqWrite, stream, &bfr, 1, UvWriteCallback);
-        if (ret < 0) {
-            WRITE_LOG(LOG_WARN, "UsbToStream HdcWrite false ret:%d", ret);
-            delete reqWrite;
-#ifndef CONFIG_USE_JEMALLOC_DFX_INIF
-            cirbuf.Free(buf);
-#else
-            delete[] buf;
-#endif
-            delete uvData;
-            ret = ERR_IO_FAIL;
-            break;
-        }
-        ret = size;
-    } while (false);
-    return ret;
+    bfr.base = reinterpret_cast<char *>(const_cast<uint8_t *>(buf));
+    bfr.len = size;
+    if (!HdcIsWritable(stream)) {
+        WRITE_LOG(LOG_WARN, "UsbToStream HdcIsWritable false size:%d", size);
+        delete reqWrite;
+        FreeUsbStreamBuf(buf);
+        delete uvData;
+        return ERR_GENERIC;
+    }
+    int ret = HdcWrite(reqWrite, stream, &bfr, 1, UvWriteCallback);
+    if (ret < 0) {
+        WRITE_LOG(LOG_WARN, "UsbToStream HdcWrite false ret:%d", ret);
+        delete reqWrite;
+        FreeUsbStreamBuf(buf);
+        delete uvData;
+        return ERR_IO_FAIL;
+    }
+    return size;
 }
 
 int HdcDaemonUSB::UsbToHdcProtocol(HdcStream *stream, uint8_t *appendData, int dataSize)
@@ -616,6 +614,59 @@ bool HdcDaemonUSB::JumpAntiquePacket(const uint8_t &buf, ssize_t bytes) const
     return false;
 }
 
+// Negative-read branch of OnUSBRead (extracted: size/depth rules). Returns
+// true when the read cycle may continue (EINTR), false when it must stop.
+bool HdcDaemonUSB::HandleUsbReadError(HdcDaemonUSB *thisClass, ssize_t bytesIOBytes)
+{
+    if (bytesIOBytes == -EINTR) {
+        WRITE_LOG(LOG_ALL, "OnUSBRead signal EINTR");
+        return true;
+    }
+    // logic alive and EINTER is gdb attach
+    //
+    // [about gdb attach known issue]
+    // When GDB debugging is loaded, the number of USB read interrupts of libuv will increase. Multiple
+    // interrupts will increase the correctness of USB data reading. Setting GDB to asynchronous mode or using
+    // log debugging can avoid this problem
+    HdcDaemon *daemon = reinterpret_cast<HdcDaemon *>(thisClass->clsMainBase);
+    daemon->AdminUsbSession();
+    constexpr int bufSize = 1024;
+    char buf[bufSize] = { 0 };
+    HdcStrerrorR(bytesIOBytes, buf, bufSize);
+    WRITE_LOG(LOG_WARN, "USBIO ret:%d failed:%s", bytesIOBytes, buf);
+    return false;
+}
+
+// Packet classification part of OnUSBRead (extracted: size/depth/nesting
+// rules). Classifies one non-empty payload and updates sessionId/childRet the
+// same way the original inline else-branch did.
+HdcDaemonUSB::UsbPayloadState HdcDaemonUSB::HandleUsbPayload(HdcDaemonUSB *thisClass, uint8_t *bufPtr,
+                                                             ssize_t bytesIOBytes, uint32_t &sessionId,
+                                                             int &childRet)
+{
+    if (thisClass->JumpAntiquePacket(*bufPtr, bytesIOBytes)) {
+        WRITE_LOG(LOG_DEBUG, "JumpAntiquePacket auto jump");
+        return USB_PAYLOAD_BREAK_OK;
+    }
+    // guess is head of packet
+    int ret = thisClass->AvailablePacket(bufPtr, bytesIOBytes, &sessionId);
+    if (ret != RET_SUCCESS && ret != ERR_IO_SOFT_RESET) {
+        WRITE_LOG(LOG_WARN, "AvailablePacket check failed, ret:%d buf:%-50s", bytesIOBytes, bufPtr);
+        return USB_PAYLOAD_BREAK_FAIL;
+    }
+    if (ret == RET_SUCCESS) {
+        // AvailablePacket case
+        if ((childRet = thisClass->DispatchToWorkThread(sessionId, bufPtr, bytesIOBytes)) < 0) {
+            WRITE_LOG(LOG_FATAL, "DispatchToWorkThread failed");
+            return USB_PAYLOAD_BREAK_FAIL;
+        }
+        return USB_PAYLOAD_PROCEED;
+    }
+    // reset packet
+    childRet = 0;  // need max size
+    return USB_PAYLOAD_PROCEED;
+}
+
 // Only physically swap EP ports will be reset
 void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
 {  // Only read at the main thread
@@ -634,49 +685,30 @@ void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
     if (bytesIOBytes > hUSB->wMaxPacketSizeSend && bytesIOBytes != thisClass->saveNextReadSize) {
         WRITE_LOG(LOG_WARN, "Not full packet, wanted:%d really:%d", thisClass->saveNextReadSize, bytesIOBytes);
     }
-    while (thisClass->isAlive) {
-        // Don't care is module running, first deal with this
+    // One-shot read cycle. Was a `while (isAlive)` whose every path ended in an
+    // unconditional `break` (G.OTH.01); now a do/while(false) block: the entry
+    // aliveness check keeps its meaning as an explicit guard, the packet
+    // classification lives in HandleUsbPayload and the negative-read handling
+    // in HandleUsbReadError (size/depth/nesting rules).
+    do {
+        if (!thisClass->isAlive) {
+            break;
+        }
         if (bytesIOBytes < 0) {
-            // logic alive and EINTER is gdb attach
-            //
-            // [about gdb attach known issue]
-            // When GDB debugging is loaded, the number of USB read interrupts of libuv will increase. Multiple
-            // interrupts will increase the correctness of USB data reading. Setting GDB to asynchronous mode or using
-            // log debugging can avoid this problem
-            if (bytesIOBytes != -EINTR) {  // Epoll will be broken when gdb attach
-                HdcDaemon *daemon = reinterpret_cast<HdcDaemon *>(thisClass->clsMainBase);
-                daemon->AdminUsbSession();
-                constexpr int bufSize = 1024;
-                char buf[bufSize] = { 0 };
-                HdcStrerrorR(bytesIOBytes, buf, bufSize);
-                WRITE_LOG(LOG_WARN, "USBIO ret:%d failed:%s", bytesIOBytes, buf);
+            if (!HandleUsbReadError(thisClass, bytesIOBytes)) {
                 ret = false;
                 break;
-            } else {
-                WRITE_LOG(LOG_ALL, "OnUSBRead signal EINTR");
             }
         } else if (bytesIOBytes == 0) {  // zero packet
             WRITE_LOG(LOG_ALL, "Zero packet received");
         } else {
-            if (thisClass->JumpAntiquePacket(*bufPtr, bytesIOBytes)) {
-                WRITE_LOG(LOG_DEBUG, "JumpAntiquePacket auto jump");
+            UsbPayloadState state = HandleUsbPayload(thisClass, bufPtr, bytesIOBytes, sessionId, childRet);
+            if (state == USB_PAYLOAD_BREAK_OK) {
                 ret = true;
                 break;
             }
-            // guess is head of packet
-            if ((childRet = thisClass->AvailablePacket(bufPtr, bytesIOBytes, &sessionId)) != RET_SUCCESS) {
-                if (childRet != ERR_IO_SOFT_RESET) {
-                    WRITE_LOG(LOG_WARN, "AvailablePacket check failed, ret:%d buf:%-50s", bytesIOBytes, bufPtr);
-                    break;
-                }
-                // reset packet
-                childRet = 0;  // need max size
-            } else {
-                // AvailablePacket case
-                if ((childRet = thisClass->DispatchToWorkThread(sessionId, bufPtr, bytesIOBytes)) < 0) {
-                    WRITE_LOG(LOG_FATAL, "DispatchToWorkThread failed");
-                    break;
-                }
+            if (state == USB_PAYLOAD_BREAK_FAIL) {
+                break;
             }
         }
         int nextReadSize = childRet == 0 ? hUSB->wMaxPacketSizeSend : std::min(childRet, Base::GetUsbffsBulkSize());
@@ -686,8 +718,7 @@ void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
             break;
         }
         ret = true;
-        break;
-    }
+    } while (false);
     if (!ret) {
         WRITE_LOG(LOG_INFO, "OnUSBRead ret false, set isAlive = false");
         thisClass->isAlive = false;

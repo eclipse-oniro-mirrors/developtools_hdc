@@ -564,8 +564,9 @@ bool HdcFile::BeginFileOperations()
     WRITE_LOG_DAEMON(LOG_INFO, "BeginFileOperations cid:%u sid:%s HdcFsOpen local:%s remote:%s", taskInfo->channelId,
         Hdc::MaskSessionIdToString(taskInfo->sessionId).c_str(),
         Hdc::MaskString(ctxNow.localPath).c_str(), Hdc::MaskString(ctxNow.remotePath).c_str());
-    int rc = HdcFsOpen(loopTask, openReq, ctxNow.localPath.c_str(), HDC_IO_FS_O_TRUNC | HDC_IO_FS_O_CREAT | HDC_IO_FS_O_WRONLY |
-        HDC_IO_FS_O_NOFOLLOW, S_IWUSR | S_IRUSR | S_IRGRP | S_IROTH, OnFileOpen);
+    int rc = HdcFsOpen(loopTask, openReq, ctxNow.localPath.c_str(),
+                       HDC_IO_FS_O_TRUNC | HDC_IO_FS_O_CREAT | HDC_IO_FS_O_WRONLY | HDC_IO_FS_O_NOFOLLOW,
+                       S_IWUSR | S_IRUSR | S_IRGRP | S_IROTH, OnFileOpen);
     if (rc < 0) {
         WRITE_LOG(LOG_DEBUG, "HdcFsOpen create rc:%d %s", rc, Hdc::MaskString(ctxNow.localPath).c_str());
     }

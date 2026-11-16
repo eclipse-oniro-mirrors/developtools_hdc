@@ -20,7 +20,6 @@
 #include <sstream>
 
 namespace Hdc {
-
 constexpr size_t ENTRY_FILE_BUFSIZE = 4 * 1024; // 4KB
 constexpr uint64_t ENTRY_MAX_FILE_SIZE = static_cast<uint64_t>(4) * 1024 * 1024 * 1024; // 4GB
 std::optional<std::string> StripPrefix(const std::string& str, const std::string& prefix)
@@ -40,11 +39,11 @@ Entry::Entry(std::string prefix, std::string path)
     int rc = HdcFsLstat(nullptr, &req, path.c_str(), nullptr);
     HdcFsReqCleanup(&req);
     if (rc == 0) {
-        if (req.statbuf.st_mode & S_IFDIR) {
+        if (req.statbuf.stMode & S_IFDIR) {
             header.UpdataFileType(TypeFlage::DIRECTORY);
             header.UpdataSize(0);
-        } else if (req.statbuf.st_mode & S_IFREG) {
-            auto fileSize = req.statbuf.st_size;
+        } else if (req.statbuf.stMode & S_IFREG) {
+            auto fileSize = req.statbuf.stSize;
             if (fileSize < ENTRY_MAX_FILE_SIZE) { // max package size is 4GB
                 header.UpdataSize(fileSize);
                 needSize = fileSize;
