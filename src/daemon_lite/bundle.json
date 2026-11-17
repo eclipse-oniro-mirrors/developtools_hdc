@@ -1,6 +1,6 @@
 {
-  "name": "@ohos/hdc_lite",
-  "description": "Lightweight HDC daemon (hdcd_lite) for L1 small/mini devices, trimmed from the L2 hdcd.",
+  "name": "@ohos/hdc",
+  "description": "Lightweight HDC daemon (hdcd_lite) for L1 small devices, trimmed from the L2 hdcd.",
   "version": "3.2.0",
   "license": "Apache License 2.0",
   "publishAs": "code-segment",
@@ -13,7 +13,7 @@
   "dirs": {},
   "scripts": {},
   "component": {
-    "name": "hdc_lite",
+    "name": "hdc",
     "subsystem": "developtools",
     "syscap": [],
     "features": [

@@ -10,7 +10,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# daemon_lite: lightweight hdcd for L1 (mini/small) devices, trimmed from the
+# daemon_lite: lightweight hdcd for L1 (small) devices, trimmed from the
 # L2 daemon. Trim scope, feature switches and the OS adapter layout are
 # documented in README.md.
 import("//build/ohos.gni")
@@ -22,8 +22,8 @@ import("//third_party/mbedtls/mbedtls.gni")
 HDC_LITE_DIR = "//developtools/hdc/src/daemon_lite"
 py_out_dir = "$root_out_dir/gen/" + rebase_path("//developtools/hdc", "//")
 
-assert(hdc_lite_os == "small" || hdc_lite_os == "mini",
-       "hdc_lite_os must be small (Linux) or mini (LiteOS)")
+assert(hdc_lite_os == "small",
+       "hdc_lite_os must be small (Linux); the mini (LiteOS) adapter was removed")
 HDC_LITE_OS_DIR = "$HDC_LITE_DIR/adapter/$hdc_lite_os"
 
 hdcd_lite_sources = [
@@ -116,11 +116,7 @@ ohos_executable("hdcd_lite") {
   if (hdc_lite_hilog) {
     defines += [ "HDC_HILOG" ]
   }
-  if (hdc_lite_os == "small") {
-    defines += [ "HDC_LITE_OS_SMALL" ]
-  } else {
-    defines += [ "HDC_LITE_OS_MINI" ]
-  }
+  defines += [ "HDC_LITE_OS_SMALL" ]
 
   # ---- feature switches: USB always on, TCP/UART default off ----
   if (hdc_lite_support_tcp) {
@@ -181,7 +177,7 @@ ohos_executable("hdcd_lite") {
   }
 
   public_configs = [ ":hdcd_lite_config" ]
-  part_name = "hdc_lite"
+  part_name = "hdc"
   subsystem_name = "developtools"
   output_name = "hdcd"
   install_enable = true
