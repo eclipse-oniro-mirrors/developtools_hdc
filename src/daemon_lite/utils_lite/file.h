@@ -37,6 +37,7 @@ private:
     bool SetMasterParameters(CtxFile *context, int argc, char **argv);
     bool SetMasterParametersOnDaemon(CtxFile *context, int argc, char **argv, int srcArgvIndex);
     bool FileModeSync(const uint16_t cmd, uint8_t *payload, const int payloadSize);
+    void FinishStep(uint8_t *payload);  // CMD_FILE_FINISH close-step3 body
     bool CheckSandboxSubPath(CtxFile *context, string &resolvedPath);
     bool CheckBundleAndPath();
     bool BeginFileOperations();

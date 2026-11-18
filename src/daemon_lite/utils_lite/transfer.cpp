@@ -392,7 +392,7 @@ bool HdcTransferBase::ProcressFileIOIsSuccess(HdcFsRequest *req, CtxFile *contex
         return false;
     }
     HdcStatfs* statfs = static_cast<HdcStatfs*>(fs.ptr);
-    uint64_t freeBytes = statfs->f_bsize * statfs->f_bfree;
+    uint64_t freeBytes = statfs->fBsize * statfs->fBfree;
     if (Base::GetCaller() == Base::Caller::CLIENT) {
         WRITE_LOG(LOG_DEBUG, "CheckSpace, path: %s, freeBytes: %llu",
                   context->localPath.c_str(), freeBytes);
@@ -540,22 +540,22 @@ void HdcTransferBase::OnFileOpenMaster(CtxFile *context)
         return;
     }
     WRITE_LOG(LOG_DEBUG, "HdcFsFstat result:%d fileSize:%llu",
-        context->openFd, fs.statbuf.st_size);
+        context->openFd, fs.statbuf.stSize);
     TransferConfig &st = context->transferConfig;
-    st.fileSize = fs.statbuf.st_size;
+    st.fileSize = fs.statbuf.stSize;
     st.optionalName = context->localName;
     if (st.holdTimestamp) {
-        st.atime = static_cast<uint64_t>(fs.statbuf.st_atim.tv_sec * HDC_TIME_CONVERT_BASE +
-                                         fs.statbuf.st_atim.tv_nsec);
-        st.mtime = static_cast<uint64_t>(fs.statbuf.st_mtim.tv_sec * HDC_TIME_CONVERT_BASE +
-                                         fs.statbuf.st_mtim.tv_nsec);
+        st.atime = static_cast<uint64_t>(fs.statbuf.stAtim.tv_sec * HDC_TIME_CONVERT_BASE +
+                                         fs.statbuf.stAtim.tv_nsec);
+        st.mtime = static_cast<uint64_t>(fs.statbuf.stMtim.tv_sec * HDC_TIME_CONVERT_BASE +
+                                         fs.statbuf.stMtim.tv_nsec);
     }
     st.path = context->remotePath;
     // update ctxNow=context child value
     context->fileSize = st.fileSize;
-    context->fileMode.perm = fs.statbuf.st_mode;
-    context->fileMode.uId = fs.statbuf.st_uid;
-    context->fileMode.gId = fs.statbuf.st_gid;
+    context->fileMode.perm = fs.statbuf.stMode;
+    context->fileMode.uId = fs.statbuf.stUid;
+    context->fileMode.gId = fs.statbuf.stGid;
 #if defined(SURPPORT_SELINUX)
     char *con = nullptr;
     int getfileconRet = getfilecon(context->localPath.c_str(), &con);
@@ -638,9 +638,9 @@ int HdcTransferBase::GetSubFilesRecursively(string path, string currentDirname, 
     if (ret == 0) {
         FileMode mode;
         mode.fullName = currentDirname;
-        mode.perm = fs.statbuf.st_mode;
-        mode.uId = fs.statbuf.st_uid;
-        mode.gId = fs.statbuf.st_gid;
+        mode.perm = fs.statbuf.stMode;
+        mode.uId = fs.statbuf.stUid;
+        mode.gId = fs.statbuf.stGid;
 
 #if defined(SURPPORT_SELINUX)
         char *con = nullptr;
@@ -698,7 +698,7 @@ bool HdcTransferBase::CheckLocalPath(string &localPath, string &optName, string 
     ctxNow.isDir = true;
     HdcFsRequest req;
     int r = HdcFsLstat(nullptr, &req, localPath.c_str(), nullptr);
-    mode_t mode = req.statbuf.st_mode;
+    mode_t mode = req.statbuf.stMode;
     HdcFsReqCleanup(&req);
     if (r) {
         vector<string> dirsOflocalPath;
@@ -844,7 +844,7 @@ bool HdcTransferBase::SmartSlavePath(string &cwd, string &localPath, const char 
     HdcFsRequest req;
     int r = HdcFsLstat(nullptr, &req, localPath.c_str(), nullptr);
     HdcFsReqCleanup(&req);
-    if (r == 0 && (req.statbuf.st_mode & S_IFDIR)) {  // is dir
+    if (r == 0 && (req.statbuf.stMode & S_IFDIR)) {  // is dir
         localPath = localPath + Base::GetPathSep() + optName;
     }
     if (r != 0 && (localPath.back() == Base::GetPathSep())) { // not exist and is dir
