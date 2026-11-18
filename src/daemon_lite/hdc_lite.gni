@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# daemon_lite feature switches for L1 (mini/small) devices.
+# daemon_lite feature switches for L1 (small) devices.
 # All trimmed modules are isolated by feature macros so vendors can re-enable
 # them per product. Defaults follow the L1 lightweight spec:
 #   USB  : always enabled (kept, no macro)
@@ -22,7 +22,8 @@ declare_args() {
   hdc_lite_support_tcp = false
   # TLS encryption over TCP (HDC_SUPPORT_ENCRYPT_TCP). Effective only with TCP on.
   # Crypto stack is third_party/mbedtls (mbedtls_shared). Product builds must also
-  # set mbedtls_enable_ssl_srv=true (MBEDTLS_SSL_SRV_C) for the TLS1.3 PSK server.
+  # set mbedtls_enable_ssl_srv=true (MBEDTLS_SSL_SRV_C) for the TLS1.3 PSK server;
+  # enforced at compile time by utils_lite/hdc_ssl.h (MBEDTLS_SSL_SRV_BUILT guard).
   hdc_lite_support_encrypt_tcp = true
   # UART transport channel (HDC_SUPPORT_UART). Links uart.cpp/daemon_uart.cpp.
   hdc_lite_support_uart = false
@@ -40,7 +41,7 @@ declare_args() {
   # which has no HILOG_IMPL; the printf/file fallback in utils_lite/base.cpp is
   # used instead. Enabling requires the L2 hilog component (HILOG_IMPL).
   hdc_lite_hilog = false
-  # OS adapter selection: "small" (Linux kernel L1) or "mini" (LiteOS kernel L1).
-  # Selects adapter/small or adapter/adapter sources and HDC_LITE_OS_SMALL/MINI.
+  # OS adapter selection: "small" (Linux kernel L1) only — the mini (LiteOS)
+  # adapter was removed. Selects the adapter/small sources and HDC_LITE_OS_SMALL.
   hdc_lite_os = "small"
 }

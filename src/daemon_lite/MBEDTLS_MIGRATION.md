@@ -87,14 +87,18 @@ OpenSSL/libuv 头编译，也与第一/三轮"死分支不移植"原则一致）
 
 | 文件 | 变更 |
 |---|---|
-| BUILD.gn | `openssl:libcrypto_shared`（及条件 `libssl_shared`）→ `mbedtls:mbedtls_shared`；删除 `OPENSSL_SUPPRESS_DEPRECATED`；`import("//third_party/mbedtls/mbedtls.gni")` 并在 TCP+加密开启时 `assert(mbedtls_enable_ssl_srv)` |
+| BUILD.gn | `openssl:libcrypto_shared`（及条件 `libssl_shared`）→ `mbedtls:mbedtls_shared`；删除 `OPENSSL_SUPPRESS_DEPRECATED`。**不 import `mbedtls.gni`**（门禁规则禁止部件 import 其他部件的 gni），原 `assert(mbedtls_enable_ssl_srv)` 改为编译期标记宏校验：`third_party/mbedtls` 在 lite 分支 public config 里导出 `MBEDTLS_SSL_SRV_BUILT`，`utils_lite/hdc_ssl.h` 未见到该宏即 `#error` |
+| hdc_ssl.h | 新增编译期守卫：`#if !defined(MBEDTLS_SSL_SRV_BUILT) → #error "…requires mbedtls_enable_ssl_srv=true"`；仅在 `HDC_SUPPORT_ENCRYPT_TCP` 打开时被包含（`common.h` 内条件包含） |
 | hdc_lite.gni | 注释更新：加密栈 mbedtls；标注产品侧需 `mbedtls_enable_ssl_srv=true` |
 | CMakeLists.txt | 独立构建直接编 third_party/mbedtls 源码（复刻 `mbedtls.gni LIBRARYFILES` 源集合 + `mbedtls_enable_ssl_srv=true` 的两个宏 `MBEDTLS_SSL_SRV_C`/`MBEDTLS_KEY_EXCHANGE_PSK_ENABLED`）；OHOS 树的 mbedtls CMake 依赖缺失的 framework 子模块不可独立使用 |
 | base.cpp | 移除 4 个 openssl include |
 
 **产品侧开关要求（重要）**：mbedtls 组件仅在 `mbedtls_enable_ssl_srv=true` 时构建
 `MBEDTLS_SSL_SRV_C`（默认 false）；开启 `hdc_lite_support_encrypt_tcp` 的产品必须同时打开
-该开关，否则 GN 侧 assert 直接拦截。TLS1.3 与其 PSK 密钥交换模式为默认配置
+该开关。部件侧**仍有编译期拦截**：mbedtls 的 lite 分支在 public config 里导出
+`MBEDTLS_SSL_SRV_BUILT`，`utils_lite/hdc_ssl.h` 若未见到该宏则直接
+`#error "hdcd_lite HDC_SUPPORT_ENCRYPT_TCP requires mbedtls_enable_ssl_srv=true"`
+（不通过则编译失败，而非运行期才发现）。TLS1.3 与其 PSK 密钥交换模式为默认配置
 （`include/mbedtls/mbedtls_config.h` 内建开启），无需额外宏。
 
 ## 4. 变更文件清单
