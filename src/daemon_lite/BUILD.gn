@@ -152,20 +152,15 @@ ohos_executable("hdcd_lite") {
 
   # libuv removed: event loop / io run on utils_lite/posix_io (see LIBUV_POSIX_REPLACEMENT.md)
   # OpenSSL removed: crypto/TLS run on third_party/mbedtls (see MBEDTLS_MIGRATION.md)
-  external_deps = [ "bounds_checking_function:libsec_shared" ]
-  if (defined(ohos_lite)) {
-    # lite unified build: mbedtls/lz4 are not enabled parts here (they enter the
-    # graph as path deps, as huks does) — part:module external_deps do not resolve
-    deps += [
-      "//third_party/mbedtls",
-      "//third_party/lz4:liblz4_static",
-    ]
-  } else {
-    external_deps += [
-      "lz4:liblz4_static",
-      "mbedtls:mbedtls_shared",
-    ]
-  }
+  # mbedtls/lz4 must be external_deps (part:module), not path deps: the
+  # compile-standard check (check_build_target.py) hard-fails on third_party
+  # path deps whose part is not in build/third_party_allow_list.json (lz4
+  # isn't). huks in the same L1 product uses the same external_deps form.
+  external_deps = [
+    "bounds_checking_function:libsec_shared",
+    "lz4:liblz4_static",
+    "mbedtls:mbedtls_shared",
+  ]
   if (hdc_lite_hilog) {
     external_deps += [ "hilog_lite:hilog_shared" ]
   }
