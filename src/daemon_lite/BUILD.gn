@@ -163,11 +163,11 @@ ohos_executable("hdcd_lite") {
   if (hdc_lite_hilog) {
     external_deps += [ "hilog_lite:hilog_shared" ]
   }
-  # HDC_SUPPORT_ENCRYPT_TCP needs MBEDTLS_SSL_SRV_C in libmbedtls (product switch
-  # mbedtls_enable_ssl_srv=true). Components must not import other components'
-  # gni (gate rule: "not allow import other gni"), so the mbedtls build arg
-  # cannot be read here; the guard lives in utils_lite/hdc_ssl.h, which #errors
-  # when mbedtls did not export MBEDTLS_SSL_SRV_BUILT. See MBEDTLS_MIGRATION.md.
+  # HDC_SUPPORT_ENCRYPT_TCP requires MBEDTLS_SSL_SRV_C in libmbedtls (product
+  # switch mbedtls_enable_ssl_srv=true). Cross-component gni import is not
+  # allowed, so the mbedtls build argument cannot be read here; the check lives
+  # in utils_lite/hdc_ssl.h instead, which reports #error when the
+  # MBEDTLS_SSL_SRV_BUILT macro is not defined. See MBEDTLS_MIGRATION.md.
 
   public_configs = [ ":hdcd_lite_config" ]
   part_name = "hdc"

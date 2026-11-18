@@ -17,14 +17,14 @@
 #define HDC_SSL_H
 #include "common.h"
 #include <mbedtls/ssl.h>
-// Compile-time guard: the TLS1.3 PSK server needs MBEDTLS_SSL_SRV_C, which the
-// mbedtls component only compiles when its product switch
-// mbedtls_enable_ssl_srv=true. Components must not import other components'
-// gni (gate rule: "not allow import other gni"), so instead of reading that
-// build arg here we check the marker mbedtls exports through its public config
-// (third_party/mbedtls/BUILD.gn, lite branch). Fires only when
-// HDC_SUPPORT_ENCRYPT_TCP is on (common.h includes this header under that
-// macro), i.e. exactly when the server side is required.
+// Compile-time check: the TLS1.3 PSK server requires MBEDTLS_SSL_SRV_C, which
+// the mbedtls component only compiles when its product switch
+// mbedtls_enable_ssl_srv=true. Cross-component gni import is not allowed, so
+// instead of reading that build argument here, this header checks the macro the
+// mbedtls component defines in its public_configs (third_party/mbedtls/
+// BUILD.gn, lightweight system branch). Applies only when
+// HDC_SUPPORT_ENCRYPT_TCP is enabled (common.h includes this header under that
+// macro), that is exactly when the server side is required.
 #if !defined(MBEDTLS_SSL_SRV_BUILT)
 #error "hdcd_lite HDC_SUPPORT_ENCRYPT_TCP requires mbedtls_enable_ssl_srv=true"
 #endif
