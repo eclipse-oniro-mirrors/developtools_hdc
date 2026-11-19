@@ -16,10 +16,19 @@
       "hdc_feature_support_sudo",
       "hdc_feature_support_credential",
       "hdc_feature_support_report_command_event",
-      "hdc_feature_support_usr_symlink"
+      "hdc_feature_support_usr_symlink",
+      "hdc_lite_support_tcp",
+      "hdc_lite_support_encrypt_tcp",
+      "hdc_lite_support_uart",
+      "hdc_lite_uart_node",
+      "hdc_lite_uart_baudrate",
+      "hdc_lite_uv_thread_size",
+      "hdc_lite_hilog",
+      "hdc_lite_os"
     ],
     "adapted_system_type": [
-      "standard"
+      "standard",
+      "small"
     ],
     "rom": "1725KB",
     "ram": "1599KB",
@@ -49,7 +58,8 @@
         "huks",
         "rust_libc",
         "hisysevent",
-        "i18n"
+        "i18n",
+        "mbedtls"
       ],
       "third_party": []
     },
@@ -61,20 +71,52 @@
         "//developtools/hdc:hdcd_updater",
         "//developtools/hdc:hdc_updater",
         "//developtools/hdc/sudo:sudo",
-        "//developtools/hdc/credential:hdc_credential"
+        "//developtools/hdc/credential:hdc_credential",
+        "//developtools/hdc/src/daemon_lite:hdcd_lite"
       ],
+      "conditions": {
+        "//developtools/hdc:hdcd_system": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc/hdcd_user_permit:hdcd_user_permit": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc:hdc_register": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc:hdcd_updater": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc:hdc_updater": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc/sudo:sudo": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc/credential:hdc_credential": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc/src/daemon_lite:hdcd_lite": {
+          "os_level": "small"
+        },
+        "//developtools/hdc/test:hdc_fuzztest": {
+          "os_level": "standard"
+        },
+        "//developtools/hdc/test:hdc_unittest": {
+          "os_level": "standard"
+        }
+      },
       "inner_kits": [
         {
-            "name":"//developtools/hdc:hdc_updater",
-            "header":{
-                "header_files":[
-                ],
-                "header_base":"//developtools/hdc/src"
-            }
+          "name": "//developtools/hdc:hdc_updater",
+          "header": {
+            "header_files": [],
+            "header_base": "//developtools/hdc/src"
+          }
         }
       ],
-      "test": [ 
-        "//developtools/hdc/test:hdc_fuzztest", 
+      "test": [
+        "//developtools/hdc/test:hdc_fuzztest",
         "//developtools/hdc/test:hdc_unittest"
       ]
     }
