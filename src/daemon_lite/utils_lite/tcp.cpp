@@ -178,9 +178,15 @@ int HdcTCPBase::WriteUvTcpFd(HdcTcp *tcp, uint8_t *buf, int size)
         delete[] buf;
         return ERR_GENERIC;
     }
-    HdcFileFd uvfd;
-    HdcFileno(reinterpret_cast<HdcHandle*>(tcp), &uvfd);
-    int fd = reinterpret_cast<int>(uvfd);
+    HdcFileFd uvfd = -1;
+    if (HdcFileno(reinterpret_cast<HdcHandle*>(tcp), &uvfd) != 0 || uvfd < 0) {
+        // HdcFileno only writes *fd on success: an unchecked failure used to
+        // send() on an uninitialized stack value (wrong-channel data or EBADF).
+        WRITE_LOG(LOG_FATAL, "WriteUvTcpFd HdcFileno failed uvfd:%d", uvfd);
+        delete[] buf;
+        return ERR_GENERIC;
+    }
+    int fd = uvfd;
     constexpr int intrmax = 60000;
     int intrcnt = 0;
     while (cnt > 0) {

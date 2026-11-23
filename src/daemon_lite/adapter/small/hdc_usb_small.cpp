@@ -18,11 +18,9 @@
 #include <dirent.h>
 #include <cstddef>
 #include "arpa/inet.h"
-#include "asm-generic/int-ll64.h"
 #include "fcntl.h"
 #include "linux/usb/functionfs.h"
 #include "new"
-#include "sched.h"
 #include "hdc_property.h"
 #include "unistd.h"
 #include "daemon.h"
@@ -45,6 +43,10 @@ HdcDaemonUSB::HdcDaemonUSB(const bool serverOrDaemonIn, void *ptrMainBase)
     usbHandle.isBulkOutClosing = false;
     usbHandle.bulkIn = -1;
     usbHandle.isBulkInClosing = false;
+    // Initial() may bail out before HdcTimerInit (no usb-ffs on the board);
+    // Stop() guards on this sentinel — same pattern as HdcDaemonUART's
+    // checkSerialPort, whose constructor also nulls its .data
+    checkEP.data = nullptr;
 }
 
 HdcDaemonUSB::~HdcDaemonUSB()
@@ -62,7 +64,12 @@ void HdcDaemonUSB::Stop()
     // Here only clean up the IO-related resources, session related resources clear reason to clean up the session
     // module
     modRunning = false;
-    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&checkEP));
+    // only close a timer Initial() actually armed: on boards without usb-ffs the
+    // checkEP handle was never HdcTimerInit'd and closing it dereferences
+    // indeterminate loop/state pointers (host ASAN: SEGV in HdcIsClosing)
+    if (checkEP.data != nullptr) {
+        Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&checkEP));
+    }
     CloseEndpoint(&usbHandle);
     WRITE_LOG(LOG_DEBUG, "HdcDaemonUSB Stop free main session finish");
 }
@@ -433,11 +440,31 @@ HSession HdcDaemonUSB::PrepareNewSession(uint32_t sessionId)
         return nullptr;
     }
     currentSessionId = sessionId;
-    Base::StartWorkThread(&daemon->loopMain, daemon->SessionWorkThread, Base::FinishWorkThread, hChildSession);
-    // wait for thread up
+    if (Base::StartWorkThread(&daemon->loopMain, daemon->SessionWorkThread, Base::FinishWorkThread,
+        hChildSession) != 0) {
+        WRITE_LOG(LOG_FATAL, "PrepareNewSession StartWorkThread failed sessionId:%s",
+            Hdc::MaskSessionIdToString(sessionId).c_str());
+        daemon->FreeSession(hChildSession->sessionId);
+        currentSessionId = 0;
+        return nullptr;
+    }
+    // wait for thread up, bounded: this runs on the main loop thread, an
+    // unbounded spin here (thread creation lost) stalls USB/TCP/UART and the
+    // watchdog — the whole daemon hangs. libuv's queue_work never failed, the
+    // posix_io replacement genuinely can. usleep(250) is ~250us, so count
+    // loops: 20000 x 250us >= 5s wall clock.
+    constexpr int threadUpMaxLoops = 20000;
+    int loops = 0;
     while (hChildSession->childLoop.activeHandles == 0) {
         WRITE_LOG(LOG_DEBUG, "wait for thread up");
         usleep(UV_DEFAULT_INTERVAL);
+        if (++loops >= threadUpMaxLoops) {
+            WRITE_LOG(LOG_FATAL, "session work thread not up after %d loops sessionId:%s", loops,
+                Hdc::MaskSessionIdToString(sessionId).c_str());
+            daemon->FreeSession(hChildSession->sessionId);
+            currentSessionId = 0;
+            return nullptr;
+        }        
     }
 
     HSessionInfo hSessionInfo = new(std::nothrow) HdcSessionInfo();
@@ -819,8 +846,9 @@ bool UsbServInitial(UsbServHandle serv)
     if (serv == nullptr) {
         return false;
     }
-    reinterpret_cast<HdcDaemonUSB *>(serv)->Initial();
-    return true;
+    // Honor the hdc_usb.h contract ("false on failure"): Initial() reports
+    // ep0-missing / buffer-allocation failures as nonzero.
+    return reinterpret_cast<HdcDaemonUSB *>(serv)->Initial() == 0;
 }
 
 void UsbServStop(UsbServHandle serv)

@@ -22,7 +22,6 @@
 // predefined default (round-1 behavior).
 #include "hdc_property.h"
 
-#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -80,7 +79,11 @@ bool PropertyGet(const char *key, std::string &out, const char *preDefine)
         return true;
     }
     out = (preDefine != nullptr) ? preDefine : "";
-    return true;
+    // Missing key reports failure, mirroring the L2 SystemDepend::GetDevItem
+    // contract (GetParameter <= 0 -> false). Security-sensitive callers such as
+    // GetAuthByPassValue treat "missing" as "require authentication"; returning
+    // true here silently downgraded the daemon to auth-disabled (fail-open).
+    return false;
 }
 
 bool PropertySet(const char *key, const char *value)

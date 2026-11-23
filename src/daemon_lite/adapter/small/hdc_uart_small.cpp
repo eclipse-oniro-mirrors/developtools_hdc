@@ -25,8 +25,6 @@
 
 #include <sys/file.h>
 #include <sys/mount.h>
-#include <sys/select.h>
-#include <sys/time.h>
 
 // daemon_lite board wiring: product build args hdc_lite_uart_node /
 // hdc_lite_uart_baudrate (BUILD.gn defines, hdc_lite.gni defaults); fallbacks
@@ -425,8 +423,10 @@ bool UartServInitial(UartServHandle serv)
     if (serv == nullptr) {
         return false;
     }
-    reinterpret_cast<HdcDaemonUART *>(serv)->Initial(HDC_LITE_UART_NODE);
-    return true;
+    // Honor the hdc_uart.h contract ("false on failure"): Initial() reports
+    // node-missing / console-conflict / timer failures as nonzero. A missing
+    // node simply means the UART module is not wired on this board.
+    return reinterpret_cast<HdcDaemonUART *>(serv)->Initial(HDC_LITE_UART_NODE) == 0;
 }
 
 void UartServStop(UartServHandle serv)

@@ -234,6 +234,10 @@ bool Entry::WriteToTar(std::ofstream &file)
                 std::string logName = (Base::GetCaller() == Base::Caller::CLIENT)
                                           ? name : Hdc::MaskString(name);
                 WRITE_LOG(LOG_FATAL, "open %s fail", logName.c_str());
+                // The tar header announcing the full size is already written:
+                // continuing would emit a zero-padded body and report success —
+                // silent data corruption on the receiving end. Abort instead.
+                return false;
             }
             file << inFile.rdbuf();
             auto pading = HEADER_LEN - (needSize % HEADER_LEN);

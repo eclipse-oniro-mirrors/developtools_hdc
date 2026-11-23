@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 #include "async_cmd.h"
-#include <pthread.h>
 #include "base.h"
 #include "hdc_property.h"
 #if defined(SURPPORT_SELINUX)
@@ -21,7 +20,6 @@
 #endif
 
 namespace Hdc {
-
 // daemon_lite: property reads go through the OS adapter (adapter/include/hdc_property.h)
 static bool GetDevItem(const char *key, string &out)
 {
@@ -185,7 +183,10 @@ void AsyncCmd::ChildProcessExecute(const string &command, const string &optionPa
     string shellPath = Base::GetShellPath();
     if (shellPath.empty()) {
         WRITE_LOG(LOG_FATAL, "not found shell path");
-        return;
+        // We ARE the forked child: returning kept it alive as a shadow daemon
+        // (inherited fds, same connection). The normal path never comes back
+        // from execl either — die right here.
+        _exit(0);
     }
     int execlRet = 0;
     if (!optionPath.empty() && chdir(optionPath.c_str()) != 0) {
@@ -225,6 +226,13 @@ bool AsyncCmd::ExecuteCommand(const string &command, string executePath)
     }
     if (!childShell->StartWorkOnThread()) {
         WRITE_LOG(LOG_FATAL, "ExecuteCommand StartWorkOnThread failed");
+        // Roll back like the alloc-failure branch above: FinishShellProc never
+        // runs for a command that never started, so a leaked ++refCount pins
+        // refCount at 1 forever -> ReadyForRelease() stays false -> the task
+        // can never be freed and the host command hangs.
+        --refCount;
+        delete childShell;
+        childShell = nullptr;        
         return false;
     }
     return true;

@@ -293,6 +293,8 @@ bool HdcDaemon::ShowPermitDialog()
 
     if ((pid = fork()) == -1) {
         WRITE_LOG(LOG_FATAL, "fork failed %s", strerror(errno));
+        close(fds[0]);  // pipe was already created: leaking 2 fds per failed
+        close(fds[1]);  // spawn exhausted the fd table on EAGAIN-prone boards        
         return false;
     }
     if (pid == 0) {
@@ -582,12 +584,26 @@ bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId
 UserPermit HdcDaemon::ConfirmPubkeyWithUser(const string &hostname, const string &pubkey,
                                             SessionHandShake &handshake, uint32_t channelId, HSession hSession)
 {
-    std::thread notifymsg([this, &handshake, channelId, &hSession]() {
+    // Capture by VALUE only (mirror of the L2 notice thread): &handshake and
+    // &hSession live on this stack frame, which is gone once we return into
+    // PostUIConfirm's dialog wait — the detached thread would dereference
+    // dangling references. The session is re-queried by id under the session
+    // map lock; if it was freed meanwhile the notice is simply dropped.
+    const uint32_t sessionId = hSession->sessionId;
+    SessionHandShake handshakeCopy = handshake;
+    std::thread notifymsg([this, sessionId, channelId, handshakeCopy]() {
         std::string confirmmsg = "[E000002]:The device unauthorized.\r\n"\
                                  "This server's public key is not set.\r\n"\
                                  "Please check for a confirmation dialog on your device.\r\n"\
                                  "Otherwise try 'hdc kill' if that seems wrong.";
-        this->HandleAuthFailed(handshake, channelId, hSession, confirmmsg);
+        HSession hs = this->AdminSession(OP_QUERY, sessionId, nullptr);
+        if (hs == nullptr) {
+            WRITE_LOG(LOG_WARN, "unauthorized-notice: session already freed sessionId:%s",
+                Hdc::MaskSessionIdToString(sessionId).c_str());
+            return;
+        }
+        SessionHandShake hsHandshake = handshakeCopy;  // non-const copy for the ref param
+        this->HandleAuthFailed(hsHandshake, channelId, hs, confirmmsg);
     });
     notifymsg.detach();
     return PostUIConfirm(hostname, pubkey);

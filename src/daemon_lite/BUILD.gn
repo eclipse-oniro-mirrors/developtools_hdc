@@ -175,3 +175,19 @@ ohos_executable("hdcd_lite") {
   output_name = "hdcd"
   install_enable = true
 }
+
+# Preset property store for the daemon (task3 2.x, follow-up of P0 #69/#64):
+# /etc/hdc_lite/param.cfg must exist from first boot — with the fail-safe
+# PropertyGet semantics (missing key = deny/authenticate) an unprovisioned
+# device would refuse every connection with no way to authorize (L1 ships no
+# hdcd_user_permit dialog). Template defaults: secure=1 (production-safe,
+# set 0 on the device for no-auth verification) and mode=usb (conservative;
+# tcp/uart open only when their compile macros are on).
+# copy -> $root_out_dir/etc/hdc_lite/ lands in the rootfs top-level /etc
+# (dsoftbus softbus_*_permission.json uses the same pattern). ohos_prebuilt_etc
+# was tried first but maps to system/etc/... and is not collected by the
+# rootfs image step on the small unified build (module_info collect=false).
+copy("hdcd_lite_param") {
+  sources = [ "$HDC_LITE_DIR/etc/param.cfg" ]
+  outputs = [ "$root_out_dir/etc/hdc_lite/param.cfg" ]
+}

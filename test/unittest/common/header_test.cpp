@@ -80,6 +80,28 @@ HWTEST_F(HdcHeaderTest, TestUpdataName_LongName, TestSize.Level0)
     EXPECT_EQ(header.Name(), "");
 }
 
+// 长路径走 prefix 拼接分支：prefix 是 155 字节字段，旧代码用 HEADER_NAME_LEN(100)
+// 截断、只写入 99 字符，长路径静默丢字符导致接收端重组到错误位置。
+// 200 字符路径：prefix 段 101 字符（旧代码丢失 2 字符），必须完整往返
+HWTEST_F(HdcHeaderTest, TestUpdataName_LongPathPrefixRoundTrip, TestSize.Level0)
+{
+    Header header;
+    std::string fileName = std::string(100, 'd') + "/" + std::string(99, 'n');
+    ASSERT_EQ(fileName.length(), 200u);
+    EXPECT_TRUE(header.UpdataName(fileName));
+    EXPECT_EQ(header.Name(), fileName);
+}
+
+// 精确容量边界：name 尾段 99 + prefix 段 154（HEADER_PREFIX_LEN-1）= 253 字符
+HWTEST_F(HdcHeaderTest, TestUpdataName_MaxCapacityRoundTrip, TestSize.Level0)
+{
+    Header header;
+    std::string fileName = std::string(153, 'd') + "/" + std::string(99, 'n');
+    ASSERT_EQ(fileName.length(), 253u);
+    EXPECT_TRUE(header.UpdataName(fileName));
+    EXPECT_EQ(header.Name(), fileName);
+}
+
 HWTEST_F(HdcHeaderTest, TestUpdataName_EdgeCase, TestSize.Level0)
 {
     Header header;

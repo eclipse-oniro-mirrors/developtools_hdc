@@ -15,16 +15,17 @@
 #ifndef HDC_ADAPTER_PROPERTY_H
 #define HDC_ADAPTER_PROPERTY_H
 // OS property / parameter abstraction (replaces the old SystemDepend module).
-// Pure interface: no OS headers, no OS types. Implementations live in
-// adapter/small (Linux, parameter service or param-tool fallback) and
-// adapter/mini (LiteOS, defaults only until the NV/param port lands).
+// Pure interface: no OS headers, no OS types. The implementation lives in
+// adapter/small (Linux, parameter service or param-tool fallback).
 #include <cstdint>
 #include <string>
 
 namespace Hdc {
 namespace Adapter {
-// Read a system parameter. When the parameter subsystem is unavailable the
-// implementation fills only the predefined default and returns true.
+// Read a system parameter. Returns true when the key exists; when the key or
+// the property store is missing it fills only the predefined default and
+// returns false (same contract as the L2 SystemDepend::GetDevItem — callers
+// must treat "missing" as the fail-safe case, e.g. require authentication).
 bool PropertyGet(const char *key, std::string &out, const char *preDefine = nullptr);
 // Write a system parameter. Returns false when writing is not supported.
 bool PropertySet(const char *key, const char *value);

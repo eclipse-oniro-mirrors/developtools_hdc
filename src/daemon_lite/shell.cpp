@@ -15,16 +15,9 @@
 #include "shell.h"
 #include "daemon_common.h"
 #include <sys/wait.h>
-#include <cerrno>
 #include <csignal>
-#include <cstdlib>
-#include <iomanip>
 #include <string>
-#include "fcntl.h"
-#include "functional"
 #include "new"
-#include <pthread.h>
-#include "unistd.h"
 #include "base.h"
 #include "file_descriptor.h"
 #include "hdc_shell.h"
@@ -218,10 +211,22 @@ int HdcShell::StartShell()
     } while (false);
     WRITE_LOG(LOG_DEBUG, "StartShell pid:%d channelId:%u ret:%d", pidShell, taskInfo->channelId, ret);
     if (ret != RET_SUCCESS) {
+        // Full rollback: ReadyForRelease() bails out early while !childReady,
+        // so nothing else would free these — every failed spawn used to leak
+        // the ptmx master fd (and the childShell object when the failure was
+        // StartWorkOnThread), exhausting the fd table on repeated failures.        
         if (pidShell > 0) {
             kill(pidShell, SIGKILL);
+            pidShell = 0;
         }
-        // fdPTY close by ~clase
+        if (childShell != nullptr && !childReady) {
+            delete childShell;  // worker threads never started, plain delete is safe
+            childShell = nullptr;
+        }
+        if (fdPTY > 0) {
+            Base::CloseFd(fdPTY);
+            fdPTY = 0;            
+        }
     }
     return ret;
 }

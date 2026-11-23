@@ -37,8 +37,8 @@ HdcSessionBase::HdcSessionBase(bool serverOrDaemonIn, size_t uvThreadSize) : loo
     string uvThreadEnv("UV_THREADPOOL_SIZE");
     string uvThreadVal = std::to_string(threadPoolCount);
     setenv(uvThreadEnv.c_str(), uvThreadVal.c_str(), 1);
-    HdcLoopInit(&loopMain);
-    WRITE_LOG(LOG_DEBUG, "loopMain init");
+    int loopRc = HdcLoopInit(&loopMain);
+    WRITE_LOG(LOG_DEBUG, "loopMain init rc:%d", loopRc);
     HdcRwlockInit(&mainAsync);
 #ifndef FUZZ_TEST
     loopMainStatus.StartReportTimer();
@@ -54,7 +54,10 @@ HdcSessionBase::HdcSessionBase(bool serverOrDaemonIn, size_t uvThreadSize) : loo
 HdcSessionBase::~HdcSessionBase()
 {
 #ifndef FUZZ_TEST
-    Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&asyncMainLoop));
+    loopMainStatus.StopReportTimer();
+    // loop 关闭后异步 close 回调不再轮转执行，须同步摘除 async 句柄，
+    // 否则 HdcLoopClose 因 handles 非空返回 -EBUSY，state 与唤醒管道泄漏（R7 实证）
+    HdcHandleUninit(reinterpret_cast<HdcHandle *>(&asyncMainLoop));
 #endif
     HdcLoopClose(&loopMain);
     // clear base
@@ -408,6 +411,13 @@ HSession HdcSessionBase::MallocSession(bool serverOrDaemon, const ConnType connT
     mallopt(M_DELAYED_FREE, M_DELAYED_FREE_DISABLE);
     mallopt(M_SET_THREAD_CACHE, M_THREAD_CACHE_DISABLE);
 #endif
+    // Every session registers two long-lived handles on loopMain (pollHandleMain and
+    // dataPipe[STREAM_MAIN]) before authentication. Reject the connection up front when
+    // the loop is full, so an unauthenticated peer cannot force a half-built session.
+    if (!HdcLoopHasCapacity(&loopMain, 2)) {
+        WRITE_LOG(LOG_WARN, "MallocSession loopMain handle capacity exhausted, reject new session");
+        return nullptr;
+    }
     HSession hSession = new(std::nothrow) HdcSession();
     if (!hSession) {
         WRITE_LOG(LOG_FATAL, "MallocSession new hSession failed");
@@ -415,6 +425,31 @@ HSession HdcSessionBase::MallocSession(bool serverOrDaemon, const ConnType connT
     }
     int ret = 0;
     ++sessionRef;
+    // ~HdcSession only frees mapTask/listKey, so a session that never becomes usable
+    // must release its bare poll handles, the socket pairs, the childLoop created
+    // before the last failure branch, and the session ref here. Takes the session by
+    // reference and nulls it on return so no caller can keep using a freed pointer.
+    auto releasePartialSession = [this](HSession &session) {
+        if (session->childLoop.state != nullptr) { // childLoop 可能已在最后一个失败分支前初始化
+            session->childLoopStatus.StopReportTimer();
+            (void)HdcLoopClose(&session->childLoop);
+        }
+        if (session->dataPipe[STREAM_MAIN].state != nullptr) {
+            (void)HdcHandleUninit(&session->dataPipe[STREAM_MAIN]);
+        }
+        if (session->pollHandle[STREAM_MAIN] != nullptr) {
+            (void)HdcHandleUninit(session->pollHandle[STREAM_MAIN]);
+        }
+        Base::CloseSocketPair(session->ctrlFd);
+        Base::CloseSocketPair(session->dataFd);
+        free(session->pollHandle[STREAM_MAIN]);
+        free(session->pollHandle[STREAM_WORK]);
+        session->pollHandle[STREAM_MAIN] = nullptr;
+        session->pollHandle[STREAM_WORK] = nullptr;
+        delete session;
+        --sessionRef;
+        session = nullptr;
+    };
     hSession->classInstance = this;
     hSession->connType = connType;
     hSession->classModule = classModule;
@@ -425,63 +460,74 @@ HSession HdcSessionBase::MallocSession(bool serverOrDaemon, const ConnType connT
     hSession->mapTask = new(std::nothrow) map<uint32_t, HTaskInfo>();
     if (hSession->mapTask == nullptr) {
         WRITE_LOG(LOG_FATAL, "MallocSession new hSession->mapTask failed");
-        delete hSession;
-        hSession = nullptr;
+        releasePartialSession(hSession);
         return nullptr;
     }
     hSession->listKey = new(std::nothrow) list<void *>;
     if (hSession->listKey == nullptr) {
         WRITE_LOG(LOG_FATAL, "MallocSession new hSession->listKey failed");
-        delete hSession;
-        hSession = nullptr;
+        releasePartialSession(hSession);
         return nullptr;
     }
-    HdcLoopInit(&hSession->childLoop);
-    hSession->childLoopStatus.StartReportTimer();
     hSession->uvHandleRef = 0;
     // pullup child
     WRITE_LOG(LOG_INFO, "HdcSessionBase NewSession, sessionId:%s, connType:%d.",
               Hdc::MaskSessionIdToString(hSession->sessionId).c_str(), hSession->connType);
     ++hSession->uvHandleRef;
-    Base::CreateSocketPair(hSession->ctrlFd);
+    if (Base::CreateSocketPair(hSession->ctrlFd) < 0) {
+        WRITE_LOG(LOG_WARN, "MallocSession create ctrlFd failed, errno:%d", errno);
+        releasePartialSession(hSession);
+        return nullptr;
+    }
     size_t handleSize = sizeof(HdcPoll);
     hSession->pollHandle[STREAM_WORK] = static_cast<HdcPoll *>(malloc(handleSize));
     hSession->pollHandle[STREAM_MAIN] = static_cast<HdcPoll *>(malloc(handleSize));
     HdcPoll *pollHandleMain = hSession->pollHandle[STREAM_MAIN];
     if (pollHandleMain == nullptr || hSession->pollHandle[STREAM_WORK] == nullptr) {
         WRITE_LOG(LOG_FATAL, "MallocSession malloc hSession->pollHandle failed");
-        delete hSession;
-        hSession = nullptr;
+        releasePartialSession(hSession);
         return nullptr;
     }
     (void)memset_s(hSession->pollHandle[STREAM_WORK], handleSize, 0, handleSize);
     (void)memset_s(hSession->pollHandle[STREAM_MAIN], handleSize, 0, handleSize);
     int initResult = HdcPollInitSocket(&loopMain, pollHandleMain, hSession->ctrlFd[STREAM_MAIN]);
     if (initResult != 0) {
-        WRITE_LOG(LOG_FATAL, "MallocSession init pollHandleMain->loop failed");
-        _exit(0);
+        // A single rejected session must not take the whole daemon (and every other
+        // session, including USB ones) down.
+        WRITE_LOG(LOG_WARN, "MallocSession init pollHandleMain->loop failed, ret:%d", initResult);
+        releasePartialSession(hSession);
+        return nullptr;
     }
     HdcPollStart(pollHandleMain, HDC_IO_READABLE, ReadCtrlFromSession);
     hSession->pollHandle[STREAM_MAIN]->data = hSession;
     hSession->pollHandle[STREAM_WORK]->data = hSession;
     // Activate USB DAEMON's data channel, may not for use
-    HdcTcpInit(&loopMain, &hSession->dataPipe[STREAM_MAIN]);
+    int tcpInitResult = HdcTcpInit(&loopMain, &hSession->dataPipe[STREAM_MAIN]);
+    if (tcpInitResult != 0) {
+        WRITE_LOG(LOG_WARN, "MallocSession init dataPipe failed, ret:%d", tcpInitResult);
+        releasePartialSession(hSession);
+        return nullptr;
+    }
     (void)memset_s(&hSession->dataPipe[STREAM_WORK], sizeof(hSession->dataPipe[STREAM_WORK]),
                    0, sizeof(HdcTcp));
     ++hSession->uvHandleRef;
     int createResult = Base::CreateSocketPair(hSession->dataFd);
     if (createResult < 0) {
-        WRITE_LOG(LOG_FATAL, "MallocSession init dataFd failed");
-        _exit(0);
+        WRITE_LOG(LOG_WARN, "MallocSession init dataFd failed, errno:%d", errno);
+        releasePartialSession(hSession);
+        return nullptr;
     }
     HdcTcpOpen(&hSession->dataPipe[STREAM_MAIN], hSession->dataFd[STREAM_MAIN]);
     hSession->dataPipe[STREAM_MAIN].data = hSession;
     hSession->dataPipe[STREAM_WORK].data = hSession;
     Base::SetTcpOptions(&hSession->dataPipe[STREAM_MAIN]);
+    HdcLoopInit(&hSession->childLoop);
+    hSession->childLoopStatus.StartReportTimer();
     ret = MallocSessionByConnectType(hSession);
     if (ret) {
-        delete hSession;
-        hSession = nullptr;
+        // 与其它失败分支同路：句柄同步摘除 + childLoop 清理 + sessionRef 回滚
+        WRITE_LOG(LOG_WARN, "MallocSession MallocSessionByConnectType failed, ret:%d", ret);
+        releasePartialSession(hSession);
     } else {
         AdminSession(OP_ADD, hSession->sessionId, hSession);
     }
@@ -769,7 +815,16 @@ HTaskInfo HdcSessionBase::AdminTask(const uint8_t op, HSession hSession, const u
         case OP_ADD: {
             auto it = mapTask.find(channelId);
             if (it != mapTask.end()) {
-                delete it->second;
+                // A duplicate task init on this channel replaces the entry. The
+                // old plain `delete it->second` freed only the TaskInformation:
+                // the live task object kept dereferencing it (UAF, channelId is
+                // peer-controlled) and itself leaked. Route the old task through
+                // the regular removal path instead (StopTask now, deferred
+                // delete of object+info once pending IO drains) — same as
+                // ClearOwnTasks does for the single-channel case.
+                if (it->second != nullptr && it->second != hInput) {
+                    BeginRemoveTask(it->second);
+                }
                 it->second = hInput;
             } else {
                 mapTask.emplace(channelId, hInput);

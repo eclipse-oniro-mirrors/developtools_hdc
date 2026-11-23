@@ -18,9 +18,7 @@
 // types). The business layer (HdcShell session) reads/writes the returned
 // master fd; process creation details belong to the adapters.
 // adapter/small implements fork + /dev/ptmx + exec (the ported machinery,
-// including SELinux relabel and oom-score handling); adapter/mini returns
-// unsupported until the LiteOS shell-task binding lands.
-#include <cstdint>
+// including SELinux relabel and oom-score handling).
 
 namespace Hdc {
 namespace Adapter {

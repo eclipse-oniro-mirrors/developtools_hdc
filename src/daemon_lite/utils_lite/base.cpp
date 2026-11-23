@@ -304,7 +304,15 @@ namespace Base {
             if (WIFEXITED(status)) {
                 int exitCode = WEXITSTATUS(status);
                 WRITE_LOG(LOG_DEBUG, "subprocess exited with status %d", exitCode);
-                retVal = true;
+                // Only exit code 0 means the archive was produced: tar missing
+                // (EXEC_FAILED_ERROR_CODE) or failing also reaches here, and the
+                // caller unlinks the original log as soon as we return true.
+                retVal = (exitCode == 0);
+                if (!retVal) {
+                    WRITE_LOG(LOG_FATAL, "compress subprocess exitCode:%d filename:%s", exitCode,
+                        (GetCaller() == Caller::CLIENT) ? fileName.c_str()
+                                                        : Hdc::MaskString(fileName).c_str());
+                }
             } else {
                 WRITE_LOG(LOG_FATAL, "compress log file failed, filename:%s, error: %s", (GetCaller() == Caller::CLIENT)
                     ? fileName.c_str() : Hdc::MaskString(fileName).c_str(), strerror(errno));
@@ -448,6 +456,15 @@ namespace Base {
         }
         if (!CheckPathTraversal(logFileName)) {
             PrintMessage("InitSubserverLogging rejected: invalid log file name");
+            return;
+        }
+        // confinement: only a plain file NAME is accepted. An absolute path (or
+        // any name with a separator) passes CheckPathTraversal but would be
+        // concatenated behind GetLogDirName() — in subserver mode that prefix
+        // is empty, so logs would land at the literal path, outside the
+        // subserver log directory (the property InitSubserverLogging_* tests pin)
+        if (logFileName.find(GetPathSep()) != std::string::npos) {
+            PrintMessage("InitSubserverLogging rejected: file name only, no path");
             return;
         }
         g_subserverLogFileName = logFileName;
@@ -1058,7 +1075,14 @@ static void EchoLog(string &buf)
             return -1;
         }
         workThread->data = pThreadData;
-        HdcQueueWork(loop, workThread, pFuncWorkThread, pFuncAfterThread);
+        // Propagate the queue result: posix_io HdcSubmit really can fail
+        // (-EBUSY when jobs hit the work limit, pthread_create failure on
+        // low-memory devices). Hiding it made every caller's success check dead.
+        int ret = HdcQueueWork(loop, workThread, pFuncWorkThread, pFuncAfterThread);
+        if (ret != 0) {
+            delete workThread;
+            return ret;
+        }
         return 0;
     }
     // clang-format on
@@ -1639,14 +1663,16 @@ static void EchoLog(string &buf)
     }
 
     // mbedtls base64 (ex EVP_EncodeBlock); the caller must provide a bufOut of at
-    // least ((length + 2) / 3) * 4 bytes. The return value is the length of the
-    // string after Base64.
+    // least ((length + 2) / 3) * 4 + 1 bytes — mbedtls_base64_encode requires
+    // the NUL slot (it writes *p = 0 after the encoded data) and rejects a
+    // buffer of exactly the encoded size with MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL.
+    // The return value is the length of the string after Base64 (NUL excluded).
     int Base64EncodeBuf(const uint8_t *input, const int length, uint8_t *bufOut)
     {
         const int scaleOfEncode = 4;
         const int scaleOfSource = 3;
         size_t outLen = 0;
-        size_t bufSize = ((length + (scaleOfEncode - 2)) / scaleOfSource) * scaleOfEncode;
+        size_t bufSize = ((length + (scaleOfEncode - 2)) / scaleOfSource) * scaleOfEncode + 1;
         if (mbedtls_base64_encode(bufOut, bufSize, &outLen, input, length) != 0) {
             return 0;
         }
@@ -2166,31 +2192,8 @@ void CloseOpenFd(void)
         return true;
     }
 
-    bool StringToInt(const std::string& str, int& out)
-    {
-        if (str.empty()) {
-            WRITE_LOG(LOG_DEBUG, "empty string");
-            return false;
-        }
-
-        constexpr int base = 10;
-        char* endptr = nullptr;
-        errno = 0;
-
-        long int longResult = strtol(str.c_str(), &endptr, base);
-
-        if (*endptr != '\0') {
-            WRITE_LOG(LOG_DEBUG, "invalid string");
-            return false;
-        }
-
-        if (errno == ERANGE || longResult > INT_MAX || longResult < INT_MIN) {
-            WRITE_LOG(LOG_DEBUG, "an underflow or overflow occurs");
-            return false;
-        }
-        out = static_cast<int>(longResult);
-        return true;
-    }
+    // (removed with the P1 dead-code round: StringToInt — lite-added helper
+    // with zero callers, the L2 tree never had it)
 
     // Trim from both sides and paired
     string &ShellCmdTrim(string &cmd)
@@ -2536,24 +2539,10 @@ void CloseOpenFd(void)
         return static_cast<uint32_t>(value);
     }
 
-    std::string GenerateSubserverLogFileName()
-    {
-        CleanupSubserverLogFiles();
-
-        if (GetSubserverLogFileLimit() == 0) {
-            return "";
-        }
-
-        string timeStr;
-        GetTimeString(timeStr);
-        std::random_device rd;
-        std::uniform_int_distribution<int> dis(100000, 999999);
-        int randomNum = dis(rd);
-        std::string fileName = "hdc_subserver_" + timeStr + "_" + std::to_string(randomNum) + ".log";
-        g_subserverLogFileNames.push_back(fileName);
-
-        return fileName;
-    }
+    // (removed with the P1 dead-code round: GenerateSubserverLogFileName —
+    // lite-added subserver-log helper with zero callers; the subserver is a
+    // host-side feature. CleanupSubserverLogFiles/GetSubserverLogFileLimit are
+    // kept (declared in base.h) for potential future use.)
 
     vector<string> ListDirectoryFiles(const string& dirPath)
     {

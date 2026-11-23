@@ -31,11 +31,6 @@ public:
     };
     // 1)is finish 2)exitStatus 3)resultString(maybe empty)
     using CmdResultCallback = std::function<bool(bool, int64_t, const string)>;
-    // deprecated, remove it later
-    static uint32_t GetDefaultOption()
-    {
-        return OPTION_COMMAND_ONETIME;
-    }
     // HdcLoop loop is given to uv_spawn, which can't be const
     bool Initial(HdcLoop *loopIn, const CmdResultCallback callback, uint32_t optionsIn = 0);
     void DoRelease();  // Release process resources
@@ -43,17 +38,9 @@ public:
     bool ReadyForRelease();
 
 private:
-
-struct AsyncParams {
-    string commandParam;
-    int &cpidParam;
-    string optionPath;
-
-    AsyncParams(const string &commandParam, int &cpidParam, const string &optionPath)
-        :commandParam(commandParam),
-        cpidParam(cpidParam),
-        optionPath(optionPath) {};
-};
+    // (removed with the P1 dead-code round: static GetDefaultOption() — zero
+    // callers, deprecated since the port; struct AsyncParams — parameter block
+    // of the old pthread Popen() path, ThreadFork is a plain fork now)
 
     static bool FinishShellProc(const void *context, const bool result, const string exitMsg);
     static bool ChildReadCallback(const void *context, uint8_t *buf, const int size);

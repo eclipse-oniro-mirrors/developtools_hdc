@@ -259,6 +259,12 @@ struct LimitedReader : public reader {
         auto sizeToRead = std::min(size, _size_limit);
         auto readSize = _parent.Read(bytes, sizeToRead);
         _size_limit -= readSize;
+        if (readSize < sizeToRead) {
+            // Parent exhausted before the declared limit: the input is
+            // truncated. Drop the limit too, otherwise AvailableBytes() stays
+            // positive forever and map/array readers spin on zero progress.
+            _size_limit = 0;
+        }
         return readSize;
     }
 
@@ -610,6 +616,14 @@ bool ReadMap(WireType wireType, T &value, reader &in)
                 return false;
             }
             value.insert(std::move(item));
+            // Zero-progress guard: a truncated/corrupt stream where the inner
+            // read consumes nothing would loop here forever inserting empty
+            // pairs (OOM). LimitedReader also self-clears on truncation, this
+            // is the second line of defense.
+            if (limitedIn.AvailableBytes() == size) {
+                return false;
+            }
+            size = limitedIn.AvailableBytes();
         }
         return true;
     }

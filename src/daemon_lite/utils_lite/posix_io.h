@@ -51,7 +51,6 @@ struct HdcHandle {
 };
 using HdcStream = HdcHandle;
 using HdcTcp = HdcHandle;
-using HdcPipe = HdcHandle;
 using HdcUdp = HdcHandle;
 using HdcTimer = HdcHandle;
 using HdcIdle = HdcHandle;
@@ -126,11 +125,12 @@ enum HdcRunMode { HDC_IO_RUN_DEFAULT, HDC_IO_RUN_ONCE, HDC_IO_RUN_NOWAIT };
 int HdcLoopInit(HdcLoop *);
 HdcLoop *HdcDefaultLoop();
 int HdcLoopClose(HdcLoop *);
-int HdcLoopSetWorkLimit(HdcLoop *, unsigned);
+bool HdcLoopHasCapacity(HdcLoop *, size_t);
 int HdcRun(HdcLoop *, HdcRunMode);
 void HdcStop(HdcLoop *);
 void HdcWalk(HdcLoop *, void (*)(HdcHandle *, void *), void *);
 void HdcClose(HdcHandle *, HdcCloseCb);
+int HdcHandleUninit(HdcHandle *);
 int HdcIsClosing(const HdcHandle *);
 int HdcAsyncInit(HdcLoop *, HdcAsync *, void (*)(HdcAsync *));
 int HdcAsyncSend(HdcAsync *);
@@ -143,7 +143,6 @@ int HdcPollInitSocket(HdcLoop *, HdcPoll *, int);
 int HdcPollStart(HdcPoll *, int, HdcPollCb);
 int HdcPollStop(HdcPoll *);
 int HdcQueueWork(HdcLoop *, HdcWorkRequest *, HdcWorkCb, HdcAfterWorkCb);
-int HdcCancel(HdcWorkRequest *);
 int HdcTcpInit(HdcLoop *, HdcTcp *);
 int HdcTcpOpen(HdcTcp *, int);
 int HdcTcpBind(HdcTcp *, const sockaddr *, unsigned);
@@ -151,8 +150,10 @@ int HdcTcpGetsockname(const HdcTcp *, sockaddr *, int *);
 int HdcTcpKeepalive(HdcTcp *, int, unsigned);
 int HdcListen(HdcStream *, int, HdcConnectionCb);
 int HdcAccept(HdcStream *, HdcStream *);
-int HdcPipeInit(HdcLoop *, HdcPipe *, int);
-int HdcPipeOpen(HdcPipe *, int);
+int HdcAcceptAndClose(HdcStream *);
+// (removed with the P1 dead-code round: HdcCancel / HdcPipeInit / HdcPipeOpen /
+// HdcPipe — zero callers across daemon_lite; sessions use HdcPoll, transports
+// use HdcTcp. See LIBUV_POSIX_REPLACEMENT.md correction note.)
 int HdcReadStart(HdcStream *, HdcAllocCb, HdcReadCb);
 int HdcWrite(HdcWriteRequest *, HdcStream *, const HdcBuffer *, unsigned, HdcWriteCb);
 size_t HdcStreamGetWriteQueueSize(const HdcStream *);

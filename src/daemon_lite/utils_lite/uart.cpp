@@ -198,7 +198,7 @@ ssize_t HdcUARTBase::ReadUartDev(std::vector<uint8_t> &readBuf, size_t expectedS
             tv.tv_sec = tv.tv_usec / sTous;
             tv.tv_usec = tv.tv_usec % sTous;
             WRITE_LOG(LOG_DEBUG, "time  =  %d %d", tv.tv_sec, tv.tv_sec);
-            ret = select(uart.devUartHandle + 1, &readFds, nullptr, nullptr, nullptr);
+            ret = select(uart.devUartHandle + 1, &readFds, nullptr, nullptr, &tv);
         } else {
             // when we have expect size , we need timeout for link data drop issue
             tv.tv_usec = READ_GIVE_UP_TIME_OUT_TIME_MS * msTous;
@@ -243,8 +243,10 @@ ssize_t HdcUARTBase::ReadUartDev(std::vector<uint8_t> &readBuf, size_t expectedS
 ssize_t HdcUARTBase::WriteUartDev(uint8_t *data, const size_t length, HdcUART &uart)
 {
     ssize_t totalBytesWrite = 0;
-    WRITE_LOG(LOG_ALL, "%s %d data %x %x", __FUNCTION__, length, *(data + sizeof(UartHead)),
-              *(data + sizeof(UartHead) + 1));
+    // Log the length only: head-only packets (length == sizeof(UartHead)) made
+    // the old entry log read 2 bytes past the buffer (UB / ASAN heap-overflow
+    // once LOG_ALL is enabled for troubleshooting).
+    WRITE_LOG(LOG_ALL, "%s %d", __FUNCTION__, length);
     do {
         ssize_t bytesWrite = 0;
         bytesWrite = write(uart.devUartHandle, data + totalBytesWrite, length - totalBytesWrite);

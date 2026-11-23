@@ -29,6 +29,14 @@ using namespace Hdc;
 #define TCP_GETOPT_OPT ""
 #endif
 
+#ifdef HDC_SUPPORT_UART
+// 'i' must stay in the optstring: without it getopt returns '?' for -i and the
+// default branch exits the daemon instead of enabling the UART channel.
+#define UART_GETOPT_OPT "i"
+#else
+#define UART_GETOPT_OPT ""
+#endif
+
 static bool g_enableUsb = false;
 #ifdef HDC_SUPPORT_UART
 static bool g_enableUart = false;
@@ -192,7 +200,8 @@ bool GetDaemonCommandlineOptions(int argc, const char *argv[])
     // hdcd -l4 ...
     WRITE_LOG(LOG_DEBUG, "Foreground cli-mode");
     // Both settings are running with parameters
-    while ((ch = getopt(argc, const_cast<char *const *>(argv), "u" TCP_GETOPT_OPT "l:")) != -1) {
+    while ((ch = getopt(argc, const_cast<char *const *>(argv),
+                        "u" TCP_GETOPT_OPT UART_GETOPT_OPT "l:")) != -1) {
         switch (ch) {
             case 'l': {
                 int logLevel = atoi(optarg);

@@ -259,18 +259,19 @@ bool HdcSSLBase::ClearPsk()
     return true;
 }
 
-bool HdcSSLBase::InputPsk(unsigned char *psk, int pskLen)
+// (removed with the P1 dead-code round: HdcSSLBase::InputPsk — host-side
+// direction only, the daemon generates the PSK via GenPsk/SetPsk. Kept behind
+// HDC_UNIT_TEST: ssl_test needs a deterministic-PSK entry to drive both
+// endpoints through a shared-secret handshake.)
+#ifdef HDC_UNIT_TEST
+bool HdcSSLBase::InputPsk(unsigned char *psk, int len)
 {
-    if (pskLen > BUF_SIZE_PSK) {
-        WRITE_LOG(LOG_FATAL, "pskLen is too long, pskLen = %d", pskLen);
+    if (psk == nullptr || len <= 0 || len > static_cast<int>(sizeof(preSharedKey))) {
         return false;
     }
-    if (memcpy_s(preSharedKey, sizeof(preSharedKey), psk, pskLen) != EOK) {
-        WRITE_LOG(LOG_FATAL, "memcpy_s failed");
-        return false;
-    }
-    return true;
+    return memcpy_s(preSharedKey, sizeof(preSharedKey), psk, len) == EOK;
 }
+#endif
 
 bool HdcSSLBase::GenPsk()
 {

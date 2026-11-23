@@ -97,7 +97,11 @@ public:
     int GetInPending() const; // use with BIO_write and SSL_read
     bool ClearPsk();
     bool GenPsk();
-    bool InputPsk(unsigned char *psk, int pskLen);
+#ifdef HDC_UNIT_TEST
+    // Test-support only (ssl_test installs a deterministic PSK on both endpoints):
+    // product code must use GenPsk/SetPsk — InputPsk installs a caller-provided key.
+    bool InputPsk(unsigned char *psk, int len);
+#endif
     int GetPskEncrypt(unsigned char *bufPtr, const int bufLen, const string &pubkey);
     static void SetSSLInfo(SSLInfoPtr hSSLInfo, HSession hsession);
     int PerformHandshake(vector<uint8_t> &outBuf);

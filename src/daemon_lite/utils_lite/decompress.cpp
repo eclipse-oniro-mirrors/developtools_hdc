@@ -104,7 +104,10 @@ bool Decompress::CheckPath(std::string decPath)
         std::string estr;
         bool b = Base::TryCreateDirectory(decPath, estr);
         if (!b) {
-            LogFatal("mkdir failed decPath:%s estr:%s", decPath);
+            // LogFatal() takes exactly one string argument: the old two-%s call
+            // left the second conversion reading an undefined vararg (crash).
+            WRITE_LOG(LOG_FATAL, "mkdir failed decPath:%s estr:%s",
+                Hdc::MaskString(decPath).c_str(), estr.c_str());
             return false;
         }
     }

@@ -17,8 +17,6 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <chrono>
-#include <condition_variable>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -36,8 +34,12 @@
 #include <vector>
 
 namespace {
-constexpr size_t HDC_MAX_HANDLES = 256;
-constexpr size_t HDC_MAX_JOBS = 256;
+// Keep the per-loop handle cap close to the process fd limit (RLIMIT_NOFILE, 1024 by
+// default): every TCP session registers 2 handles here, so a much lower cap would make
+// the daemon refuse sessions long before the OS runs out of fds.
+constexpr size_t HDC_MAX_HANDLES = 1024;
+// (removed with the P1 dead-code round: HDC_MAX_JOBS — only user was the
+// deleted HdcLoopSetWorkLimit; the runtime limit is LoopState::workLimit)
 constexpr size_t HDC_MAX_WRITES = 128;
 constexpr size_t HDC_MAX_WRITE_BYTES = 2 * 1024 * 1024;
 constexpr size_t HDC_READ_ALLOC_SIZE = 64 * 1024; // 64KB, default suggested alloc size for read callbacks
@@ -209,6 +211,12 @@ int HdcSubmit(HdcLoop *loop, void *request, std::function<void()> work, std::fun
         [](void *opaque) -> void* {  // G.FMT.14: * stays with the type
             std::unique_ptr<HdcThreadContext> ctx(static_cast<HdcThreadContext *>(opaque));
             auto *state = HdcState(ctx->loop);
+            if (!state) {
+                // loop 已销毁（HdcLoopClose 置空 state）而本 worker 仍在跑：
+                // 不能解引用空 state，也不得触碰其它资源，直接收尾退出
+                ctx->cancelled();
+                return nullptr;
+            }
             bool cancel;
             {
                 std::lock_guard<std::mutex> lock(state->mutex);
@@ -401,6 +409,7 @@ int HdcLoopInit(HdcLoop *loop)
     if (!loop) {
         return -EINVAL;
     }
+    loop->state = nullptr; // 先清野值：下方 pipe/open 失败路径不得遗留旧指针（R7 实证 fd 打满崩溃）
     auto s = std::make_unique<HdcLoopState>();
     if (pipe(s->wake) < 0) {
         return -errno;
@@ -418,19 +427,8 @@ int HdcLoopInit(HdcLoop *loop)
     loop->activeHandles = 0;
     return 0;
 }
-int HdcLoopSetWorkLimit(HdcLoop *loop, unsigned limit)
-{
-    auto *state = HdcState(loop);
-    if (!state || limit == 0 || limit > HDC_MAX_JOBS) {
-        return -EINVAL;
-    }
-    std::lock_guard<std::mutex> lock(state->mutex);
-    if (!state->jobs.empty()) {
-        return -EBUSY;
-    }
-    state->workLimit = limit;
-    return 0;
-}
+// (removed with the P1 dead-code round: HdcLoopSetWorkLimit / HdcCancel /
+// HdcPipeInit / HdcPipeOpen — zero callers across daemon_lite)
 HdcLoop *HdcDefaultLoop()
 {
     static HdcLoop loop{};
@@ -446,11 +444,45 @@ int HdcLoopClose(HdcLoop *loop)
     if (HdcAlive(loop) || !s->handles.empty()) {
         return -EBUSY;
     }
+    // 销毁前排空所有已完成的 job：join worker 线程并执行其完成回调，
+    // 杜绝“state 已销毁但 worker 仍在解引用”的 UAF（R6④ / 设备端实证）
+    {
+        std::vector<std::shared_ptr<HdcJob>> done;
+        std::deque<std::function<void()>> completions;
+        {
+            std::lock_guard<std::mutex> lock(s->mutex);
+            for (auto it = s->jobs.begin(); it != s->jobs.end();) {
+                if ((*it)->done.load(std::memory_order_acquire)) {
+                    done.push_back(*it);
+                    it = s->jobs.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            completions.swap(s->completions);
+        }
+        for (auto &job : done) {
+            pthread_join(job->thread, nullptr);
+            job->finish();
+        }
+        for (auto &finish : completions) {
+            finish();
+        }
+    }
     close(s->wake[0]);
     close(s->wake[1]);
     delete s;
     loop->state = nullptr;
     return 0;
+}
+bool HdcLoopHasCapacity(HdcLoop *loop, size_t need)
+{
+    auto *s = HdcState(loop);
+    if (!s) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(s->mutex);
+    return s->handles.size() + need <= HDC_MAX_HANDLES;
 }
 // --- HdcRun phase helpers -------------------------------------------------
 // Extracted from the monolithic HdcRun loop (oversized-function rule: it grew
@@ -608,6 +640,30 @@ void HdcClose(HdcHandle *handle, HdcCloseCb cb)
     HdcSetActive(h, false);
     HdcWake(handle->loop);
 }
+// Synchronously unregister a handle whose loop callback is not running yet (e.g. a
+// half-built session). Unlike HdcClose, no close callback is queued and the handle is
+// removed from the loop immediately, so the caller may free its own struct right after.
+int HdcHandleUninit(HdcHandle *handle)
+{
+    auto *h = HdcState(handle);
+    auto *loopState = handle ? HdcState(handle->loop) : nullptr;
+    if (!h || !loopState) {
+        return -EINVAL;
+    }
+    if (h->active) {
+        HdcSetActive(h, false);
+    }
+    if (h->ownsFd && h->fd >= 0) {
+        close(h->fd);
+    }
+    h->fd = -1;
+    loopState->handles.erase(std::remove_if(loopState->handles.begin(), loopState->handles.end(),
+                                            [handle](const auto &entry) { return entry->handle == handle; }),
+                             loopState->handles.end());
+    handle->state = nullptr;
+    handle->loop = nullptr;
+    return 0;
+}
 int HdcIsClosing(const HdcHandle *h)
 {
     auto *s = HdcState(h);
@@ -724,28 +780,8 @@ int HdcQueueWork(HdcLoop *l, HdcWorkRequest *r, HdcWorkCb work, HdcAfterWorkCb c
         },
         [=] { *cancelled = true; });
 }
-int HdcCancel(HdcWorkRequest *r)
-{
-    auto *s = r ? HdcState(r->loop) : nullptr;
-    if (!s) {
-        return -EINVAL;
-    }
-    std::lock_guard<std::mutex> lock(s->mutex);
-    for (auto &job : s->jobs) {
-        if (job->request == r) {
-            if (job->started) {
-                return -EBUSY;
-            }
-            job->cancelled = true;
-            return 0;
-        }
-    }
-    return -EINVAL;
-}
 int HdcTcpInit(HdcLoop *l, HdcTcp *h) { return HdcInit(l, h, HDC_IO_TCP); }
 int HdcTcpOpen(HdcTcp *h, int fd) { return HdcOpen(h, fd, true); }
-int HdcPipeInit(HdcLoop *l, HdcPipe *h, int ipc) { return ipc ? -ENOTSUP : HdcInit(l, h, HDC_IO_NAMED_PIPE); }
-int HdcPipeOpen(HdcPipe *h, int fd) { return HdcOpen(h, fd, true); }
 namespace {
 int HdcBind(HdcHandle *h, const sockaddr *addr, bool reuse, int type)
 {
@@ -832,6 +868,22 @@ int HdcAccept(HdcStream *server, HdcStream *client)
         close(fd);
     }
     return rc;
+}
+// Accept one pending connection and close it immediately. Used when a session cannot
+// be created: the peer must be shed, otherwise the level-triggered poll on the listener
+// keeps firing on the same connection and spins the loop.
+int HdcAcceptAndClose(HdcStream *server)
+{
+    auto *s = HdcState(server);
+    if (!s || s->closing || s->fd < 0) {
+        return -EINVAL;
+    }
+    int fd = accept(s->fd, nullptr, nullptr);
+    if (fd < 0) {
+        return -errno;
+    }
+    close(fd);
+    return 0;
 }
 int HdcReadStart(HdcStream *h, HdcAllocCb alloc, HdcReadCb cb)
 {

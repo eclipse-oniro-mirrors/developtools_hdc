@@ -16,7 +16,6 @@
 #define HDC_DAEMON_UART_H
 
 #include <atomic>
-#include <pthread.h>
 #include "daemon_common.h"
 
 namespace Hdc {

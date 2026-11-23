@@ -22,13 +22,11 @@
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
-#include <fstream>
 
 using namespace Hdc;
 #define BIGNUMTOBIT 32
 
 namespace HdcAuth {
-
 // ---------------- shared crypto RNG (ex OpenSSL RAND_priv_bytes) ----------------
 // mbedtls has no global RNG; one lazily seeded CTR-DRBG is shared by the TLS
 // layer (ssl conf f_rng) and RSA padding. Serialized by mutex: mbedtls_*
@@ -67,7 +65,12 @@ int RandomCb(void *ctx, unsigned char *out, size_t len)
 // ex RAND_priv_bytes(buf, len)
 bool SecureRandom(unsigned char *out, size_t len)
 {
-    return RandomCb(GetCtrDrbg(), out, len) == 0;
+    void *ctrDrbg = GetCtrDrbg();
+    if (ctrDrbg == nullptr) {
+        WRITE_LOG(LOG_FATAL, "SecureRandom: CTR-DRBG unavailable (entropy source failed)");
+        return false;
+    }
+    return RandomCb(ctrDrbg, out, len) == 0;
 }
 
 
@@ -179,7 +182,10 @@ bool AuthVerify(uint8_t *token, uint8_t *sig, int siglen)
     uint8_t authKeyIndex = 0;
     void *ptr = nullptr;
     int ret = 0;
-    int childRet = 0;
+    // mbedtls verify: 0 = success. Start from "not verified": with 0 here a
+    // signature whose length never matches the RSA modulus skipped the verify
+    // call and was accepted as verified (auth bypass).
+    int childRet = -1;
     while (KeylistIncrement(&listPublicKey, authKeyIndex, &ptr)) {
         mbedtls_pk_context key;
         if (!RSAPublicKey2RSA((const uint8_t *)ptr, &key)) {
@@ -238,7 +244,11 @@ bool KeylistIncrement(list<void *> *listKey, uint8_t &authKeyIndex, void **out)
         return false;
     }
     auto listIndex = listKey->begin();
-    std::advance(listIndex, ++authKeyIndex);
+    // Advance by the CURRENT index, then increment: the old pre-increment
+    // (advance + ++authKeyIndex) skipped key 0 entirely and, on the last key,
+    // advanced to end() and dereferenced it (UB — hits every single-key config).
+    std::advance(listIndex, authKeyIndex);
+    ++authKeyIndex;
     *out = *listIndex;
     if (!*out) {
         return false;
@@ -282,7 +292,12 @@ int RsaPubkeyEncryptPsk(const unsigned char* in, int inLen, unsigned char* out, 
             break;
         }
         unsigned char encryptedBuf[BUF_SIZE_DEFAULT2] = { 0 };
-        if (mbedtls_rsa_rsaes_oaep_encrypt(rsa, RandomCb, GetCtrDrbg(), nullptr, 0,
+        void *rngCtx = GetCtrDrbg();
+        if (rngCtx == nullptr) {
+            WRITE_LOG(LOG_FATAL, "RsaPubkeyEncryptPsk: CTR-DRBG unavailable");
+            break;
+        }
+        if (mbedtls_rsa_rsaes_oaep_encrypt(rsa, RandomCb, rngCtx, nullptr, 0,
             inLen, in, encryptedBuf) != 0) {
             WRITE_LOG(LOG_FATAL, "encrypt PreShared Key failed");
             break;

@@ -108,7 +108,13 @@ bool Compress::SaveToFile(std::string localPath)
     }
     WRITE_LOG(LOG_DEBUG, "SaveToFile entrys len : %u", entrys.size());
     for (auto& entry : entrys) {
-        entry.WriteToTar(file);
+        if (!entry.WriteToTar(file)) {
+            // An entry failed mid-stream (e.g. source unreadable): the tar is
+            // incomplete, report failure instead of shipping a corrupt archive.
+            WRITE_LOG(LOG_FATAL, "SaveToFile WriteToTar failed");
+            file.close();
+            return false;
+        }
     }
     file.close();
     return true;

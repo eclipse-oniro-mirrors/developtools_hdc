@@ -18,9 +18,7 @@
 // The business layer (utils_lite/base.cpp PrintLogEx) keeps level filtering,
 // privacy masking and file rotation, and calls LogOutput for the final
 // system-log emission. adapter/small forwards to HiLog (when the HDC_HILOG
-// backend is enabled); adapter/mini prints to the debug console (to be
-// replaced by the LiteOS dlog binding).
-#include <cstdint>
+// backend is enabled) or the printf/file fallback.
 
 namespace Hdc {
 namespace Adapter {

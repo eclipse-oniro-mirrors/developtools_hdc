@@ -48,21 +48,8 @@ namespace Base {
     const std::string CALLER_SERVER = "server";
     const std::string CALLER_DAEMON = "daemon";
     uint8_t GetLogLevel();
-    inline bool ParseLogLevel(const std::string &input, uint8_t &logLevel)
-    {
-        if (input.size() != 1 || input[0] < '0' || input[0] > '0' + LOG_LAST) {
-            return false;
-        }
-        logLevel = static_cast<uint8_t>(input[0] - '0');
-        return true;
-    }
-    inline const char *GetLogLevelName(uint8_t logLevel)
-    {
-        static constexpr const char *logLevelNames[] = {
-            "off", "fatal", "warn", "info", "debug", "all", "verbose"
-        };
-        return logLevel <= LOG_LAST ? logLevelNames[logLevel] : "unknown";
-    }
+    // (removed with the P1 dead-code round: inline ParseLogLevel /
+    // GetLogLevelName — lite-added helpers with zero callers)
     extern bool g_isBackgroundServer;
     extern std::atomic<uint8_t> g_logLevel;
 #ifdef HDC_UNIT_TEST
@@ -106,7 +93,6 @@ namespace Base {
     void TryCloseHandle(const HdcHandle *handle, bool alwaysCallback, HdcCloseCb closeCallBack);
     void DispUvStreamInfo(const HdcStream *handle, const char *prefix);
     char **SplitCommandToArgs(const char *cmdStringLine, int *slotIndex);
-    bool RunPipeComand(const char *cmdString, char *outBuf, uint16_t sizeOutBuf, bool ignoreTailLf);
     // results need to save in buf which can't be const
     int ReadBinFile(const char *pathName, void **buf, const size_t bufLen);
     int WriteBinFile(const char *pathName, const uint8_t *buf, const size_t bufLen, bool newFile = false);
@@ -183,7 +169,6 @@ namespace Base {
 
     bool IsValidIpv4(const std::string& ip);
     bool StringToLong(const std::string& str, long int &value);
-    bool StringToInt(const std::string& str, int& out);
 
     // Trim from both sides and paired
     string &ShellCmdTrim(string &cmd);
@@ -259,17 +244,8 @@ namespace Base {
         return false;
     }
 #endif
-    inline bool IsDeviceFile(const char *path)
-    {
-        if (path == nullptr) {
-            return false;
-        }
-        struct stat st;
-        if (stat(path, &st) != 0) {
-            return false;
-        }
-        return S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode);
-    }
+    // (removed with the P1 dead-code round: inline IsDeviceFile — lite-added
+    // helper with zero callers)
 
     int ReadFromFd(int fd, void *buf, size_t count);
     int WriteToFd(int fd, const void *buf, size_t count);
@@ -322,7 +298,6 @@ namespace Base {
     Caller GetCaller();
 
     // subserver feature (called by main server)
-    std::string GenerateSubserverLogFileName();
     std::vector<std::string> ListDirectoryFiles(const std::string& dirPath);
     void CleanupSubserverLogFiles();
     void RemoveOldLogFiles(const std::string& dirPath, uint32_t limit);

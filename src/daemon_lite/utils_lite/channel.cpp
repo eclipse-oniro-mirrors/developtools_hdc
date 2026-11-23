@@ -277,6 +277,10 @@ void HdcChannelBase::MainAsyncCallback(HdcAsync *handle)
         AsyncParam *param = static_cast<AsyncParam *>(*i);
         if (!param) {
             i = lst.erase(i);
+            // We hold mainAsync write-locked: returning without unlocking
+            // deadlocks every later PushAsyncMessage. (The session.cpp twin
+            // of this function has no such early return.)
+            HdcRwlockWrunlock(&thisClass->mainAsync);
             return;
         }
         if (!Base::IdleUvTask(thisClass->loopMain, param, AsyncMainLoopTask)) {

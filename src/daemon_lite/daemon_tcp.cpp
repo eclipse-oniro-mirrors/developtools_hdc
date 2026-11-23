@@ -108,10 +108,16 @@ void HdcDaemonTCP::AcceptClient(HdcStream *server, int /* status */)
     HdcSessionBase *daemon = reinterpret_cast<HdcSessionBase *>(thisClass->clsMainBase);
     CALLSTAT_GUARD(daemon->loopMainStatus, server->loop, "HdcDaemonTCP::AcceptClient");
     const uint16_t maxWaitTime = UV_DEFAULT_INTERVAL;
+    // declared before the first goto Finish: jumps must not cross initialization
+    constexpr int threadUpMaxLoops = 20000;
+    int threadUpLoops = 0;    
     auto ctrl = daemon->BuildCtrlString(SP_START_SESSION, 0, nullptr, 0);
     HSession hSession = ptrConnect->MallocSession(false, CONN_TCP, thisClass);
     if (!hSession) {
         WRITE_LOG(LOG_FATAL, "malloc tcp session failed");
+        // Shed the pending connection: the listener stays readable until it is accepted,
+        // so returning without draining would spin the level-triggered poll.
+        (void)HdcAcceptAndClose(server);
         return;
     }
     if (HdcAccept(server, (HdcStream *)&hSession->hWorkTCP) < 0) {
@@ -124,10 +130,22 @@ void HdcDaemonTCP::AcceptClient(HdcStream *server, int /* status */)
         goto Finish;
     }
     Base::TryCloseHandle((HdcHandle *)&hSession->hWorkTCP);
-    Base::StartWorkThread(ptrLoop, ptrConnect->SessionWorkThread, Base::FinishWorkThread, hSession);
-    // wait for thread up
+    if (Base::StartWorkThread(ptrLoop, ptrConnect->SessionWorkThread, Base::FinishWorkThread,
+        hSession) != 0) {
+        WRITE_LOG(LOG_FATAL, "AcceptClient StartWorkThread failed sessionId:%s",
+            Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
+        goto Finish;
+    }
+    // wait for thread up, bounded: this runs on the main loop thread and an
+    // unbounded spin (thread creation lost) stalls every channel plus the
+    // watchdog. usleep(250) is ~250us, so 20000 loops >= 5s wall clock.
     while (hSession->childLoop.activeHandles == 0) {
         usleep(maxWaitTime);
+        if (++threadUpLoops >= threadUpMaxLoops) {
+            WRITE_LOG(LOG_FATAL, "session work thread not up after %d loops sessionId:%s", threadUpLoops,
+                Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
+            goto Finish;
+        }        
     }
     Base::SendToPollFd(hSession->ctrlFd[STREAM_MAIN], ctrl.data(), ctrl.size());
     return;

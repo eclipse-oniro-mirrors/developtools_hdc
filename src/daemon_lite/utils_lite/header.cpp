@@ -86,7 +86,10 @@ bool Header::UpdataName(std::string fileName)
             WRITE_LOG(LOG_WARN, "snprintf_s name failed rc:%d sname:%s", rc, sname.c_str());
         }
         p = reinterpret_cast<char*>(this->prefix);
-        rc = snprintf_s(p, HEADER_NAME_LEN, HEADER_NAME_LEN - 1, "%s", sprefix.c_str());
+        // prefix field is 155 bytes (HEADER_PREFIX_LEN): capping at
+        // HEADER_NAME_LEN(100) silently truncated long paths and the receiver
+        // reassembled the file at the wrong location
+        rc = snprintf_s(p, HEADER_PREFIX_LEN, HEADER_PREFIX_LEN - 1, "%s", sprefix.c_str());
         if (rc < 0) {
             WRITE_LOG(LOG_WARN, "snprintf_s prefix failed rc:%d sprefix:%s", rc, sprefix.c_str());
         }
