@@ -1671,9 +1671,10 @@ static void EchoLog(string &buf)
     {
         const int scaleOfEncode = 4;
         const int scaleOfSource = 3;
-        size_t outLen = 0;
         size_t bufSize = ((length + (scaleOfEncode - 2)) / scaleOfSource) * scaleOfEncode + 1;
-        if (mbedtls_base64_encode(bufOut, bufSize, &outLen, input, length) != 0) {
+        uint32_t outLen = static_cast<uint32_t>(bufSize);
+        if (BSL_BASE64_Encode(input, static_cast<uint32_t>(length),
+            reinterpret_cast<char *>(bufOut), &outLen) != 0) {
             return 0;
         }
         return static_cast<int>(outLen);
@@ -1732,12 +1733,13 @@ static void EchoLog(string &buf)
             return 0;
         }
 
-        // ex EVP_DecodeBlock; mbedtls returns the exact decoded length (padding
-        // excluded), matching the CalcDecodeLength contract above. length is the
-        // output capacity upper bound: actual writes are bounded by the decoded
-        // size, which the caller's buffer must already hold.
-        size_t outLen = 0;
-        if (mbedtls_base64_decode(bufOut, length, &outLen, input, length) != 0) {
+        // ex EVP_DecodeBlock; the decoded length (padding excluded) is returned,
+        // matching the CalcDecodeLength contract above. length is the output
+        // capacity upper bound: actual writes are bounded by the decoded size,
+        // which the caller's buffer must already hold.
+        uint32_t outLen = static_cast<uint32_t>(length);
+        if (BSL_BASE64_Decode(reinterpret_cast<const char *>(input), static_cast<uint32_t>(length),
+            bufOut, &outLen) != 0) {
             return 0;
         }
         return static_cast<int>(outLen);

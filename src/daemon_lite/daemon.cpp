@@ -14,6 +14,7 @@
  */
 #include "daemon.h"
 #include "connect_validation.h"
+#include "crypt_params_key.h"  // CRYPT_PARAM_RSA_MD_ID/MGF1_ID/SALTLEN for the PSS ctrl below
 #ifndef TEST_HASH
 #include "hdc_hash_gen.h"
 #endif
@@ -341,8 +342,9 @@ UserPermit HdcDaemon::PostUIConfirm(string hostname, string pubkey)
     }
 
     uint8_t sha256Result[SHA256_DIGEST_LENGTH] = { 0 };
-    if (mbedtls_sha256(reinterpret_cast<const uint8_t *>(pubkey.c_str()), pubkey.length(), sha256Result,
-                       0) != 0) {  // 0: SHA-256, not SHA-224
+    uint32_t sha256Len = sizeof(sha256Result);
+    if (CRYPT_EAL_Md(CRYPT_MD_SHA256, reinterpret_cast<const uint8_t *>(pubkey.c_str()), pubkey.length(),
+        sha256Result, &sha256Len) != 0) {
         WRITE_LOG(LOG_FATAL, "sha256 pubkey failed");
         return REFUSE;
     }
@@ -613,7 +615,7 @@ UserPermit HdcDaemon::ConfirmPubkeyWithUser(const string &hostname, const string
  * tokenSignBase64 is Base64 encode of the signing from server
  * token is the source data same of server for signing
  */
-bool HdcDaemon::RsaSignVerify(HSession hSession, mbedtls_pk_context *pubkey, const string &tokenSignBase64,
+bool HdcDaemon::RsaSignVerify(HSession hSession, CRYPT_EAL_PkeyCtx *pubkey, const string &tokenSignBase64,
                               const string &token)
 {
     unsigned char tokenSha512[SHA512_DIGEST_LENGTH];
@@ -630,25 +632,50 @@ bool HdcDaemon::RsaSignVerify(HSession hSession, mbedtls_pk_context *pubkey, con
         }
         size_t maxDecodedLen = (tokenSignBase64.length() / scaleOfEncrypt * scaleOfDecrypt);
         std::unique_ptr<unsigned char[]> tokenRsaSign = std::make_unique<unsigned char[]>(maxDecodedLen);
-        // Get the real token sign
-        size_t tokenRsaSignLen = 0;
-        if (mbedtls_base64_decode(tokenRsaSign.get(), maxDecodedLen, &tokenRsaSignLen,
-            reinterpret_cast<const unsigned char *>(tokenSignBase64.c_str()),
-            tokenSignBase64.length()) != 0) {
+        // Get the real token sign. Base64DecodeBuf returns the decoded length —
+        // it must be captured here and passed to PkeyVerify below. (L1 bugfix:
+        // tokenRsaSignLen used to stay 0, so the RSA_3072_SHA512 verify was
+        // called with sigLen=0 and EVERY host auth failed with E000010.)
+        int tokenRsaSignLen = Base::Base64DecodeBuf(reinterpret_cast<const uint8_t *>(tokenSignBase64.c_str()),
+            static_cast<int>(tokenSignBase64.length()), tokenRsaSign.get());
+        if (tokenRsaSignLen <= 0) {
             WRITE_LOG(LOG_FATAL, "base64 decode token sign failed for session %s", sessionIdMaskStr.c_str());
             return false;
         }
-        if (mbedtls_sha512(reinterpret_cast<const unsigned char *>(token.c_str()), token.size(), tokenSha512,
-                           0) != 0) {  // 0: SHA-512, not SHA-384
+        uint32_t sha512Len = sizeof(tokenSha512);
+        if (CRYPT_EAL_Md(CRYPT_MD_SHA512, reinterpret_cast<const uint8_t *>(token.c_str()), token.size(),
+            tokenSha512, &sha512Len) != 0) {  // SHA-512, not SHA-384
             WRITE_LOG(LOG_FATAL, "sha512 token failed for session %s", sessionIdMaskStr.c_str());
             return false;
         }
-        // RSASSA-PSS / SHA-512 verify, any salt length accepted (ex RSA_PSS_SALTLEN_AUTO)
-        mbedtls_pk_rsassa_pss_options pssOptions;
-        pssOptions.mgf1_hash_id = MBEDTLS_MD_SHA512;
-        pssOptions.expected_salt_len = MBEDTLS_RSA_SALT_LEN_ANY;
-        if (mbedtls_pk_verify_ext(MBEDTLS_PK_RSASSA_PSS, &pssOptions, pubkey, MBEDTLS_MD_SHA512, tokenSha512,
-            sizeof(tokenSha512), tokenRsaSign.get(), tokenRsaSignLen) != 0) {
+        // RSASSA-PSS / SHA-512 verify, any salt length accepted (ex
+        // EVP_PKEY_CTX_set_rsa_padding(RSA_PKCS1_PSS_PADDING) +
+        // set_rsa_pss_saltlen(RSA_PSS_SALTLEN_AUTO)). OpenHiTLS's
+        // CRYPT_CTRL_SET_RSA_EMSA_PSS requires an explicit BSL_Param list —
+        // val==NULL returns CRYPT_NULL_INPUT (rsa_ctrl.c RsaSetPss), which is
+        // what silently kept PSS unset and failed every host auth. saltLen
+        // AUTO(-3) makes the verify recover the salt length from the signature
+        // (the Windows host signs with RSA_PSS_SALTLEN_DIGEST, src/common/auth.cpp).
+        int32_t pssMdId = CRYPT_MD_SHA512;
+        int32_t pssMgfId = CRYPT_MD_SHA512;  // MGF1 hash = signature hash (OpenSSL default)
+        int32_t pssSaltLen = CRYPT_RSA_SALTLEN_TYPE_AUTOLEN;
+        BSL_Param pssParam[] = {
+            {CRYPT_PARAM_RSA_MD_ID, BSL_PARAM_TYPE_INT32, &pssMdId, sizeof(pssMdId), 0},
+            {CRYPT_PARAM_RSA_MGF1_ID, BSL_PARAM_TYPE_INT32, &pssMgfId, sizeof(pssMgfId), 0},
+            {CRYPT_PARAM_RSA_SALTLEN, BSL_PARAM_TYPE_INT32, &pssSaltLen, sizeof(pssSaltLen), 0},
+            BSL_PARAM_END
+        };
+        if (CRYPT_EAL_PkeyCtrl(pubkey, CRYPT_CTRL_SET_RSA_EMSA_PSS, pssParam, 0) != 0) {
+            WRITE_LOG(LOG_FATAL, "set PSS padding failed for session %s", sessionIdMaskStr.c_str());
+            return false;
+        }
+        // ex EVP_PKEY_verify(ctx, sig, sigLen, digest, digestLen): tokenSha512 is
+        // the already-computed SHA-512 of the token, so it must go through
+        // PkeyVerifyData (method CRYPT_RSA_VerifyData, digest input). The plain
+        // PkeyVerify (CRYPT_RSA_Verify) hashes `data` with the md id AGAIN before
+        // verifying — passing the digest there double-hashed and never matched.
+        if (CRYPT_EAL_PkeyVerifyData(pubkey, tokenSha512, sizeof(tokenSha512),
+            tokenRsaSign.get(), static_cast<uint32_t>(tokenRsaSignLen)) != 0) {  // sigLen = decoded length
             WRITE_LOG(LOG_FATAL, "verify failed for session %s", sessionIdMaskStr.c_str());
             return false;
         }
@@ -663,7 +690,7 @@ bool HdcDaemon::RsaSignVerify(HSession hSession, mbedtls_pk_context *pubkey, con
 }
 
 bool HdcDaemon::AuthVerifyRsaSign(HSession hSession, const string &tokenSign, const string &token,
-                                  mbedtls_pk_context *pubkey)
+                                  CRYPT_EAL_PkeyCtx *pubkey)
 {
     bool signRet = false;
     if (pubkey == nullptr) {
@@ -673,7 +700,7 @@ bool HdcDaemon::AuthVerifyRsaSign(HSession hSession, const string &tokenSign, co
     }
     do {
         // the length of vaild sign result for BASE64 can't bigger than  pubkey modulus size * 2
-        if (tokenSign.size() > (mbedtls_pk_get_len(pubkey) * (size_t)2)) {
+        if (tokenSign.size() > (static_cast<size_t>(CRYPT_EAL_PkeyGetKeyLen(pubkey)) * (size_t)2)) {
             WRITE_LOG(LOG_FATAL, "invalid base64 sign size %zd for session %s", tokenSign.size(),
                 Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
             break;
@@ -688,33 +715,34 @@ bool HdcDaemon::AuthVerifyRsaSign(HSession hSession, const string &tokenSign, co
 
 bool HdcDaemon::AuthVerify(HSession hSession, const string &encryptToken, const string &token, const string &pubkey)
 {
-    mbedtls_pk_context key;
+    CRYPT_EAL_PkeyCtx *key = nullptr;
     bool verifyResult = false;
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
 
     do {
-        // ex PEM_read_bio_RSA_PUBKEY: parse the PEM public key directly from
-        // memory; mbedtls requires the terminating NUL inside keylen
-        mbedtls_pk_init(&key);
-        if (mbedtls_pk_parse_public_key(&key, reinterpret_cast<const unsigned char *>(pubkey.c_str()),
-                                        pubkey.length() + 1) != 0) {
+        // ex PEM_read_bio_RSA_PUBKEY: parse the PEM SubjectPublicKeyInfo directly
+        // from memory (armor strip + base64 + fixed-shape DER walk, see auth.cpp)
+        key = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
+        if (key == nullptr || !HdcAuth::ParsePemRsaPubkey(pubkey, key)) {
             WRITE_LOG(LOG_FATAL, "rsa failed for session %s", sessionIdMaskStr.c_str());
             break;
         }
         if (hSession->verifyType == AuthVerifyType::RSA_3072_SHA512) {
-            verifyResult = AuthVerifyRsaSign(hSession, encryptToken, token, &key);
+            verifyResult = AuthVerifyRsaSign(hSession, encryptToken, token, key);
         } else {
-            verifyResult = AuthVerifyRsa(hSession, encryptToken, token, &key);
+            verifyResult = AuthVerifyRsa(hSession, encryptToken, token, key);
         }
     } while (0);
 
-    mbedtls_pk_free(&key);
+    if (key != nullptr) {
+        CRYPT_EAL_PkeyFreeCtx(key);
+    }
 
     return verifyResult;
 }
 
 bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, const string &token,
-                              mbedtls_pk_context *pubkey)
+                              CRYPT_EAL_PkeyCtx *pubkey)
 {
     unsigned char tokenDecode[BUF_SIZE_DEFAULT] = { 0 };
 
@@ -727,23 +755,28 @@ bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, con
         WRITE_LOG(LOG_FATAL, "invalid encryptToken, length is %zd", encryptToken.length());
         return false;
     }
-    size_t tbytes = 0;
-    if (mbedtls_base64_decode(tokenDecode, sizeof(tokenDecode), &tbytes,
-        reinterpret_cast<const unsigned char *>(encryptToken.c_str()), encryptToken.length()) != 0) {
+    int tbytes = Base::Base64DecodeBuf(reinterpret_cast<const uint8_t *>(encryptToken.c_str()),
+        static_cast<int>(encryptToken.length()), tokenDecode);
+    if (tbytes <= 0) {
         WRITE_LOG(LOG_FATAL, "base64 decode pubkey failed");
         return false;
     }
-    mbedtls_rsa_context *rsa = mbedtls_pk_rsa(*pubkey);
     // ex RSA_public_decrypt(PKCS1) + compare: the client "signs" the raw token with
-    // RSA_private_encrypt(PKCS1), equivalent to a RSASSA-PKCS1-v1.5 signature over
-    // raw data (MBEDTLS_MD_NONE); verifying against the token replaces recover+compare.
-    if (tbytes != mbedtls_rsa_get_len(rsa)) {
-        WRITE_LOG(LOG_FATAL, "invalid sign size %zu for session %s", tbytes,
+    // RSA_private_encrypt(PKCS1), i.e. the v1.5 block over raw data. OpenHiTLS has
+    // no MD_NONE flavor: with NO_PADDING the verify recovers the raw block and
+    // compares it against the expected payload (same recover+compare semantics).
+    if (tbytes != static_cast<int>(CRYPT_EAL_PkeyGetKeyLen(pubkey))) {
+        WRITE_LOG(LOG_FATAL, "invalid sign size %d for session %s", tbytes,
             Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
         return false;
     }
-    if (mbedtls_rsa_rsassa_pkcs1_v15_verify(rsa, MBEDTLS_MD_NONE, token.size(),
-        reinterpret_cast<const unsigned char *>(token.c_str()), tokenDecode) != 0) {
+    if (CRYPT_EAL_PkeyCtrl(pubkey, CRYPT_CTRL_SET_NO_PADDING, nullptr, 0) != 0) {
+        WRITE_LOG(LOG_FATAL, "set NO_PADDING failed for session %s",
+            Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
+        return false;
+    }
+    if (CRYPT_EAL_PkeyVerify(pubkey, CRYPT_MD_SHA512, reinterpret_cast<const uint8_t *>(token.c_str()),
+        token.size(), tokenDecode, static_cast<uint32_t>(tbytes)) != 0) {
         WRITE_LOG(LOG_FATAL, "decrypt failed for session %s",
             Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
         return false;

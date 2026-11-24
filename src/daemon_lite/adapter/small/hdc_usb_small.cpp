@@ -178,14 +178,26 @@ int HdcDaemonUSB::ConnectEPPoint(HUSB hUSB)
                 WRITE_LOG(LOG_WARN, "%s: cannot open control endpoint: errno=%d", ep0Path.c_str(), errno);
                 break;
             }
-            if (write(controlEp, &descUsbFfs, sizeof(descUsbFfs)) < 0) {
-                WRITE_LOG(LOG_WARN, "%s: write ffs configs failed: errno=%d", ep0Path.c_str(), errno);
-                break;
+            if (!descSent) {
+                if (write(controlEp, &descUsbFfs, sizeof(descUsbFfs)) < 0) {
+                    WRITE_LOG(LOG_WARN, "%s: write ffs configs failed: errno=%d", ep0Path.c_str(), errno);
+                    // The instance is already FFS_ACTIVE (e.g. this daemon was
+                    // (re)started against a consumed instance, or an earlier
+                    // pass sent the descriptors before a session drop): the
+                    // writes are rejected forever. Treat the descriptors as
+                    // consumed and go straight for the endpoints instead of
+                    // failing the watchdog retry loop permanently.
+                    if (errno == EINVAL || errno == EBUSY) {
+                        descSent = true;
+                    } else {
+                        break;
+                    }
+                } else if (write(controlEp, &USB_FFS_VALUE, sizeof(USB_FFS_VALUE)) < 0) {
+                    WRITE_LOG(LOG_WARN, "%s: write USB_FFS_VALUE failed: errno=%d", ep0Path.c_str(), errno);
+                    break;
+                }
             }
-            if (write(controlEp, &USB_FFS_VALUE, sizeof(USB_FFS_VALUE)) < 0) {
-                WRITE_LOG(LOG_WARN, "%s: write USB_FFS_VALUE failed: errno=%d", ep0Path.c_str(), errno);
-                break;
-            }
+            descSent = true;
             // active usbrc，Send USB initialization signal
             Adapter::PropertySet("sys.usb.ffs.ready.hdc", "0");
             Adapter::PropertySet("sys.usb.ffs.ready", "1");

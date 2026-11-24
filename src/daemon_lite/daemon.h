@@ -97,10 +97,10 @@ private:
     void HandleAuthFailed(SessionHandShake &handshake, uint32_t channelid, HSession hSession, string msg);
     bool AuthVerify(HSession hSession, const string &encryptToken, const string &token, const string &pubkey);
     bool AuthVerifyRsaSign(HSession hSession, const string &tokenSignBase64, const string &token,
-                           mbedtls_pk_context *pubkey);
-    bool RsaSignVerify(HSession hSession, mbedtls_pk_context *pubkey, const string &tokenSignBase64,
+                           CRYPT_EAL_PkeyCtx *pubkey);
+    bool RsaSignVerify(HSession hSession, CRYPT_EAL_PkeyCtx *pubkey, const string &tokenSignBase64,
                        const string &token);
-    bool AuthVerifyRsa(HSession hSession, const string &encryptToken, const string &token, mbedtls_pk_context *pubkey);
+    bool AuthVerifyRsa(HSession hSession, const string &encryptToken, const string &token, CRYPT_EAL_PkeyCtx *pubkey);
     void InitSessionAuthInfo(uint32_t sessionid, string token);
     void UpdateSessionAuthOk(uint32_t sessionid);
     void UpdateSessionAuthmsg(uint32_t sessionid, string authmsg);

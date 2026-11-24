@@ -69,7 +69,7 @@ JDWP、端口转发、统计上报、命令事件上报（含 shell 历史/serve
 | `hdc_lite_support_encrypt_tcp` | `HDC_SUPPORT_ENCRYPT_TCP`：ssl 文件（加密栈为 third_party/mbedtls，见 `MBEDTLS_MIGRATION.md`；产品侧需同步开 `mbedtls_enable_ssl_srv=true`） | ON |
 | `hdc_lite_support_uart` | `HDC_SUPPORT_UART`：uart.cpp + adapter 串口实现（无三方依赖） | OFF |
 | `hdc_lite_uart_node` | `HDC_LITE_UART_NODE`：串口设备节点（hispark_taurus 用 ttyAMA1，ttyAMA0 为 console） | `"/dev/ttyAMA1"` |
-| `hdc_lite_uart_baudrate` | `HDC_LITE_UART_BAUDRATE`：串口波特率（host 侧需匹配；1500000 为 baud_base 零误差档，第 9 轮真机实测） | `1500000` |
+| `hdc_lite_uart_baudrate` | `HDC_LITE_UART_BAUDRATE`：串口波特率（host 侧需匹配；默认 115200 与产品配置对齐） | `115200` |
 | `hdc_lite_uv_thread_size` | `SIZE_THREAD_POOL` | 2 |
 
 固定定义：`HARMONY_PROJECT`、`HDC_NO_ACCOUNT`、`HDC_HILOG`、`MEMORY_POOL_ENABLE`、

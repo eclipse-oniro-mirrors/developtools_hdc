@@ -15,10 +15,11 @@
 #ifdef HDC_SUPPORT_ENCRYPT_TCP
 #include "hdc_ssl.h"
 #include "auth.h"
+#include "define.h"
 
 namespace Hdc {
-// mbedtls needs no global init (ex OPENSSL_init_ssl/SSL_library_init); the shared
-// CTR-DRBG is prepared lazily by HdcAuth::GetCtrDrbg.
+// OpenHiTLS uses the library default crypto provider for TLS-layer randomness;
+// no per-session RNG callback wiring is needed (ex mbedtls conf_rng/CTR-DRBG).
 
 HdcSSLBase::HdcSSLBase(SSLInfoPtr hSSLInfo)
 {
@@ -35,91 +36,126 @@ HdcSSLBase::~HdcSSLBase()
     if (!isInited) {
         return;
     }
-    outBio.Reset();          // ex BIO_reset(outBIO)
-    inBio.Reset();           // ex BIO_reset(inBIO)
-    mbedtls_ssl_free(&ssl);  // ex SSL_free
-    mbedtls_ssl_config_free(&sslConf);  // ex SSL_CTX_free
+    if (ctx_ != nullptr) {
+        HITLS_Clear(ctx_);   // ex BIO_reset(inBIO/outBIO): drop pending record state
+        HITLS_Free(ctx_);    // ex SSL_free
+        ctx_ = nullptr;
+    }
+    if (inUio_ != nullptr) {
+        BSL_UIO_Free(inUio_);
+        inUio_ = nullptr;
+    }
+    if (outUio_ != nullptr) {
+        BSL_UIO_Free(outUio_);
+        outUio_ = nullptr;
+    }
     WRITE_LOG(LOG_INFO, "SSL free finished for sid:%s", Hdc::MaskSessionIdToString(sessionId).c_str());
     isInited = false;
 }
 
 void HdcSSLBase::SetSSLInfo(SSLInfoPtr hSSLInfo, HSession hSession)
 {
-    hSSLInfo->cipher = TLS_AES_128_GCM_SHA256;
+    hSSLInfo->cipher = "TLS_AES_128_GCM_SHA256";
     hSSLInfo->isDaemon = !hSession->serverOrDaemon;
     hSSLInfo->sessionId = hSession->sessionId;
 }
 
-// ex SSL_CTX_set_ciphersuites(name): the wire/IANA name (used by the L2 host and
-// define.h) is "TLS_AES_128_GCM_SHA256", while mbedtls spells its TLS1.3 suites
-// "TLS1-3-AES-128-GCM-SHA256" and mbedtls_ssl_get_ciphersuite_id() only knows
-// the mbedtls spelling — translate instead of the name lookup.
-static int GetCiphersuiteId(const string &ianaName)
+// ex SSL_CTX_set_ciphersuites(name): the OpenHiTLS suite enum carries the IANA
+// value (0x1301) directly, so the mbedtls IANA→internal-ID translation layer is
+// no longer needed — the configured `cipher` name maps by table lookup.
+static uint16_t GetCiphersuiteId(const string &ianaName)
 {
     if (ianaName == "TLS_AES_128_GCM_SHA256") {
-        return MBEDTLS_TLS1_3_AES_128_GCM_SHA256;
+        return HITLS_AES_128_GCM_SHA256; // 0x1301
     }
     if (ianaName == "TLS_AES_256_GCM_SHA384") {
-        return MBEDTLS_TLS1_3_AES_256_GCM_SHA384;
+        return HITLS_AES_256_GCM_SHA384;
     }
     if (ianaName == "TLS_CHACHA20_POLY1305_SHA256") {
-        return MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256;
+        return HITLS_CHACHA20_POLY1305_SHA256;
     }
     if (ianaName == "TLS_AES_128_CCM_SHA256") {
-        return MBEDTLS_TLS1_3_AES_128_CCM_SHA256;
+        return HITLS_AES_128_CCM_SHA256;
     }
-    return mbedtls_ssl_get_ciphersuite_id(ianaName.c_str());
+    return 0;
 }
 
 int HdcSSLBase::InitSSL()
 {
     int ret = ERR_GENERIC;
-    bool confInited = false;
-    mbedtls_ssl_config_init(&sslConf);
-    confInited = true;
     do {
-        // ex SSL_CTX_new(TLS_server_method()) + SSL_set_accept_state: the endpoint
-        // role is part of the config
-        if (mbedtls_ssl_config_defaults(&sslConf, SetSSLEndpoint(), MBEDTLS_SSL_TRANSPORT_STREAM,
-            MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+        // ex SSL_CTX_new(TLS_server_method()) + conf min/max version pinning: the
+        // TLS1.3 config already restricts the session to TLS 1.3 only
+        config_ = HITLS_CFG_NewTLS13Config();
+        if (config_ == nullptr) {
             WRITE_LOG(LOG_FATAL, "SSL config defaults failed");
             break;
         }
-        void *drbg = HdcAuth::GetCtrDrbg();
-        if (drbg == nullptr) {
-            WRITE_LOG(LOG_FATAL, "SSL rng init failed");
-            break;
-        }
-        mbedtls_ssl_conf_rng(&sslConf, HdcAuth::RandomCb, drbg);
-        // TLS 1.3 only: the negotiated suite is TLS_AES_128_GCM_SHA256
-        mbedtls_ssl_conf_min_tls_version(&sslConf, MBEDTLS_SSL_VERSION_TLS1_3);
-        mbedtls_ssl_conf_max_tls_version(&sslConf, MBEDTLS_SSL_VERSION_TLS1_3);
-        // ex SSL_CTX_set_ciphersuites
-        int ciphersuiteId = GetCiphersuiteId(cipher);
-        if (ciphersuiteId == 0) {
+        // ex SSL_CTX_set_ciphersuites: the negotiated suite is TLS_AES_128_GCM_SHA256
+        uint16_t suites[1] = { GetCiphersuiteId(cipher) };
+        if (suites[0] == 0) {
             WRITE_LOG(LOG_FATAL, "SSL ciphersuite %s unknown", cipher.c_str());
             break;
         }
-        ciphersuites[0] = ciphersuiteId;
-        mbedtls_ssl_conf_ciphersuites(&sslConf, ciphersuites);
+        if (HITLS_CFG_SetCipherSuites(config_, suites, 1) != 0) {
+            WRITE_LOG(LOG_FATAL, "SSL set ciphersuites failed");
+            break;
+        }
+        // TLS1.3 PSK(-only) key exchange, matching the configured suite
+        if (HITLS_CFG_SetKeyExchMode(config_, HITLS_KEY_EXCH_PSK) != 0) {
+            WRITE_LOG(LOG_FATAL, "SSL set key exchange mode failed");
+            break;
+        }
         if (!SetPsk()) {  // ex SSL_CTX_set_psk_server_callback
             WRITE_LOG(LOG_FATAL, "SetPsk failed");
             break;
         }
-        if (mbedtls_ssl_setup(&ssl, &sslConf) != 0) {  // ex SSL_new
+        ctx_ = HITLS_New(config_);
+        if (ctx_ == nullptr) {  // ex SSL_new
             WRITE_LOG(LOG_FATAL, "SSL setup failed");
             break;
         }
-        // ex SSL_set_bio(ssl, inBIO, outBIO): memory buffers behind the callbacks
-        mbedtls_ssl_set_bio(&ssl, this, BioSendCb, BioRecvCb, nullptr);
+        HITLS_CFG_FreeConfig(config_);  // HITLS_New deep-copies the config
+        config_ = nullptr;
+        // ex SSL_set_accept_state/connect_state
+        isClient_ = (SetSSLEndpoint() == SSL_ENDPOINT_CLIENT);
+        if (HITLS_SetEndPoint(ctx_, isClient_) != 0) {
+            WRITE_LOG(LOG_FATAL, "SSL set endpoint failed");
+            break;
+        }
+        HITLS_SetUserData(ctx_, this);
+        // ex SSL_set_bio(ssl, inBIO, outBIO): separate memory UIOs for the two
+        // directions — peer ciphertext in, session records out
+        inUio_ = BSL_UIO_New(BSL_UIO_MemMethod());
+        outUio_ = BSL_UIO_New(BSL_UIO_MemMethod());
+        if (inUio_ == nullptr || outUio_ == nullptr) {
+            WRITE_LOG(LOG_FATAL, "SSL uio create failed");
+            break;
+        }
+        if (HITLS_SetUio(ctx_, outUio_) != 0 || HITLS_SetReadUio(ctx_, inUio_) != 0) {
+            WRITE_LOG(LOG_FATAL, "SSL set uio failed");
+            break;
+        }
         isInited = true;
         ret = RET_SUCCESS;
     } while (0);
 
     if (ret != RET_SUCCESS) {
-        mbedtls_ssl_free(&ssl);
-        if (confInited) {
-            mbedtls_ssl_config_free(&sslConf);
+        if (ctx_ != nullptr) {
+            HITLS_Free(ctx_);
+            ctx_ = nullptr;
+        }
+        if (config_ != nullptr) {
+            HITLS_CFG_FreeConfig(config_);
+            config_ = nullptr;
+        }
+        if (inUio_ != nullptr) {
+            BSL_UIO_Free(inUio_);
+            inUio_ = nullptr;
+        }
+        if (outUio_ != nullptr) {
+            BSL_UIO_Free(outUio_);
+            outUio_ = nullptr;
         }
         return ERR_GENERIC;
     }
@@ -127,44 +163,60 @@ int HdcSSLBase::InitSSL()
     return RET_SUCCESS;
 }
 
-int HdcSSLBase::BioSendCb(void *ctx, const unsigned char *buf, size_t len)
+uint32_t HdcSSLBase::PskServerCb(HITLS_Ctx *ctx, const uint8_t *identity, uint8_t *psk, uint32_t maxPskLen)
 {
-    auto *self = static_cast<HdcSSLBase *>(ctx);
-    int written = self->outBio.Write(buf, static_cast<int>(len));
-    if (written < 0) {
-        return MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+    // ex SSL_CTX_set_psk_server_callback: the daemon already knows the PSK, so the
+    // callback copies it back when the identity matches (the OpenSSL flow used
+    // ex_data to reach the same state)
+    auto *self = static_cast<HdcSSLBase *>(HITLS_GetUserData(ctx));
+    if (self == nullptr || identity == nullptr || psk == nullptr) {
+        return 0;
     }
-    return written;
+    if (STR_PSK_IDENTITY.size() > maxPskLen) {
+        return 0;
+    }
+    if (memcmp(identity, STR_PSK_IDENTITY.c_str(), STR_PSK_IDENTITY.size()) != 0) {
+        return 0;
+    }
+    if (memcpy_s(psk, maxPskLen, self->preSharedKey, BUF_SIZE_PSK) != EOK) {
+        return 0;
+    }
+    return BUF_SIZE_PSK;
 }
 
-int HdcSSLBase::BioRecvCb(void *ctx, unsigned char *buf, size_t len)
+uint32_t HdcSSLBase::PskClientCb(HITLS_Ctx *ctx, const uint8_t *hint, uint8_t *identity,
+    uint32_t maxIdentityLen, uint8_t *psk, uint32_t maxPskLen)
 {
-    auto *self = static_cast<HdcSSLBase *>(ctx);
-    int nread = self->inBio.Read(buf, static_cast<int>(len));
-    if (nread == 0) {
-        // no peer data yet; 0 would mean EOF for mbedtls
-        return MBEDTLS_ERR_SSL_WANT_READ;
+    auto *self = static_cast<HdcSSLBase *>(HITLS_GetUserData(ctx));
+    if (self == nullptr || identity == nullptr || psk == nullptr) {
+        return 0;
     }
-    return nread;
+    if (STR_PSK_IDENTITY.size() > maxIdentityLen || BUF_SIZE_PSK > maxPskLen) {
+        return 0;
+    }
+    if (memcpy_s(identity, maxIdentityLen, STR_PSK_IDENTITY.c_str(), STR_PSK_IDENTITY.size()) != EOK) {
+        return 0;
+    }
+    if (memcpy_s(psk, maxPskLen, self->preSharedKey, BUF_SIZE_PSK) != EOK) {
+        return 0;
+    }
+    return BUF_SIZE_PSK;
 }
 
 int HdcSSLBase::DoSSLWrite(const int bufLen, uint8_t *bufPtr)
 {
-    // ex SSL_write(bufPtr, bufLen): OpenSSL writes everything or fails; mbedtls
-    // may consume partially, so loop until the whole buffer is taken
-    int total = 0;
-    while (total < bufLen) {
-        int retSSL = mbedtls_ssl_write(&ssl, bufPtr + total, bufLen - total);
-        if (retSSL < 0) {
-            WRITE_LOG(LOG_WARN, "SSL write error, ret:%d", retSSL);
-            if (retSSL == MBEDTLS_ERR_SSL_WANT_READ || retSSL == MBEDTLS_ERR_SSL_WANT_WRITE) {
-                DEBUG_LOG("SSL write error, ret:%d, retry", retSSL);
-            }
-            return retSSL;
+    // ex SSL_write(bufPtr, bufLen): OpenHiTLS reports the consumed application
+    // length; the memory UIO cannot block, so a single call covers the buffer
+    uint32_t writeLen = 0;
+    int retSSL = HITLS_Write(ctx_, bufPtr, static_cast<uint32_t>(bufLen), &writeLen);
+    if (retSSL != 0) {
+        WRITE_LOG(LOG_WARN, "SSL write error, ret:%d", retSSL);
+        if (retSSL == HITLS_WANT_READ || retSSL == HITLS_WANT_WRITE) {
+            return ERR_DECRYPT_WANT_READ;
         }
-        total += retSSL;
+        return ERR_GENERIC;
     }
-    return total;
+    return static_cast<int>(writeLen);
 }
 
 int HdcSSLBase::Encrypt(const int bufLen, uint8_t *bufPtr)
@@ -173,46 +225,66 @@ int HdcSSLBase::Encrypt(const int bufLen, uint8_t *bufPtr)
     if (retSSL < 0) {
         return retSSL;
     }
-    int sslBufLen = GetOutPending();
+    int sslBufLen = GetSSLBufLen(bufLen); // ciphertext upper bound (ex GetOutPending)
     int retBIO = DoBIORead(bufPtr, sslBufLen);
     return retBIO;
 }
 
 int HdcSSLBase::DoSSLRead(const int bufLen, int &index, uint8_t *bufPtr)
 {
-    int nSSLRead = mbedtls_ssl_read(&ssl, bufPtr + index,
-        std::min(static_cast<int>(BUF_SIZE_DEFAULT16), bufLen - index));
-    if (nSSLRead < 0) {
-        if (nSSLRead == MBEDTLS_ERR_SSL_WANT_READ) {  // ex SSL_ERROR_WANT_READ
+    uint32_t readLen = 0;
+    int retSSL = HITLS_Read(ctx_, bufPtr + index,
+        static_cast<uint32_t>(std::min(static_cast<int>(BUF_SIZE_DEFAULT16), bufLen - index)), &readLen);
+    if (retSSL != 0) {
+        if (retSSL == HITLS_WANT_READ) {  // ex SSL_ERROR_WANT_READ
             DEBUG_LOG("SSL_ERROR_WANT_READ, availTailIndex: %d", index);
             if (index > static_cast<int>(BUF_SIZE_DEFAULT16)) {
                 return RET_SUCCESS;
             }
             return ERR_DECRYPT_WANT_READ;
         }
-        WRITE_LOG(LOG_FATAL, "nSSLRead is failed errno: %d", nSSLRead);
+        WRITE_LOG(LOG_FATAL, "nSSLRead is failed errno: %d", retSSL);
         return ERR_GENERIC;
-    } else {
-        index += nSSLRead;
-        return GetInPending();
     }
+    if (readLen == 0) {
+        return ERR_DECRYPT_WANT_READ;
+    }
+    index += static_cast<int>(readLen);
+    bool pending = false;
+    if (HITLS_ReadHasPending(ctx_, &pending) != 0) {
+        return ERR_GENERIC;
+    }
+    return pending ? 1 : 0; // >0 keeps the Decrypt loop running (ex GetInPending)
 }
 
 int HdcSSLBase::DoBIOWrite(uint8_t *bufPtr, const int nread) const
 {
-    return inBio.Write(bufPtr, nread);  // ex BIO_write(inBIO, ...)
+    // ex BIO_write(inBIO, ...): push peer ciphertext into the read-path UIO
+    uint32_t written = 0;
+    if (BSL_UIO_Write(inUio_, bufPtr, static_cast<uint32_t>(nread), &written) != 0) {
+        return -1;
+    }
+    return static_cast<int>(written);
 }
 
 int HdcSSLBase::DoBIORead(uint8_t *bufPtr, const int bufLen) const
 {
-    return outBio.Read(bufPtr, bufLen);  // ex BIO_read(outBIO, ...)
+    // ex BIO_read(outBIO, ...): drain session records produced by the TLS stack
+    uint32_t readLen = 0;
+    if (BSL_UIO_Read(outUio_, bufPtr, static_cast<uint32_t>(bufLen), &readLen) != 0) {
+        return -1;
+    }
+    return static_cast<int>(readLen);
 }
 
 
 bool HdcSSLBase::IsHandshakeFinish() const
 {
-    // return 1 if handshake is finished, else 0
-    return (mbedtls_ssl_is_handshake_over(const_cast<mbedtls_ssl_context *>(&ssl)) != 0);
+    uint8_t done = 0;
+    if (HITLS_IsHandShakeDone(const_cast<HITLS_Ctx *>(ctx_), &done) != 0) {
+        return false;
+    }
+    return done != 0;
 }
 
 int HdcSSLBase::DoHandshake()
@@ -221,11 +293,11 @@ int HdcSSLBase::DoHandshake()
         WRITE_LOG(LOG_FATAL, "ssl is not inited");
         return ERR_GENERIC;
     }
-    int ret = mbedtls_ssl_handshake(&ssl);
-    if (ret < 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            WRITE_LOG(LOG_DEBUG, "SSL handshake error ret is %d ", ret);
-        }
+    // server drives HITLS_Accept, client drives HITLS_Connect
+    int ret = isClient_ ? HITLS_Connect(ctx_) : HITLS_Accept(ctx_);
+    if (ret < 0 || (ret != HITLS_SUCCESS && ret != HITLS_WANT_ACCEPT && ret != HITLS_WANT_CONNECT &&
+        ret != HITLS_WANT_READ && ret != HITLS_WANT_WRITE)) {
+        WRITE_LOG(LOG_DEBUG, "SSL handshake error ret is %d ", ret);
     }
     return ret;
 }
@@ -233,20 +305,27 @@ int HdcSSLBase::DoHandshake()
 // use with BIO_read and SSL_write
 int HdcSSLBase::GetOutPending() const
 {
-    return static_cast<int>(outBio.Pending());
+    // the memory UIO has no cheap pending query; callers pass the buffer cap
+    // (GetSSLBufLen) as the drain bound, so report that bound
+    return GetSSLBufLen(BUF_SIZE_DEFAULT16);
 }
 
 // use with BIO_write and SSL_read
 int HdcSSLBase::GetInPending() const
 {
-    return static_cast<int>(inBio.Pending());
+    bool pending = false;
+    if (HITLS_ReadHasPending(const_cast<HITLS_Ctx *>(ctx_), &pending) != 0) {
+        return 0;
+    }
+    return pending ? 1 : 0;
 }
 
 void HdcSSLBase::ShowSSLInfo()
 {
-    WRITE_LOG(LOG_INFO, "SSL handshake status is %d, version is %s, cipher is %s",
-        mbedtls_ssl_is_handshake_over(const_cast<mbedtls_ssl_context *>(&ssl)),
-        mbedtls_ssl_get_version(&ssl), mbedtls_ssl_get_ciphersuite(&ssl));
+    uint16_t version = 0;
+    HITLS_GetNegotiatedVersion(ctx_, &version);
+    WRITE_LOG(LOG_INFO, "SSL handshake status is %d, version is 0x%04X, cipher is %s",
+        IsHandshakeFinish(), version, cipher.c_str());
 }
 
 bool HdcSSLBase::ClearPsk()
@@ -259,10 +338,8 @@ bool HdcSSLBase::ClearPsk()
     return true;
 }
 
-// (removed with the P1 dead-code round: HdcSSLBase::InputPsk — host-side
-// direction only, the daemon generates the PSK via GenPsk/SetPsk. Kept behind
-// HDC_UNIT_TEST: ssl_test needs a deterministic-PSK entry to drive both
-// endpoints through a shared-secret handshake.)
+// Kept behind HDC_UNIT_TEST: ssl_test needs a deterministic-PSK entry to drive both
+// endpoints through a shared-secret handshake.
 #ifdef HDC_UNIT_TEST
 bool HdcSSLBase::InputPsk(unsigned char *psk, int len)
 {
@@ -303,19 +380,19 @@ int HdcSSLBase::Decrypt(const int nread, const int bufLen, uint8_t *bufPtr, int 
         WRITE_LOG(LOG_WARN, "SSL is not init finished");
         return ERR_GENERIC;
     }
-    int left = nread;
     int retBio = DoBIOWrite(bufPtr + index, nread); // write to "in"
     if (retBio != nread) {
         WRITE_LOG(LOG_WARN, "BIO write failed, ret is %d", retBio);
         return ERR_GENERIC;
     }
-    while (left > 0) {
+    while (true) {
         int result = DoSSLRead(bufLen, index, bufPtr); // read from ssl, output to bufPtr
         if (result < 0) {
             return result;
         }
-        left = result;
-        DEBUG_LOG("nread=%d, retbio=%d, sslread = %d, left = %d", nread, retBio, index, left);
+        if (result == 0) {
+            break; // no pending app data: everything drained (ex left == 0)
+        }
     }
     return RET_SUCCESS;
 }
@@ -325,33 +402,25 @@ int HdcSSLBase::PerformHandshake(vector<uint8_t> &outBuf)
     if (IsHandshakeFinish()) {
         return RET_SSL_HANDSHAKE_FINISHED;
     }
-    DoHandshake();
-    int nread = GetOutPending();
-    if (nread <= 0) {
-        WRITE_LOG(LOG_WARN, "SSL PerformHandshake failed, nread = %d", nread);
+    int ret = DoHandshake();
+    if (!IsHandshakeFinish() && ret != 0 && ret != HITLS_WANT_ACCEPT && ret != HITLS_WANT_CONNECT &&
+        ret != HITLS_WANT_READ && ret != HITLS_WANT_WRITE) {
+        WRITE_LOG(LOG_WARN, "SSL PerformHandshake failed, ret = %d", ret);
         return ERR_GENERIC;
     }
-    if (nread > MAX_SSL_BUFFER_SIZE) {
-        WRITE_LOG(LOG_WARN, "SSL buffer too large: %d", nread);
-        return ERR_GENERIC;
-    }
-    outBuf.resize(nread);
-    int outLen = DoBIORead(outBuf.data(), nread);
-    if (outLen < 0) {
-        WRITE_LOG(LOG_WARN, "BIO_read failed");
-        return ERR_GENERIC;
-    }
-    while (outLen < nread) {
-        int tempLen = DoBIORead(outBuf.data() + outLen, nread - outLen);
-        if (tempLen > 0) {
-            outLen += tempLen;
-            WRITE_LOG(LOG_WARN, "PerformHandshake BIO_read left data size %d", tempLen);
-        } else if (tempLen == 0) {
-            break;
-        } else {
-            WRITE_LOG(LOG_FATAL, "DoBIORead failed");
+    // drain the handshake records (ciphertext the stack produced for the peer)
+    uint8_t chunk[BUF_SIZE_DEFAULT16];
+    uint32_t readLen = 0;
+    while (BSL_UIO_Read(outUio_, chunk, sizeof(chunk), &readLen) == 0 && readLen > 0) {
+        outBuf.insert(outBuf.end(), chunk, chunk + readLen);
+        if (outBuf.size() > static_cast<size_t>(MAX_SSL_BUFFER_SIZE)) {
+            WRITE_LOG(LOG_WARN, "SSL buffer too large: %zu", outBuf.size());
             return ERR_GENERIC;
         }
+    }
+    if (outBuf.empty()) {
+        WRITE_LOG(LOG_WARN, "SSL PerformHandshake produced no records");
+        return ERR_GENERIC;
     }
     return RET_SUCCESS;
 }

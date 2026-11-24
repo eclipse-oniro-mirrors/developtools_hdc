@@ -153,7 +153,9 @@ ohos_source_set("hdcd_lite_ut_src") {
   external_deps = [
     "bounds_checking_function:libsec_shared",
     "lz4:liblz4_static",
-    "mbedtls:mbedtls_shared",
+    "openhitls:openhitls_tls",
+    "openhitls:openhitls_crypto",
+    "openhitls:openhitls_bsl",
   ]
 
   public_configs = [ ":hdc_lite_ut_config" ]
@@ -176,7 +178,7 @@ hdc_lite_ut_cpp_sources = [
   "//developtools/hdc/test/unittest/common/memory_pool_ut.cpp",
   # wire 解析健壮性（截断流终止/LimitedReader 清零）+ Zigzag 基础（R8 补充）
   "//developtools/hdc/test/unittest/common/serial_struct_define_test.cpp",
-  # Tier 0 first batch: mbedtls migration path (new cases, lite-only)
+  # Tier 0 first batch: ssl/auth session cases (crypto round 3: OpenHiTLS)
   "//developtools/hdc/test/unittest/daemon_lite/ssl_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/auth_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/posix_io_test.cpp",
@@ -215,12 +217,14 @@ unittest("hdc_test_lite_base") {
     "//test/xts/tools/lite/hcpptest:gmock",
   ]
 
-  # mbedtls/lz4 public include dirs only propagate through direct
-  # external_deps on this target (private-dep source_set configs do not reach
-  # the UT TUs; file_ut.h includes <lz4.h>).
+  # lz4 public include dirs only propagate through direct external_deps on
+  # this target (private-dep source_set configs do not reach the UT TUs;
+  # file_ut.h includes <lz4.h>).
   external_deps = [
     "lz4:liblz4_static",
-    "mbedtls:mbedtls_shared",
+    "openhitls:openhitls_tls",
+    "openhitls:openhitls_crypto",
+    "openhitls:openhitls_bsl",
   ]
 
   configs = [ ":hdc_lite_ut_config" ]

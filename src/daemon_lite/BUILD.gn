@@ -150,24 +150,25 @@ ohos_executable("hdcd_lite") {
   deps = [ ":hdc_hash_gen" ]
 
   # libuv removed: event loop / io run on utils_lite/posix_io (see LIBUV_POSIX_REPLACEMENT.md)
-  # OpenSSL removed: crypto/TLS run on third_party/mbedtls (see MBEDTLS_MIGRATION.md)
-  # mbedtls/lz4 must be external_deps (part:module), not path deps: the
-  # compile-standard check (check_build_target.py) hard-fails on third_party
-  # path deps whose part is not in build/third_party_allow_list.json (lz4
-  # isn't). huks in the same L1 product uses the same external_deps form.
+  # OpenSSL/mbedtls removed: crypto/TLS run on third_party/openhitls (see
+  # OPENHITLS_MIGRATION.md). libs must be external_deps (part:module), not path
+  # deps: the compile-standard check (check_build_target.py) hard-fails on
+  # third_party path deps whose part is not in
+  # build/third_party_allow_list.json (lz4 isn't). neural_network_runtime /
+  # kv_store in the same tree use the same external_deps form.
   external_deps = [
     "bounds_checking_function:libsec_shared",
     "lz4:liblz4_static",
-    "mbedtls:mbedtls_shared",
+    "openhitls:openhitls_tls",
+    "openhitls:openhitls_crypto",
+    "openhitls:openhitls_bsl",
   ]
   if (hdc_lite_hilog) {
     external_deps += [ "hilog_lite:hilog_shared" ]
   }
-  # HDC_SUPPORT_ENCRYPT_TCP requires MBEDTLS_SSL_SRV_C in libmbedtls (product
-  # switch mbedtls_enable_ssl_srv=true). Cross-component gni import is not
-  # allowed, so the mbedtls build argument cannot be read here; the check lives
-  # in utils_lite/hdc_ssl.h instead, which reports #error when the
-  # MBEDTLS_SSL_SRV_BUILT macro is not defined. See MBEDTLS_MIGRATION.md.
+  # HDC_SUPPORT_ENCRYPT_TCP requires the OpenHiTLS TLS1.3 feature; the
+  # cross-component check lives in utils_lite/hdc_ssl.h, which reports #error
+  # when HITLS_TLS_PROTO_TLS13 is not defined. See OPENHITLS_MIGRATION.md.
 
   public_configs = [ ":hdcd_lite_config" ]
   part_name = "hdc"
@@ -190,4 +191,17 @@ ohos_executable("hdcd_lite") {
 copy("hdcd_lite_param") {
   sources = [ "$HDC_LITE_DIR/etc/param.cfg" ]
   outputs = [ "$root_out_dir/etc/hdc_lite/param.cfg" ]
+}
+
+# init job config (auth follow-up of P0 #69, gap G1): lite init (beget) scans
+# /system/etc/init/*.cfg AFTER the main /etc/init.cfg, merging same-named jobs.
+# This creates the known-hosts directory the daemon and the whitelist
+# provisioning write into — without it UpdateKnownHosts()/provisioning must
+# mkdir by hand, and ofstream silently fails on a missing parent directory.
+# (The L2 equivalent is the mkdir line in src/daemon/etc/hdcd.cfg.)
+# NOTE: pre-init runs before the "init" job that starts hdcd in the device
+# cfg, and before any hdc connection can arrive.
+copy("hdcd_lite_cfg") {
+  sources = [ "$HDC_LITE_DIR/etc/hdcd_lite.cfg" ]
+  outputs = [ "$root_out_dir/system/etc/init/hdcd_lite.cfg" ]
 }

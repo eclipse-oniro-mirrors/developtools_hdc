@@ -27,25 +27,20 @@ HdcDaemonSSL::~HdcDaemonSSL()
 
 int HdcDaemonSSL::SetSSLEndpoint()
 {
-    // ex TLS_server_method() + SSL_set_accept_state(): the endpoint role in the
-    // config replaces both the method and the accept state
-    return MBEDTLS_SSL_IS_SERVER;
+    // ex TLS_server_method() + SSL_set_accept_state(): the endpoint role is set on
+    // the OpenHiTLS context (HITLS_SetEndPoint) by the base class
+    return SSL_ENDPOINT_SERVER;
 }
 
 bool HdcDaemonSSL::SetPsk()
 {
     // ex SSL_CTX_set_ex_data + SSL_CTX_set_psk_server_callback: the daemon knows
-    // the PSK already, so it is registered statically (the OpenSSL callback only
-    // copied it back from the ex_data slot)
-    if (mbedtls_ssl_conf_psk(&sslConf, preSharedKey, BUF_SIZE_PSK,
-        reinterpret_cast<const unsigned char *>(STR_PSK_IDENTITY.c_str()),
-        STR_PSK_IDENTITY.size()) != 0) {
+    // the PSK already. OpenHiTLS uses a callback form — the instance rides on
+    // HITLS_SetUserData (set by InitSSL) and the callback copies preSharedKey
+    // back when the peer identity matches.
+    if (HITLS_CFG_SetPskServerCallback(config_, PskServerCb) != 0) {
         return false;
     }
-#if defined(MBEDTLS_SSL_PROTO_TLS1_3)
-    // TLS1.3 PSK(-only) key exchange, matching the TLS_AES_128_GCM_SHA256 suite
-    mbedtls_ssl_conf_tls13_key_exchange_modes(&sslConf, MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK);
-#endif
     return true;
 }
 } // namespace Hdc

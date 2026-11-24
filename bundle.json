@@ -59,7 +59,7 @@
         "rust_libc",
         "hisysevent",
         "i18n",
-        "mbedtls"
+        "openhitls"
       ],
       "third_party": []
     },
@@ -72,7 +72,9 @@
         "//developtools/hdc:hdc_updater",
         "//developtools/hdc/sudo:sudo",
         "//developtools/hdc/credential:hdc_credential",
-        "//developtools/hdc/src/daemon_lite:hdcd_lite"
+        "//developtools/hdc/src/daemon_lite:hdcd_lite",
+        "//developtools/hdc/src/daemon_lite:hdcd_lite_param",
+        "//developtools/hdc/src/daemon_lite:hdcd_lite_cfg"
       ],
       "conditions": {
         "//developtools/hdc:hdcd_system": {
@@ -99,6 +101,15 @@
         "//developtools/hdc/src/daemon_lite:hdcd_lite": {
           "os_level": "small"
         },
+        "//developtools/hdc/src/daemon_lite:hdcd_lite_param": {
+          "os_level": "small"
+        },
+        "//developtools/hdc/src/daemon_lite:hdcd_lite_cfg": {
+          "os_level": "small"
+        },
+        "//developtools/hdc/test/unittest/daemon_lite:hdc_lite_unittest": {
+          "os_level": "small"
+        },
         "//developtools/hdc/test:hdc_fuzztest": {
           "os_level": "standard"
         },
@@ -117,7 +128,8 @@
       ],
       "test": [
         "//developtools/hdc/test:hdc_fuzztest",
-        "//developtools/hdc/test:hdc_unittest"
+        "//developtools/hdc/test:hdc_unittest",
+        "//developtools/hdc/test/unittest/daemon_lite:hdc_lite_unittest"
       ]
     }
   }

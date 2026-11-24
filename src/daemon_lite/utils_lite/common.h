@@ -31,17 +31,19 @@
 #endif
 #include <map>
 #include <mutex>
-/* daemon_lite: crypto stack switched OpenSSL -> mbedTLS (third_party/mbedtls 3.6.x).
- * Common headers only; the TLS session layer (ssl.h) is included by hdc_ssl.h
- * where HDC_SUPPORT_ENCRYPT_TCP guards it. See MBEDTLS_MIGRATION.md. */
-#include <mbedtls/base64.h>
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
-#include <mbedtls/md.h>
-#include <mbedtls/pk.h>
-#include <mbedtls/rsa.h>
-#include <mbedtls/sha256.h>
-#include <mbedtls/sha512.h>
+/* daemon_lite: crypto stack switched OpenSSL -> mbedTLS -> OpenHiTLS
+ * (third_party/openhitls). Common EAL headers only; the TLS session layer is
+ * included by hdc_ssl.h where HDC_SUPPORT_ENCRYPT_TCP guards it.
+ * See MBEDTLS_MIGRATION.md (round 2) and OPENHITLS_MIGRATION.md (round 3). */
+#include "crypt_eal_md.h"
+#include "crypt_eal_pkey.h"
+#include "crypt_eal_rand.h"
+#include "bsl_base64.h"
+#include "bsl_uio.h"
+#include "hitls.h"
+#include "hitls_config.h"
+#include "hitls_psk.h"
+#include "crypt_types.h"
 #include <queue>
 #include <set>
 #include <stdio.h>

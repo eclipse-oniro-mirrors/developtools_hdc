@@ -410,7 +410,11 @@ int main(int argc, const char *argv[])
     bool wantRestart = daemon.WantRestart();
     WRITE_LOG(LOG_DEBUG, "Daemon finish wantRestart %d", wantRestart);
     // There is no daemon, we can only restart myself.
-    if (wantRestart) {
+    // USB 为主传输通道时,主循环返回(会话断开/USB 消失)必须自重启:
+    // init(once=0)对干净退出不重拉,直接 _exit 会让 USB 永久瘫痪。
+    // execl 的新进程 descSent 复位,配合 ConnectEPPoint 的容忍逻辑可在
+    // 残留 ffs 实例上直接恢复(见 adapter/small/hdc_usb_small.cpp)。
+    if (wantRestart || g_enableUsb) {
         // just root can self restart, low privilege will be exit and start by service(root)
         WRITE_LOG(LOG_INFO, "Daemon restart");
         RestartDaemon(false);

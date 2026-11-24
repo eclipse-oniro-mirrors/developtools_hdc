@@ -17,7 +17,7 @@ set(HDC_LITE_OS "small" CACHE STRING "OS adapter selection: small (Linux) only")
 option(HDC_LITE_TCP "Enable TCP transport channel" OFF)
 option(HDC_LITE_UART "Enable UART transport channel" OFF)
 set(HDC_LITE_UART_NODE "/dev/ttyAMA1" CACHE STRING "UART device node (hispark_taurus: ttyAMA1)")
-set(HDC_LITE_UART_BAUDRATE "1500000" CACHE STRING "UART baud rate (host side must match)")
+set(HDC_LITE_UART_BAUDRATE "115200" CACHE STRING "UART baud rate (host side must match; aligned with hdc_lite.gni product default)")
 option(HDC_LITE_ENCRYPT_TCP "Enable TLS over TCP" ON)
 
 if(NOT HDC_LITE_OS STREQUAL "small")

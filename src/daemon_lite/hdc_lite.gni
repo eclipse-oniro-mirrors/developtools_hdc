@@ -21,9 +21,8 @@ declare_args() {
   # TCP transport channel (HDC_SUPPORT_TCP). Links tcp.cpp/daemon_tcp.cpp when enabled.
   hdc_lite_support_tcp = false
   # TLS encryption over TCP (HDC_SUPPORT_ENCRYPT_TCP). Effective only with TCP on.
-  # Crypto stack is third_party/mbedtls (mbedtls_shared). Product builds must also
-  # set mbedtls_enable_ssl_srv=true (MBEDTLS_SSL_SRV_C) for the TLS1.3 PSK server;
-  # checked at compile time by utils_lite/hdc_ssl.h (MBEDTLS_SSL_SRV_BUILT).
+  # Crypto stack is third_party/openhitls (TLS1.3-PSK profile); the feature-macro
+  # contract is checked at compile time by utils_lite/hdc_ssl.h.
   hdc_lite_support_encrypt_tcp = true
   # UART transport channel (HDC_SUPPORT_UART). Links uart.cpp/daemon_uart.cpp.
   hdc_lite_support_uart = false
