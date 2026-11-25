@@ -203,7 +203,7 @@ struct UtMapMsg {
 namespace Hdc {
 namespace SerialStruct {
 template<> struct Descriptor<UtMapMsg> {
-    static auto type()
+    static auto Type()
     {
         return Message(MapField<1, &Hdc::UtMapMsg::kv, flags::s, flags::s>("kv"));
     }
@@ -228,7 +228,7 @@ struct TruncatedReader : public SerialStruct::reader {
     {
         size_t avail = len - pos;
         size_t n = size < avail ? size : avail;
-        memcpy_s(bytes, size, data + pos, n);
+        EXPECT_EQ(memcpy_s(bytes, size, data + pos, n), 0);
         pos += n;
         return n;
     }

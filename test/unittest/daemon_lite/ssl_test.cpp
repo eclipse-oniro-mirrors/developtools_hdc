@@ -103,8 +103,7 @@ void PumpHandshake(UTClientSSL &client, UTServerSSL &server)
 void RoundtripAppData(HdcSSLBase &from, HdcSSLBase &to, const string &payload)
 {
     uint8_t buf[BUF_SIZE_DEFAULT16] = { 0 };
-    errno_t rc = memcpy_s(buf, sizeof(buf), payload.data(), payload.size());
-    EXPECT_EQ(rc, EOK);
+    EXPECT_EQ(memcpy_s(buf, sizeof(buf), payload.data(), payload.size()), 0);
     int cipherLen = from.Encrypt(static_cast<int>(payload.size()), buf);
     ASSERT_GT(cipherLen, 0);
     int plainIdx = 0;
@@ -117,14 +116,7 @@ class HdcLiteSSLTest : public testing::Test {
 public:
     static void SetUpTestCase(void) {}
     static void TearDownTestCase(void) {}
-    // lite 构建无 PKI 栈 → SAL_CERT_MgrIsEnable()=false → NewTLS13Config 返回
-    // HITLS_UNREGISTERED_CALLBACK → InitSSL 必败(R3 openhitls 迁移遗留,2026-11-24 板上实证)
-    void SetUp() override
-    {
-        if (HITLS_CFG_NewTLS13Config() == nullptr) {
-            GTEST_SKIP() << "TLS13 config requires certMgr (PKI stack unavailable on lite build)";
-        }
-    }
+    void SetUp() override {}
     void TearDown() {}
 };
 

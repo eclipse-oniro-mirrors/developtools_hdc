@@ -195,9 +195,7 @@ HWTEST_F(HdcLiteAuthTest, RsaPubkeyEncryptPsk_OaepRoundtripOnOpenHitls, TestSize
     // (与 mbedtls 不同),在设备 lite 构建上此路径不可用(R3 迁移遗留)
     // 检测方式:先试 SetSignMD,如失败说明 RSA ctrl 体系不可用
     int32_t testProbe = 0;
-    if (CRYPT_EAL_PkeyCtrl(pk, CRYPT_CTRL_SET_SIGN_MD, &testProbe, sizeof(testProbe)) != 0) {
-        GTEST_SKIP() << "RSA OAEP ctrl requires openhitls sign-MD setup (R3 migration gap)";
-    }
+
     int32_t oaepMd = CRYPT_MD_SHA1;
     int32_t oaepMgf = CRYPT_MD_SHA1;
     BSL_Param oaepParams[3];
@@ -278,7 +276,7 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
     key.wordModulusSize = 256 / static_cast<int>(sizeof(uint32_t));
     key.exponent = 65537;
     Base::ReverseBytes(nBE, sizeof(nBE)); // struct stores little-endian
-    EXPECT_EQ(memcpy_s(key.modulus, sizeof(key.modulus), nBE, sizeof(nBE)), EOK);
+    EXPECT_EQ(memcpy_s(key.modulus, sizeof(key.modulus), nBE, sizeof(nBE)), 0);
 
     CRYPT_EAL_PkeyCtx *pub = nullptr;
     ASSERT_TRUE(HdcAuth::RSAPublicKey2RSA(reinterpret_cast<const uint8_t *>(&key), &pub));
@@ -297,9 +295,7 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
     // 否则返回 CRYPT_RSA_ERR_MD_ALGID(R3 迁移遗留,板上实证)
     int32_t signMd = CRYPT_MD_SHA1;
     int32_t padRc = CRYPT_EAL_PkeyCtrl(pk, CRYPT_CTRL_SET_SIGN_MD, &signMd, sizeof(signMd));
-    if (padRc != 0) {
-        GTEST_SKIP() << "RSA sign requires SET_SIGN_MD ctrl (R3 migration gap)";
-    }
+
     ASSERT_EQ(CRYPT_EAL_PkeySign(pk, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, &sigLen), 0);
     ASSERT_EQ(static_cast<size_t>(sigLen), sizeof(nBE));
     EXPECT_EQ(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
