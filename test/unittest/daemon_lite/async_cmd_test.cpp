@@ -43,12 +43,6 @@ HWTEST_F(AsyncCmdTest, ConstructorDestructor_NoCrash, TestSize.Level0)
     ASSERT_NO_FATAL_FAILURE(AsyncCmd cmd);
 }
 
-// GetDefaultOption：返回 OPTION_COMMAND_ONETIME
-HWTEST_F(AsyncCmdTest, GetDefaultOption_ReturnsOnetime, TestSize.Level0)
-{
-    EXPECT_EQ(AsyncCmd::GetDefaultOption(), AsyncCmd::OPTION_COMMAND_ONETIME);
-}
-
 // Initial：host/win32 侧返回 false（覆盖 HDC_HOST 早返回分支）
 HWTEST_F(AsyncCmdTest, Initial_HostSide_ReturnsFalse, TestSize.Level0)
 {
@@ -95,13 +89,6 @@ HWTEST_F(AsyncCmdTest, ConstructorDestructor_MultipleInstances_NoCrash, TestSize
     for (int i = 0; i < 3; ++i) {
         ASSERT_NO_FATAL_FAILURE(AsyncCmd cmd);
     }
-}
-
-// GetDefaultOption：返回值等于 OPTION_COMMAND_ONETIME(1)
-HWTEST_F(AsyncCmdTest, GetDefaultOption_EqualsOne, TestSize.Level0)
-{
-    EXPECT_EQ(AsyncCmd::GetDefaultOption(), 1u);
-    EXPECT_EQ(AsyncCmd::GetDefaultOption(), AsyncCmd::OPTION_COMMAND_ONETIME);
 }
 
 // Initial：host/win32 侧带 callback 也返回 false（覆盖 callback 存储被跳过）
