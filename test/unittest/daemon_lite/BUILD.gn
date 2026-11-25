@@ -176,7 +176,7 @@ hdc_lite_ut_cpp_sources = [
   "//developtools/hdc/test/unittest/common/header_test.cpp",
   "//developtools/hdc/test/unittest/common/heartbeat_ut.cpp",
   "//developtools/hdc/test/unittest/common/memory_pool_ut.cpp",
-  # wire 解析健壮性（截断流终止/LimitedReader 清零）+ Zigzag 基础（R8 补充）
+  # Zigzag 基础（上游原样,Tier 2 零修改复用;健壮性用例见 daemon_lite 侧 robustness 文件）
   "//developtools/hdc/test/unittest/common/serial_struct_define_test.cpp",
   # Tier 0 first batch: ssl/auth session cases (crypto round 3: OpenHiTLS)
   "//developtools/hdc/test/unittest/daemon_lite/ssl_test.cpp",
@@ -193,6 +193,12 @@ hdc_lite_ut_cpp_sources = [
   "//developtools/hdc/test/unittest/daemon_lite/file_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/file_descriptor_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/async_cmd_test.cpp",
+  # wire 解析健壮性（截断流终止/LimitedReader 清零,R8;Tier 0/1 adapted,
+  # 只面向 utils_lite 头——不放 common 共享文件的原因见文件头注释）
+  "//developtools/hdc/test/unittest/daemon_lite/serial_struct_robustness_test.cpp",
+  # UpdataName 长路径 prefix 边界(R6;Tier 0/1 adapted,只面向 utils_lite 头,
+  # 不放 common 共享文件的原因见文件头注释)
+  "//developtools/hdc/test/unittest/daemon_lite/header_prefix_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/uv_status_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/task_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/uart_test.cpp",
