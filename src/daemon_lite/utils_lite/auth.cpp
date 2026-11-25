@@ -185,8 +185,19 @@ bool AuthVerify(uint8_t *token, uint8_t *sig, int siglen)
         }
         // ex RSA_verify(NID_sha256, token, RSA_TOKEN_SIZE, sig, siglen, rsa):
         // the v1.5 signature the legacy host built over DigestInfo(SHA-256) ||
-        // token(20B) is byte-identical to a SHA-256 verify over the raw token —
-        // OpenHiTLS assembles the same DigestInfo internally.
+        // SHA-256(token) — OpenHiTLS PkeyVerify(SHA256) assembles the same
+        // DigestInfo internally, hashing token first and then checking
+        // GetHashLen(pad.mdId)==32 against the digest.
+        // openhitls RSA 契约:Sign/Verify 前必须用 SET_RSA_EMSA_PKCSV15 设置
+        // sign pad(新 ctx pad.type=0,PkeyVerify 直接返回
+        // CRYPT_RSA_PAD_NO_SET_ERROR 0x0103000F;SET_SIGN_MD 只挂在
+        // DSA/ECDSA 的 ctrl 上,RSA 走 default 报不支持——2026-11-25 实测)。
+        int32_t padMd = CRYPT_MD_SHA256;
+        if (CRYPT_EAL_PkeyCtrl(key, CRYPT_CTRL_SET_RSA_EMSA_PKCSV15, &padMd, sizeof(padMd)) != 0) {
+            WRITE_LOG(LOG_DEBUG, "AuthVerify set EMSA_PKCSV15 pad failed");
+            CRYPT_EAL_PkeyFreeCtx(key);
+            break;
+        }
         if (siglen == LEGACY_PUBKEY_MODULUS_SIZE) {
             childRet = CRYPT_EAL_PkeyVerify(key, CRYPT_MD_SHA256,
                 reinterpret_cast<const uint8_t *>(token), RSA_TOKEN_SIZE,
@@ -445,8 +456,16 @@ static int32_t SetOaepSha1Padding(CRYPT_EAL_PkeyCtx *key)
 int RsaPubkeyEncryptPsk(const unsigned char* in, int inLen, unsigned char* out, int outBufSize, const string& pubkey)
 {
     int outLen = -1;
-    CRYPT_EAL_PkeyCtx *key = nullptr;
+    // ParsePemRsaPubkey 的契约是"传入已就绪的 ctx"(见 daemon.cpp AuthVerify 的
+    // 用法:先 PkeyNewCtx 再解析)。原实现传了未初始化的 nullptr,
+    // SetPub 报 CRYPT_NULL_INPUT → "SetPub failed" → OAEP 加密必失败
+    // (2026-11-25 板上实证,R3 迁移漏项)。
+    CRYPT_EAL_PkeyCtx *key = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
     do {
+        if (key == nullptr) {
+            WRITE_LOG(LOG_FATAL, "RsaPubkeyEncryptPsk new ctx failed");
+            break;
+        }
         if (!ParsePemRsaPubkey(pubkey, key) || key == nullptr) {
             WRITE_LOG(LOG_FATAL, "RsaPubkeyEncryptPsk parse pubkey failed");
             break;
@@ -457,9 +476,12 @@ int RsaPubkeyEncryptPsk(const unsigned char* in, int inLen, unsigned char* out, 
         }
         unsigned char encryptedBuf[BUF_SIZE_DEFAULT2] = { 0 };
         uint32_t encryptedBufSize = sizeof(encryptedBuf);
-        if (CRYPT_EAL_PkeyEncrypt(key, in, static_cast<uint32_t>(inLen), encryptedBuf,
-            &encryptedBufSize) != 0) {
-            WRITE_LOG(LOG_FATAL, "encrypt PreShared Key failed");
+        int32_t encRet = CRYPT_EAL_PkeyEncrypt(key, in, static_cast<uint32_t>(inLen), encryptedBuf,
+            &encryptedBufSize);
+        if (encRet != 0) {
+            // 诊断:板上 OAEP 加密失败时能直接看到 openhitls 错误码(0x0103xxxx)
+            WRITE_LOG(LOG_FATAL, "encrypt PreShared Key failed ret=0x%X", encRet);
+            printf("  [auth] PkeyEncrypt ret=0x%X\n", encRet);
             break;
         }
         int encSize = static_cast<int>(encryptedBufSize);

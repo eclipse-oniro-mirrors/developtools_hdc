@@ -17,6 +17,7 @@
 #include "auth.h"
 #include "define.h"
 #include "hitls_cert_init.h"
+#include "hitls_crypt_init.h"
 
 namespace Hdc {
 // OpenHiTLS uses the library default crypto provider for TLS-layer randomness;
@@ -81,14 +82,20 @@ static uint16_t GetCiphersuiteId(const string &ianaName)
     return 0;
 }
 
-// TLS13 配置工厂依赖证书管理器(SAL_CERT_MgrIsEnable):不注册
-// HITLS_CertMethodInit 的话 NewTLS13Config 返回
-// HITLS_UNREGISTERED_CALLBACK,InitSSL 必失败(2026-11-24 板上实证)。
+// TLS13 配置工厂依赖两个注册:
+// 1) HITLS_CertMethodInit —— 证书管理器(SAL_CERT_MgrIsEnable),不注册的话
+//    NewTLS13Config 返回 HITLS_UNREGISTERED_CALLBACK(2026-11-24 板上实证);
+// 2) HITLS_CryptMethodInit —— TLS crypt 回调(rand/hmac/digest/aead/hkdf),
+//    不注册的话 SESSMGR_New 里 SAL_CRYPT_Rand 失败(binlog 16704 "Rand fail"
+//    → 16577 "sessMgr new fail"),NewTLS13Config 同样返回 NULL
+//    (2026-11-25 板上 binlog 实证)。openhitls 的 crypt_self 模块提供
+//    CRYPT_DEFAULT_* 直通实现,注册一次即可,重复调用幂等。
 bool HdcSSLBase::SetupTLS13Config()
 {
     if (HITLS_CertMethodInit() != 0) {
         WRITE_LOG(LOG_FATAL, "HITLS_CertMethodInit failed");
     }
+    HITLS_CryptMethodInit();
     // ex SSL_CTX_new(TLS_server_method()) + conf min/max version pinning: the
     // TLS1.3 config already restricts the session to TLS 1.3 only
     config_ = HITLS_CFG_NewTLS13Config();
@@ -316,6 +323,14 @@ int HdcSSLBase::DoHandshake()
     }
     // server drives HITLS_Accept, client drives HITLS_Connect
     int ret = isClient_ ? HITLS_Connect(ctx_) : HITLS_Accept(ctx_);
+    // hitls.h 契约：RECV_BUF_EMPTY（读缓冲空，等对端 flight）/ IO_BUSY（写忙，下次
+    // 再发）是非致命的"可继续握手"返回 —— 翻译成既有 WANT_READ/WRITE 语义，
+    // 让所有走 WANT_* 判断的调用方（含产品 daemon 加密 TCP）语义不变。
+    if (ret == HITLS_REC_NORMAL_RECV_BUF_EMPTY) {
+        ret = HITLS_WANT_READ;
+    } else if (ret == HITLS_REC_NORMAL_IO_BUSY) {
+        ret = HITLS_WANT_WRITE;
+    }
     if (ret < 0 || (ret != HITLS_SUCCESS && ret != HITLS_WANT_ACCEPT && ret != HITLS_WANT_CONNECT &&
         ret != HITLS_WANT_READ && ret != HITLS_WANT_WRITE)) {
         WRITE_LOG(LOG_DEBUG, "SSL handshake error ret is %d ", ret);

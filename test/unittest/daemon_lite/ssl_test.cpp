@@ -103,7 +103,10 @@ void PumpHandshake(UTClientSSL &client, UTServerSSL &server)
 void RoundtripAppData(HdcSSLBase &from, HdcSSLBase &to, const string &payload)
 {
     uint8_t buf[BUF_SIZE_DEFAULT16] = { 0 };
-    EXPECT_EQ(memcpy_s(buf, sizeof(buf), payload.data(), payload.size()), 0);
+    if (memcpy_s(buf, sizeof(buf), payload.data(), payload.size()) != 0) {
+        ADD_FAILURE() << "memcpy_s failed";
+        return;
+    }
     int cipherLen = from.Encrypt(static_cast<int>(payload.size()), buf);
     ASSERT_GT(cipherLen, 0);
     int plainIdx = 0;

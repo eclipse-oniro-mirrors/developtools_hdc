@@ -191,11 +191,6 @@ HWTEST_F(HdcLiteAuthTest, RsaPubkeyEncryptPsk_OaepRoundtripOnOpenHitls, TestSize
     ASSERT_TRUE(UtGenRsaKey(pk));
     // OAEP context (the encrypt helper sets it too; set here for the decrypt half)
     // OpenHiTLS 的 OAEP ctrl 不接受 nullptr,需 BSL_Param(MD_ID + MGF1_ID)
-    // 设备守卫:openhitls 的 SET_RSA_RSAES_OAEP ctrl 不接受 nullptr 参数
-    // (与 mbedtls 不同),在设备 lite 构建上此路径不可用(R3 迁移遗留)
-    // 检测方式:先试 SetSignMD,如失败说明 RSA ctrl 体系不可用
-    int32_t testProbe = 0;
-
     int32_t oaepMd = CRYPT_MD_SHA1;
     int32_t oaepMgf = CRYPT_MD_SHA1;
     BSL_Param oaepParams[3];
@@ -276,7 +271,10 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
     key.wordModulusSize = 256 / static_cast<int>(sizeof(uint32_t));
     key.exponent = 65537;
     Base::ReverseBytes(nBE, sizeof(nBE)); // struct stores little-endian
-    EXPECT_EQ(memcpy_s(key.modulus, sizeof(key.modulus), nBE, sizeof(nBE)), 0);
+    if (memcpy_s(key.modulus, sizeof(key.modulus), nBE, sizeof(nBE)) != 0) {
+        ADD_FAILURE() << "memcpy_s failed";
+        return;
+    }
 
     CRYPT_EAL_PkeyCtx *pub = nullptr;
     ASSERT_TRUE(HdcAuth::RSAPublicKey2RSA(reinterpret_cast<const uint8_t *>(&key), &pub));
@@ -290,19 +288,24 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
     }
     unsigned char sig[512] = { 0 };
     uint32_t sigLen = sizeof(sig);
-    // 注意:openhitls RSA ctx 默认 pkcsv15 pad 的 mdId=SHA1,PkeySign 的 md 必须一致
-    // 设备守卫:openhitls RSA 签名需要先通过 CRYPT_CTRL_SET_SIGN_MD 设置 pad,
-    // 否则返回 CRYPT_RSA_ERR_MD_ALGID(R3 迁移遗留,板上实证)
+    // openhitls RSA 契约:Sign/Verify 前必须用 CRYPT_CTRL_SET_RSA_EMSA_PKCSV15
+    // (val=int32_t mdId)设置 sign pad——新 ctx pad.type=0,PkeySign 直接返回
+    // CRYPT_RSA_PAD_NO_SET_ERROR(0x0103000F)。SET_SIGN_MD 只挂在 DSA/ECDSA
+    // 的 ctrl 上,RSA 走 default 返回不支持(2026-11-25 源码 + 板上实证)。
+    // PkeySign(md) 内部先按 md 哈希再走 SignData:签名输入长度必须等于
+    // pad mdId 的摘要长度(SHA1=20 == RSA_TOKEN_SIZE)。
     int32_t signMd = CRYPT_MD_SHA1;
-    int32_t padRc = CRYPT_EAL_PkeyCtrl(pk, CRYPT_CTRL_SET_SIGN_MD, &signMd, sizeof(signMd));
+    ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pk, CRYPT_CTRL_SET_RSA_EMSA_PKCSV15, &signMd, sizeof(signMd)), 0);
 
     ASSERT_EQ(CRYPT_EAL_PkeySign(pk, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, &sigLen), 0);
     ASSERT_EQ(static_cast<size_t>(sigLen), sizeof(nBE));
+    // 验签侧的 pub ctx 同样需要先设置 pad(RSAPublicKey2RSA 只灌了公钥)
+    ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pub, CRYPT_CTRL_SET_RSA_EMSA_PKCSV15, &signMd, sizeof(signMd)), 0);
     EXPECT_EQ(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
 
-    // tampered signature must fail
+    // tampered signature must fail (same md so this exercises the real VERIFY_FAIL path)
     sig[0] ^= 0xFF;
-    EXPECT_NE(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA256, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
+    EXPECT_NE(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
 
     CRYPT_EAL_PkeyFreeCtx(pub);
     CRYPT_EAL_PkeyFreeCtx(pk);

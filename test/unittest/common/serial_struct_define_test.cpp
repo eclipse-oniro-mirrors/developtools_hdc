@@ -226,9 +226,17 @@ struct TruncatedReader : public SerialStruct::reader {
     TruncatedReader(const uint8_t *data, size_t len) : data(data), len(len) {}
     size_t Read(void *bytes, size_t size) override
     {
+        if (size == 0) {
+            // securec memcpy_s 拒绝 destSize==0(即使 srcLen==0),0 字节请求
+            // 直接返回"无进展"语义
+            return 0;
+        }
         size_t avail = len - pos;
         size_t n = size < avail ? size : avail;
-        EXPECT_EQ(memcpy_s(bytes, size, data + pos, n), 0);
+        if (memcpy_s(bytes, size, data + pos, n) != 0) {
+            ADD_FAILURE() << "memcpy_s failed";
+            return 0;
+        }
         pos += n;
         return n;
     }

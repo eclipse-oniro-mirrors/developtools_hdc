@@ -260,6 +260,12 @@ struct LimitedReader : public reader {
     size_t Read(void *bytes, size_t size)
     {
         auto sizeToRead = std::min(size, _size_limit);
+        if (sizeToRead == 0) {
+            // limit 已耗尽(或调用方请求 0 字节):不再下发 parent.Read——
+            // 底层 reader 对 size=0 的 memcpy_s(dest,0,src,0) 会被安全函数
+            // 拒绝(securec destSize==0 即报错),上层只会得到假失败
+            return 0;
+        }
         auto readSize = _parent.Read(bytes, sizeToRead);
         _size_limit -= readSize;
         if (readSize < sizeToRead) {
