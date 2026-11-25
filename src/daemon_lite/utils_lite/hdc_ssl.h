@@ -71,6 +71,10 @@ private:
     static constexpr int MAX_SSL_BUFFER_SIZE = 16 * 1024 * 1024; // 16MB
     int DoSSLWrite(const int bufLen, uint8_t *bufPtr);
     int DoSSLRead(const int bufLen, int &index, uint8_t *bufPtr);
+    // InitSSL 的两段拆分：TLS1.3 配置工厂（certMgr/cipher/PSK 回调注册）与
+    // 失败路径的半建资源回收
+    bool SetupTLS13Config();
+    void ReleaseInitResources();
     bool isDaemon = false;
     bool isInited = false;
     bool isClient_ = false;

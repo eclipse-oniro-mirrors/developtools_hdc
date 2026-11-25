@@ -180,7 +180,7 @@ namespace Base {
 #ifdef HDC_DEBUG_UART
         // make a log path print.
         static std::once_flag firstLog;
-        std::call_once(firstLog, [&]() { printf("log at %s\n", path); });
+        std::call_once(firstLog, [path]() { printf("log at %s\n", path); });
         // better than open log file every time.
         static FILE* file = nullptr;
         if (file == nullptr) {
@@ -1692,7 +1692,7 @@ static void EchoLog(string &buf)
         }
         // Base64 编码大小计算: (length + 2) / 3 * 4，加上额外缓冲 256
         int base64Size = ((length + 2) / 3) * 4 + 256;
-        
+
         uint8_t *pBuf = new (std::nothrow) uint8_t[base64Size]();
         if (pBuf == nullptr) {
             return retVec;
@@ -1782,8 +1782,8 @@ static void EchoLog(string &buf)
         std::stringstream ss;
         const int byteHexStrLen = 2;
         for (int i = 0; i < length; i++) {
-            ss << std::hex << std::setw(byteHexStrLen) << std::setfill('0')
-                << static_cast<int>(arr[i]);
+            ss << std::hex << std::setw(byteHexStrLen) << std::setfill('0') <<
+                static_cast<int>(arr[i]);
             if (i < length - 1) {
                 ss << ":";
             }
@@ -2151,7 +2151,7 @@ void CloseOpenFd(void)
         std::string segment;
         const int ipCount = 4;
         const int maxValue = 255;
- 
+
         // 分解字符串为四部分
         while (std::getline(ss, segment, '.')) {
             if (segments.size() >= ipCount) {
@@ -2361,7 +2361,7 @@ void CloseOpenFd(void)
         }
         return false;
     }
-    
+
     bool CheckBundleName(const string &bundleName)
     {
         if (bundleName.empty()) {

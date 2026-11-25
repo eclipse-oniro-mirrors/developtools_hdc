@@ -325,7 +325,7 @@ private:
         void Wait(uint32_t sessionId)
         {
             std::unique_lock<std::mutex> lock(mutex);
-            cv.wait(lock, [=] { return hasWaitPkg.find(sessionId) == hasWaitPkg.end(); });
+            cv.wait(lock, [this, sessionId] { return hasWaitPkg.find(sessionId) == hasWaitPkg.end(); });
             hasWaitPkg.emplace(sessionId);
         }
 
@@ -341,7 +341,7 @@ private:
         {
             std::unique_lock<std::mutex> lock(mutex);
             cv.wait_for(lock, std::chrono::milliseconds(WAIT_RESPONSE_TIME_OUT_MS),
-                        [=] { return hasWaitPkg.size() == 0; });
+                        [this] { return hasWaitPkg.size() == 0; });
         }
 
     private:

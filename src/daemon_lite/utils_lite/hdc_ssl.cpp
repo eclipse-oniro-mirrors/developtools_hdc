@@ -16,6 +16,7 @@
 #include "hdc_ssl.h"
 #include "auth.h"
 #include "define.h"
+#include "hitls_cert_init.h"
 
 namespace Hdc {
 // OpenHiTLS uses the library default crypto provider for TLS-layer randomness;
@@ -80,34 +81,69 @@ static uint16_t GetCiphersuiteId(const string &ianaName)
     return 0;
 }
 
+// TLS13 配置工厂依赖证书管理器(SAL_CERT_MgrIsEnable):不注册
+// HITLS_CertMethodInit 的话 NewTLS13Config 返回
+// HITLS_UNREGISTERED_CALLBACK,InitSSL 必失败(2026-11-24 板上实证)。
+bool HdcSSLBase::SetupTLS13Config()
+{
+    if (HITLS_CertMethodInit() != 0) {
+        WRITE_LOG(LOG_FATAL, "HITLS_CertMethodInit failed");
+    }
+    // ex SSL_CTX_new(TLS_server_method()) + conf min/max version pinning: the
+    // TLS1.3 config already restricts the session to TLS 1.3 only
+    config_ = HITLS_CFG_NewTLS13Config();
+    if (config_ == nullptr) {
+        WRITE_LOG(LOG_FATAL, "SSL config defaults failed");
+        return false;
+    }
+    // ex SSL_CTX_set_ciphersuites: the negotiated suite is TLS_AES_128_GCM_SHA256
+    uint16_t suites[1] = { GetCiphersuiteId(cipher) };
+    if (suites[0] == 0) {
+        WRITE_LOG(LOG_FATAL, "SSL ciphersuite %s unknown", cipher.c_str());
+        return false;
+    }
+    if (HITLS_CFG_SetCipherSuites(config_, suites, 1) != 0) {
+        WRITE_LOG(LOG_FATAL, "SSL set ciphersuites failed");
+        return false;
+    }
+    // TLS1.3 PSK(-only) key exchange, matching the configured suite
+    if (HITLS_CFG_SetKeyExchMode(config_, HITLS_KEY_EXCH_PSK) != 0) {
+        WRITE_LOG(LOG_FATAL, "SSL set key exchange mode failed");
+        return false;
+    }
+    if (!SetPsk()) {  // ex SSL_CTX_set_psk_server_callback
+        WRITE_LOG(LOG_FATAL, "SetPsk failed");
+        return false;
+    }
+    return true;
+}
+
+// init 失败路径的资源回收：半建会话不允许泄漏任何 OpenHiTLS 对象
+void HdcSSLBase::ReleaseInitResources()
+{
+    if (ctx_ != nullptr) {
+        HITLS_Free(ctx_);
+        ctx_ = nullptr;
+    }
+    if (config_ != nullptr) {
+        HITLS_CFG_FreeConfig(config_);
+        config_ = nullptr;
+    }
+    if (inUio_ != nullptr) {
+        BSL_UIO_Free(inUio_);
+        inUio_ = nullptr;
+    }
+    if (outUio_ != nullptr) {
+        BSL_UIO_Free(outUio_);
+        outUio_ = nullptr;
+    }
+}
+
 int HdcSSLBase::InitSSL()
 {
     int ret = ERR_GENERIC;
     do {
-        // ex SSL_CTX_new(TLS_server_method()) + conf min/max version pinning: the
-        // TLS1.3 config already restricts the session to TLS 1.3 only
-        config_ = HITLS_CFG_NewTLS13Config();
-        if (config_ == nullptr) {
-            WRITE_LOG(LOG_FATAL, "SSL config defaults failed");
-            break;
-        }
-        // ex SSL_CTX_set_ciphersuites: the negotiated suite is TLS_AES_128_GCM_SHA256
-        uint16_t suites[1] = { GetCiphersuiteId(cipher) };
-        if (suites[0] == 0) {
-            WRITE_LOG(LOG_FATAL, "SSL ciphersuite %s unknown", cipher.c_str());
-            break;
-        }
-        if (HITLS_CFG_SetCipherSuites(config_, suites, 1) != 0) {
-            WRITE_LOG(LOG_FATAL, "SSL set ciphersuites failed");
-            break;
-        }
-        // TLS1.3 PSK(-only) key exchange, matching the configured suite
-        if (HITLS_CFG_SetKeyExchMode(config_, HITLS_KEY_EXCH_PSK) != 0) {
-            WRITE_LOG(LOG_FATAL, "SSL set key exchange mode failed");
-            break;
-        }
-        if (!SetPsk()) {  // ex SSL_CTX_set_psk_server_callback
-            WRITE_LOG(LOG_FATAL, "SetPsk failed");
+        if (!SetupTLS13Config()) {
             break;
         }
         ctx_ = HITLS_New(config_);
@@ -141,22 +177,7 @@ int HdcSSLBase::InitSSL()
     } while (0);
 
     if (ret != RET_SUCCESS) {
-        if (ctx_ != nullptr) {
-            HITLS_Free(ctx_);
-            ctx_ = nullptr;
-        }
-        if (config_ != nullptr) {
-            HITLS_CFG_FreeConfig(config_);
-            config_ = nullptr;
-        }
-        if (inUio_ != nullptr) {
-            BSL_UIO_Free(inUio_);
-            inUio_ = nullptr;
-        }
-        if (outUio_ != nullptr) {
-            BSL_UIO_Free(outUio_);
-            outUio_ = nullptr;
-        }
+        ReleaseInitResources();
         return ERR_GENERIC;
     }
     WRITE_LOG(LOG_DEBUG, "SSL init finished for sid:%s", Hdc::MaskSessionIdToString(sessionId).c_str());

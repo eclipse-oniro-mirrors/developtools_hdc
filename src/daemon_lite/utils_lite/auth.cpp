@@ -74,9 +74,16 @@ struct RSAPublicKey {
     unsigned long exponent;         // 3 or 65537 (ex OpenSSL BN_ULONG, layout kept)
 };
 
-// legacy whitelist entries are fixed 2048-bit: CRYPT_EAL_PkeySetPub validates the
+// legacy allowlist entries are fixed 2048-bit: CRYPT_EAL_PkeySetPub validates the
 // component lengths, and every verify below pins the modulus size to this value
 constexpr int LEGACY_PUBKEY_MODULUS_SIZE = 256;
+
+// SPKI walk bounds (DerWalkRsaSpki): the Windows host key is RSA-3072 (nLen = 384)
+// — the old n cap reused LEGACY_PUBKEY_MODULUS_SIZE and rejected every handshake
+// pubkey; bound only by what OpenHiTLS itself accepts. e is a 32-bit integer
+// (e=65537 etc.), at most 4 bytes in the DER INTEGER.
+constexpr uint32_t MAX_RSA_MODULUS_SIZE = 512;   // 4096-bit
+constexpr uint32_t MAX_RSA_EXPONENT_SIZE = 4;
 
 bool RSAPublicKey2RSA(const uint8_t *keyBuf, CRYPT_EAL_PkeyCtx **outCtx)
 {
@@ -267,7 +274,10 @@ static bool DecodePemBody(const string &pem, vector<uint8_t> &der)
     if (b64.empty()) {
         return false;
     }
-    der.assign((b64.size() / 4) * 3 + 3, 0);
+    // base64 尺寸换算：每 4 个字符编码 3 字节；尾部 +3 覆盖末尾不齐量子的余数
+    const size_t scaleOfEncrypt = 4;
+    const size_t scaleOfDecrypt = 3;
+    der.assign((b64.size() / scaleOfEncrypt) * scaleOfDecrypt + scaleOfDecrypt, 0);
     uint32_t realLen = static_cast<uint32_t>(der.size());
     if (BSL_BASE64_Decode(b64.c_str(), static_cast<uint32_t>(b64.size()), der.data(), &realLen) != 0) {
         WRITE_LOG(LOG_DEBUG, "ParsePemRsaPubkey: base64 decode failed");
@@ -277,53 +287,57 @@ static bool DecodePemBody(const string &pem, vector<uint8_t> &der)
     return true;
 }
 
-// Minimal DER walk over the fixed-shape RSA SubjectPublicKeyInfo:
-// SEQ { SEQ { OID rsaEncryption, NULL } BIT STRING { 00 SEQ { INTEGER n, INTEGER e } } }
-static bool DerWalkRsaSpki(const vector<uint8_t> &der, const uint8_t **n, uint32_t *nLen,
-    const uint8_t **e, uint32_t *eLen)
+// Read one DER TLV header at `pos`: expect tag `expectTag`, decode the short- or
+// long-form length into `outLen`, advance `pos` past the header. The [walkdbg]
+// prints trace the raw wire shape when a hostile/legacy key fails to parse.
+static bool DerReadTagLen(const vector<uint8_t> &der, size_t &pos, uint8_t expectTag, size_t &outLen)
 {
-    size_t pos = 0;
-    size_t seqLen = 0;
-    auto readTagLen = [&](uint8_t expectTag, size_t &outLen) -> bool {
-        if (pos + 2 > der.size() || der[pos] != expectTag) {
-            printf("  [walkdbg] TAGFAIL pos=%zu byte=%02x expect=%02x size=%zu\n",
-                pos, der[pos], expectTag, der.size());
+    if (pos + 2 > der.size() || der[pos] != expectTag) {
+        printf("  [walkdbg] TAGFAIL pos=%zu byte=%02x expect=%02x size=%zu\n",
+            pos, der[pos], expectTag, der.size());
+        return false;
+    }
+    pos++;
+    uint8_t b = der[pos++];
+    if ((b & 0x80) == 0) {
+        outLen = b;
+    } else {
+        size_t numLenBytes = b & 0x7F;
+        if (numLenBytes == 0 || numLenBytes > sizeof(size_t) || pos + numLenBytes > der.size()) {
             return false;
         }
-        pos++;
-        uint8_t b = der[pos++];
-        if ((b & 0x80) == 0) {
-            outLen = b;
-        } else {
-            size_t numLenBytes = b & 0x7F;
-            if (numLenBytes == 0 || numLenBytes > sizeof(size_t) || pos + numLenBytes > der.size()) {
-                return false;
-            }
-            outLen = 0;
-            for (size_t i = 0; i < numLenBytes; i++) {
-                outLen = (outLen << 8) | der[pos++];
-            }
+        outLen = 0;
+        for (size_t i = 0; i < numLenBytes; i++) {
+            outLen = (outLen << 8) | der[pos++];
         }
-        bool ok = outLen <= der.size() - pos;
-        printf("  [walkdbg] len=%zu pos=%zu remain=%zu %s\n", outLen, pos,
-            der.size() - pos, ok ? "OK" : "OVERFLOW");
-        return ok;
-    };
-    printf("  [walkdbg] der.size=%zu\n", der.size());
-    if (!readTagLen(0x30, seqLen)) {  // SubjectPublicKeyInfo SEQUENCE
+    }
+    bool ok = outLen <= der.size() - pos;
+    printf("  [walkdbg] len=%zu pos=%zu remain=%zu %s\n", outLen, pos,
+        der.size() - pos, ok ? "OK" : "OVERFLOW");
+    return ok;
+}
+
+// walk from the SPKI head to the RSAPublicKey SEQUENCE: SPKI SEQ → skip
+// AlgorithmIdentifier content → BIT STRING (unused-bit count must be 0) →
+// inner SEQ. On success `pos` sits at the modulus INTEGER and `keySeqLen`
+// bounds both INTEGERs.
+static bool WalkSpkiToKey(const vector<uint8_t> &der, size_t &pos, size_t &keySeqLen)
+{
+    size_t seqLen = 0;
+    if (!DerReadTagLen(der, pos, 0x30, seqLen)) {  // SubjectPublicKeyInfo SEQUENCE
         return false;
     }
     size_t algLen = 0;
-    if (!readTagLen(0x30, algLen)) {  // AlgorithmIdentifier SEQUENCE (OID + NULL)
+    if (!DerReadTagLen(der, pos, 0x30, algLen)) {  // AlgorithmIdentifier SEQUENCE (OID + NULL)
         return false;
     }
-    // readTagLen left pos at the algId CONTENT start — skipping the content
+    // DerReadTagLen left pos at the algId CONTENT start — skipping the content
     // wholesale is just pos += algLen. (L1 bugfix: the old `pos = algStart +
     // algLen` measured from the TAG byte and landed two bytes short, inside
     // the OID, so every parse failed with "SPKI walk failed".)
     pos += algLen;
     size_t bitsLen = 0;
-    if (!readTagLen(0x03, bitsLen)) { // BIT STRING
+    if (!DerReadTagLen(der, pos, 0x03, bitsLen)) { // BIT STRING
         return false;
     }
     if (bitsLen == 0 || der[pos] != 0x00) {  // unused-bit count must be 0
@@ -331,33 +345,47 @@ static bool DerWalkRsaSpki(const vector<uint8_t> &der, const uint8_t **n, uint32
     }
     pos++;
     bitsLen--;
-    size_t keySeqLen = 0;
-    if (!readTagLen(0x30, keySeqLen) || keySeqLen > bitsLen) {  // RSAPublicKey SEQUENCE
-        return false;
-    }
+    return DerReadTagLen(der, pos, 0x30, keySeqLen) && keySeqLen <= bitsLen;  // RSAPublicKey SEQUENCE
+}
+
+// read one bounded DER INTEGER body; on success `pos` ends at the content start
+static bool ReadRsaInteger(const vector<uint8_t> &der, size_t &pos, size_t maxLen,
+    const uint8_t **out, uint32_t *outLen)
+{
     size_t intLen = 0;
-    if (!readTagLen(0x02, intLen) || intLen == 0 || intLen > keySeqLen) {  // INTEGER n
+    if (!DerReadTagLen(der, pos, 0x02, intLen) || intLen == 0 || intLen > maxLen) {
         return false;
     }
-    *n = der.data() + pos;
-    *nLen = static_cast<uint32_t>(intLen);
+    *out = der.data() + pos;
+    *outLen = static_cast<uint32_t>(intLen);
+    return true;
+}
+
+// Minimal DER walk over the fixed-shape RSA SubjectPublicKeyInfo:
+// SEQ { SEQ { OID rsaEncryption, NULL } BIT STRING { 00 SEQ { INTEGER n, INTEGER e } } }
+static bool DerWalkRsaSpki(const vector<uint8_t> &der, const uint8_t **n, uint32_t *nLen,
+    const uint8_t **e, uint32_t *eLen)
+{
+    size_t pos = 0;
+    size_t keySeqLen = 0;
+    printf("  [walkdbg] der.size=%zu\n", der.size());
+    if (!WalkSpkiToKey(der, pos, keySeqLen)) {
+        return false;
+    }
+    if (!ReadRsaInteger(der, pos, keySeqLen, n, nLen)) {  // INTEGER n
+        return false;
+    }
+    pos += *nLen;  // advance past the modulus content (raw length, pre-strip)
     if ((*n)[0] == 0x00) {  // strip the sign byte
         (*n)++;
         (*nLen)--;
     }
-    // The Windows host key is RSA-3072 (nLen = 384): the old cap reused the
-    // legacy whitelist-struct constant (2048-bit, 256) and rejected every
-    // handshake pubkey. Bound only by what OpenHiTLS itself accepts.
-    constexpr uint32_t MAX_RSA_MODULUS_SIZE = 512;  // 4096-bit
     if (*nLen == 0 || *nLen > MAX_RSA_MODULUS_SIZE) {
         return false;
     }
-    pos += intLen;
-    if (!readTagLen(0x02, intLen) || intLen == 0 || intLen > 4) {  // INTEGER e
+    if (!ReadRsaInteger(der, pos, MAX_RSA_EXPONENT_SIZE, e, eLen)) {  // INTEGER e
         return false;
     }
-    *e = der.data() + pos;
-    *eLen = static_cast<uint32_t>(intLen);
     return true;
 }
 
@@ -393,14 +421,15 @@ bool ParsePemRsaPubkey(const string &pem, CRYPT_EAL_PkeyCtx *pubkey)
 // —— mbedtls 时代的 nullptr 用法在其上报 CRYPT_NULL_INPUT(R3 迁移漏项,2026-11-24 实测)。
 static int32_t SetOaepSha1Padding(CRYPT_EAL_PkeyCtx *key)
 {
+    constexpr size_t OAEP_PARAM_COUNT = 2; // MD_ID + MGF1_ID，数组多留一格放终止符
     int32_t mdId = CRYPT_MD_SHA1;
     int32_t mgfId = CRYPT_MD_SHA1;
-    BSL_Param params[3];
+    BSL_Param params[OAEP_PARAM_COUNT + 1];
     (void)BSL_PARAM_InitValue(&params[0], CRYPT_PARAM_RSA_MD_ID,
         BSL_PARAM_TYPE_INT32, &mdId, sizeof(mdId));
     (void)BSL_PARAM_InitValue(&params[1], CRYPT_PARAM_RSA_MGF1_ID,
         BSL_PARAM_TYPE_INT32, &mgfId, sizeof(mgfId));
-    params[2] = BSL_PARAM_END;
+    params[OAEP_PARAM_COUNT] = BSL_PARAM_END;
     return CRYPT_EAL_PkeyCtrl(key, CRYPT_CTRL_SET_RSA_RSAES_OAEP, params, sizeof(params));
 }
 

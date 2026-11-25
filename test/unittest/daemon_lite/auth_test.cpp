@@ -34,6 +34,14 @@ bool RSAPublicKey2RSA(const uint8_t *keyBuf, CRYPT_EAL_PkeyCtx **outCtx);
 namespace Hdc {
 namespace {
 
+// legacy hdckey modulus size (2048-bit); UtExportModulus 的 outLen 契约与之对应
+constexpr uint32_t UT_RSA_KEY_BITS = 2048;
+
+// RFC 1421: PEM 正文每行 64 字符（UtBuildPemSpki 换行用）
+constexpr size_t PEM_LINE_WIDTH = 64;
+// base64 尺寸上界系数：每字节集最多编 4 字符（UtBuildPemSpki 缓冲分配用）
+constexpr size_t BASE64_UNIT_CHARS = 4;
+
 // generate a 2048-bit RSA keypair (legacy hdckey modulus size) with e=65537
 bool UtGenRsaKey(CRYPT_EAL_PkeyCtx *ctx)
 {
@@ -42,7 +50,7 @@ bool UtGenRsaKey(CRYPT_EAL_PkeyCtx *ctx)
     para.id = CRYPT_PKEY_RSA;
     para.para.rsaPara.e = e65537;
     para.para.rsaPara.eLen = sizeof(e65537);
-    para.para.rsaPara.bits = 2048;
+    para.para.rsaPara.bits = UT_RSA_KEY_BITS;
     if (CRYPT_EAL_PkeySetPara(ctx, &para) != 0) {
         return false;
     }
@@ -115,16 +123,16 @@ std::string UtBuildPemSpki(const unsigned char *n, uint32_t nLen, unsigned char 
     spki.insert(spki.end(), alg.begin(), alg.end());
     spki.insert(spki.end(), bits.begin(), bits.end());
 
-    // base64 (BSL) + 64-char PEM wrapping
-    std::vector<char> b64(spki.size() * 4 + 4, 0);
+    // base64 (BSL) + PEM_LINE_WIDTH-char PEM wrapping
+    std::vector<char> b64(spki.size() * BASE64_UNIT_CHARS + BASE64_UNIT_CHARS, 0);
     uint32_t b64Len = static_cast<uint32_t>(b64.size());
     if (BSL_BASE64_Encode(spki.data(), static_cast<uint32_t>(spki.size()), b64.data(), &b64Len) != 0) {
         return "";
     }
     std::string body(b64.data(), b64Len);
     std::string pem = "-----BEGIN PUBLIC KEY-----\n";
-    for (size_t i = 0; i < body.size(); i += 64) {
-        pem += body.substr(i, 64) + "\n";
+    for (size_t i = 0; i < body.size(); i += PEM_LINE_WIDTH) {
+        pem += body.substr(i, PEM_LINE_WIDTH) + "\n";
     }
     pem += "-----END PUBLIC KEY-----\n";
     return pem;
@@ -270,7 +278,7 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
     key.wordModulusSize = 256 / static_cast<int>(sizeof(uint32_t));
     key.exponent = 65537;
     Base::ReverseBytes(nBE, sizeof(nBE)); // struct stores little-endian
-    memcpy_s(key.modulus, sizeof(key.modulus), nBE, sizeof(nBE));
+    EXPECT_EQ(memcpy_s(key.modulus, sizeof(key.modulus), nBE, sizeof(nBE)), EOK);
 
     CRYPT_EAL_PkeyCtx *pub = nullptr;
     ASSERT_TRUE(HdcAuth::RSAPublicKey2RSA(reinterpret_cast<const uint8_t *>(&key), &pub));
@@ -323,7 +331,7 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_WrongModulusSize_Rejected, TestSize.L
 // ---------------- keylist traversal (P1: advance-then-increment fix) ----------------
 // The old pre-increment `std::advance(listIndex, ++authKeyIndex)` skipped key 0
 // entirely and, on the last key, advanced past end() and dereferenced it (UB on
-// every single-key whitelist). Entries are opaque pointers to KeylistIncrement,
+// every single-key allowlist). Entries are opaque pointers to KeylistIncrement,
 // so plain int markers are enough to pin the traversal contract.
 
 HWTEST_F(HdcLiteAuthTest, KeylistIncrement_TraversesAllKeys_NoSkipNoOverrun, TestSize.Level1)
@@ -350,7 +358,7 @@ HWTEST_F(HdcLiteAuthTest, KeylistIncrement_TraversesAllKeys_NoSkipNoOverrun, Tes
     // exhausted -> false, index stays at size (the old code dereferenced end())
     EXPECT_FALSE(HdcAuth::KeylistIncrement(&keys, index, &out));
     EXPECT_EQ(index, 3);
-    // single-key whitelist: first call returns key0 (not skipped), then false
+    // single-key allowlist: first call returns key0 (not skipped), then false
     list<void *> single;
     single.push_back(&k0);
     index = 0;

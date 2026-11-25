@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <securec.h>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -105,7 +106,7 @@ HWTEST_F(HdcLiteAdapterMemTest, MemAlloc_Roundtrip, TestSize.Level1)
 {
     uint8_t *p = static_cast<uint8_t *>(Adapter::MemAlloc(1024));
     ASSERT_NE(p, nullptr);
-    memset(p, 0xA5, 1024);
+    EXPECT_EQ(memset_s(p, 1024, 0xA5, 1024), EOK);
     EXPECT_EQ(p[0], 0xA5);
     EXPECT_EQ(p[1023], 0xA5);
     Adapter::MemFree(p);
@@ -139,7 +140,7 @@ HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_GrowPreservesShrinkTruncates, TestSiz
 {
     char *p = static_cast<char *>(Adapter::MemAlloc(100));
     ASSERT_NE(p, nullptr);
-    memset(p, 'A', 100);
+    EXPECT_EQ(memset_s(p, 100, 'A', 100), EOK);
     char *q = static_cast<char *>(Adapter::MemRealloc(p, 200));
     ASSERT_NE(q, nullptr);
     for (int i = 0; i < 100; ++i) {
@@ -158,7 +159,7 @@ HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_FailureLeavesOriginalIntact, TestSize
 {
     char *p = static_cast<char *>(Adapter::MemAlloc(32));
     ASSERT_NE(p, nullptr);
-    memset(p, 'B', 32);
+    EXPECT_EQ(memset_s(p, 32, 'B', 32), EOK);
     EXPECT_EQ(Adapter::MemRealloc(p, 64ULL * 1024 * 1024 + 1), nullptr);
     for (int i = 0; i < 32; ++i) {
         EXPECT_EQ(p[i], 'B') << "failed realloc touched byte " << i;
@@ -253,7 +254,7 @@ HWTEST_F(HdcLiteAdapterPropTest, PropertyGetUint_AlwaysDefault, TestSize.Level1)
     EXPECT_EQ(Adapter::PropertyGetUint("persist.hdc.uv.threads", 4), 4U);
 }
 
-// DeviceReboot 白名单：超长与未授权目标必须拒绝（不落任何写盘副作用）
+// DeviceReboot 允许名单：超长与未授权目标必须拒绝（不落任何写盘副作用）
 HWTEST_F(HdcLiteAdapterPropTest, DeviceReboot_RejectsOversizeAndUnknown, TestSize.Level1)
 {
     EXPECT_FALSE(Adapter::DeviceReboot("0123456789abcd")); // 13 > 12
@@ -291,6 +292,11 @@ public:
     void TearDown() {}
 
 protected:
+    // 首块最长阻塞等待（PTY 输出可能较慢才到位）
+    static constexpr int READ_HEAD_WAIT_MS = 3000;
+    // 首块之后短等待收尾：输出分片到达，只需短暂余量判静默
+    static constexpr int READ_TAIL_WAIT_MS = 100;
+
     // 带超时读 master fd，避免对端异常时悬挂整个套件
     static std::string ReadAll(int fd, int timeoutMs)
     {
@@ -303,7 +309,7 @@ protected:
                 break;
             }
             out.append(buf, n);
-            timeoutMs = 100; // 首块之后短等待收尾
+            timeoutMs = READ_TAIL_WAIT_MS;
         }
         return out;
     }
@@ -335,7 +341,7 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_SpawnEchoAndReap, TestSize.Level
     int master = Adapter::ShellSpawnPty("/bin/sh", "-c", "echo lite_ut_marker_9f3a", nullptr, &pid);
     ASSERT_GE(master, 0);
     EXPECT_GT(pid, 1);
-    EXPECT_NE(ReadAll(master, 3000).find("lite_ut_marker_9f3a"), std::string::npos);
+    EXPECT_NE(ReadAll(master, READ_HEAD_WAIT_MS).find("lite_ut_marker_9f3a"), std::string::npos);
     close(master);
     EXPECT_EQ(Reap(pid), 0);
 }
@@ -348,7 +354,7 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_PtyRoundtrip, TestSize.Level1)
     int master = Adapter::ShellSpawnPty("/bin/cat", nullptr, nullptr, nullptr, &pid);
     ASSERT_GE(master, 0);
     ASSERT_EQ(write(master, "ping\n", 5), 5);
-    EXPECT_NE(ReadAll(master, 3000).find("ping"), std::string::npos);
+    EXPECT_NE(ReadAll(master, READ_HEAD_WAIT_MS).find("ping"), std::string::npos);
     close(master); // cat 读到 EOF 退出
     Reap(pid);
 }
@@ -359,7 +365,7 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_WorkDirHonored, TestSize.Level1)
     int pid = 0;
     int master = Adapter::ShellSpawnPty("/bin/sh", "-c", "pwd", "/tmp", &pid);
     ASSERT_GE(master, 0);
-    EXPECT_NE(ReadAll(master, 3000).find("/tmp"), std::string::npos);
+    EXPECT_NE(ReadAll(master, READ_HEAD_WAIT_MS).find("/tmp"), std::string::npos);
     close(master);
     EXPECT_EQ(Reap(pid), 0);
 }
@@ -371,7 +377,7 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_BadExeStillReturnsFd, TestSize.L
     int pid = 0;
     int master = Adapter::ShellSpawnPty("/nonexistent/hdcd_ut_xyz", nullptr, nullptr, nullptr, &pid);
     ASSERT_GE(master, 0);
-    (void)ReadAll(master, 3000); // 可能含失败日志行，只需证明不悬挂
+    (void)ReadAll(master, READ_HEAD_WAIT_MS); // 可能含失败日志行，只需证明不悬挂
     close(master);
     EXPECT_EQ(Reap(pid), 0);
 }

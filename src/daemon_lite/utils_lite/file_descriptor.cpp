@@ -299,7 +299,7 @@ void HdcFileDescriptor::NotifyWrite()
 void HdcFileDescriptor::WaitWrite()
 {
     std::unique_lock<std::mutex> lock(writeMutex);
-    writeCond.wait_for(lock, std::chrono::seconds(WAIT_SECONDS), [&]() {
+    writeCond.wait_for(lock, std::chrono::seconds(WAIT_SECONDS), [this]() {
         return !writeQueue.empty() || !workContinue;
     });
 }

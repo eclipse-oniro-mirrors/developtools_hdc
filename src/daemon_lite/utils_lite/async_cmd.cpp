@@ -232,7 +232,7 @@ bool AsyncCmd::ExecuteCommand(const string &command, string executePath)
         // can never be freed and the host command hangs.
         --refCount;
         delete childShell;
-        childShell = nullptr;        
+        childShell = nullptr;
         return false;
     }
     return true;

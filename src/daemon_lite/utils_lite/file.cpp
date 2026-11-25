@@ -52,7 +52,7 @@ bool HdcFile::BeginTransfer(CtxFile *context, const string &command)
         delete[](reinterpret_cast<char *>(argv));
         return false;
     }
-    if (!CheckBlacklistPath(context)) {
+    if (!CheckDenylistPath(context)) {
         WRITE_LOG(LOG_INFO, "Operation not allowed");
         delete[](reinterpret_cast<char *>(argv));
         return false;
@@ -90,25 +90,25 @@ bool HdcFile::BeginTransfer(CtxFile *context, const string &command)
     return ret;
 }
 
-bool HdcFile::containsBlacklistedSubstring(const std::string& input,
-    const std::unordered_set<std::string>& blacklistFiles)
+bool HdcFile::containsDenylistedSubstring(const std::string& input,
+    const std::unordered_set<std::string>& denylistFiles)
 {
     std::string inputPath = PathSimplify(input);
-    for (const auto& blacklisted : blacklistFiles) {
-        if (inputPath.find(blacklisted) != std::string::npos) {
+    for (const auto& denylisted : denylistFiles) {
+        if (inputPath.find(denylisted) != std::string::npos) {
             return true;
         }
     }
     return false;
 }
 
-bool HdcFile::CheckBlacklistPath(CtxFile *context)
+bool HdcFile::CheckDenylistPath(CtxFile *context)
 {
-    // Initialize blacklistFiles,
-    // if you need to add blacklistFiles content, you can use blacklistFiles.insert("");
-    std::unordered_set<std::string> blacklistFiles = {"/data/service/el1/public/hdc"};
-    blacklistFiles.insert("/data/service/el2/public/hdc_service");
-    if (containsBlacklistedSubstring(context->localPath, blacklistFiles)) {
+    // Initialize denylistFiles,
+    // if you need to add denylistFiles content, you can use denylistFiles.insert("");
+    std::unordered_set<std::string> denylistFiles = {"/data/service/el1/public/hdc"};
+    denylistFiles.insert("/data/service/el2/public/hdc_service");
+    if (containsDenylistedSubstring(context->localPath, denylistFiles)) {
         LogMsg(MSG_FAIL, "[E005008] Operation not allowed");
         return false;
     }
@@ -497,7 +497,7 @@ bool HdcFile::CheckBundleAndPath()
 
 bool HdcFile::CheckLocalPathAndFilename()
 {
-    if (!CheckBlacklistPath(&ctxNow)) {
+    if (!CheckDenylistPath(&ctxNow)) {
         WRITE_LOG(LOG_DEBUG, "Operation not allowed");
         return false;
     }

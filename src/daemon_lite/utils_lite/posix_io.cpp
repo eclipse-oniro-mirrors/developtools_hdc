@@ -772,13 +772,13 @@ int HdcQueueWork(HdcLoop *l, HdcWorkRequest *r, HdcWorkCb work, HdcAfterWorkCb c
     r->loop = l;
     auto cancelled = std::make_shared<bool>(false);
     return HdcSubmit(
-        l, r, [=] { work(r); },
-        [=] {
+        l, r, [work, r] { work(r); },
+        [cb, r, cancelled] {
             if (cb) {
                 cb(r, *cancelled ? -ECANCELED : 0);
             }
         },
-        [=] { *cancelled = true; });
+        [cancelled] { *cancelled = true; });
 }
 int HdcTcpInit(HdcLoop *l, HdcTcp *h) { return HdcInit(l, h, HDC_IO_TCP); }
 int HdcTcpOpen(HdcTcp *h, int fd) { return HdcOpen(h, fd, true); }
@@ -1103,7 +1103,7 @@ int HdcFsOpen(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, int mode
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) {
+    return HdcFsSubmit(l, r, 0, cb, [p, flags, mode](HdcFsRequest *) {
         int fd;
         do {
             fd = open(p.c_str(), flags, mode);
@@ -1113,7 +1113,7 @@ int HdcFsOpen(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, int mode
 }
 int HdcFsClose(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb)
 {
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(close(fd)); });
+    return HdcFsSubmit(l, r, 0, cb, [fd](HdcFsRequest *) { return HdcFsResult(close(fd)); });
 }
 int HdcFsRead(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsigned count, int64_t offset,
               HdcFsCb cb)
@@ -1123,7 +1123,7 @@ int HdcFsRead(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsign
     }
     std::vector<HdcBuffer> v(bufs, bufs + count);
     return HdcFsSubmit(l, r, HDC_IO_FS_READ, cb,
-                       [=](HdcFsRequest *) { return HdcFsIo(fd, v, offset, false); });
+                       [fd, v, offset](HdcFsRequest *) { return HdcFsIo(fd, v, offset, false); });
 }
 int HdcFsWrite(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsigned count, int64_t offset,
                HdcFsCb cb)
@@ -1133,7 +1133,7 @@ int HdcFsWrite(HdcLoop *l, HdcFsRequest *r, int fd, const HdcBuffer *bufs, unsig
     }
     std::vector<HdcBuffer> v(bufs, bufs + count);
     return HdcFsSubmit(l, r, HDC_IO_FS_WRITE, cb,
-                       [=](HdcFsRequest *) { return HdcFsIo(fd, v, offset, true); });
+                       [fd, v, offset](HdcFsRequest *) { return HdcFsIo(fd, v, offset, true); });
 }
 int HdcFsStat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
 {
@@ -1141,7 +1141,7 @@ int HdcFsStat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *q) {
+    return HdcFsSubmit(l, r, 0, cb, [p](HdcFsRequest *q) {
         struct stat st {};
         int rc = stat(p.c_str(), &st);
         if (!rc) {
@@ -1156,7 +1156,7 @@ int HdcFsLstat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *q) {
+    return HdcFsSubmit(l, r, 0, cb, [p](HdcFsRequest *q) {
         struct stat st {};
         int rc = lstat(p.c_str(), &st);
         if (!rc) {
@@ -1167,7 +1167,7 @@ int HdcFsLstat(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
 }
 int HdcFsFstat(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb)
 {
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *q) {
+    return HdcFsSubmit(l, r, 0, cb, [fd](HdcFsRequest *q) {
         struct stat st {};
         int rc = fstat(fd, &st);
         if (!rc) {
@@ -1178,15 +1178,15 @@ int HdcFsFstat(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb)
 }
 int HdcFsFsync(HdcLoop *l, HdcFsRequest *r, int fd, HdcFsCb cb)
 {
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(fsync(fd)); });
+    return HdcFsSubmit(l, r, 0, cb, [fd](HdcFsRequest *) { return HdcFsResult(fsync(fd)); });
 }
 int HdcFsFtruncate(HdcLoop *l, HdcFsRequest *r, int fd, int64_t length, HdcFsCb cb)
 {
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(ftruncate(fd, length)); });
+    return HdcFsSubmit(l, r, 0, cb, [fd, length](HdcFsRequest *) { return HdcFsResult(ftruncate(fd, length)); });
 }
 int HdcFsFutime(HdcLoop *l, HdcFsRequest *r, int fd, double atime, double mtime, HdcFsCb cb)
 {
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) {
+    return HdcFsSubmit(l, r, 0, cb, [fd, atime, mtime](HdcFsRequest *) {
         timespec times[2]{{time_t(atime), long((atime - time_t(atime)) * 1e9)},
                           {time_t(mtime), long((mtime - time_t(mtime)) * 1e9)}};
         return HdcFsResult(futimens(fd, times));
@@ -1198,7 +1198,7 @@ int HdcFsAccess(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(access(p.c_str(), mode)); });
+    return HdcFsSubmit(l, r, 0, cb, [p, mode](HdcFsRequest *) { return HdcFsResult(access(p.c_str(), mode)); });
 }
 int HdcFsChmod(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb)
 {
@@ -1206,7 +1206,7 @@ int HdcFsChmod(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb 
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(chmod(p.c_str(), mode)); });
+    return HdcFsSubmit(l, r, 0, cb, [p, mode](HdcFsRequest *) { return HdcFsResult(chmod(p.c_str(), mode)); });
 }
 int HdcFsChown(HdcLoop *l, HdcFsRequest *r, const char *path, unsigned uid, unsigned gid, HdcFsCb cb)
 {
@@ -1214,7 +1214,7 @@ int HdcFsChown(HdcLoop *l, HdcFsRequest *r, const char *path, unsigned uid, unsi
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(chown(p.c_str(), uid, gid)); });
+    return HdcFsSubmit(l, r, 0, cb, [p, uid, gid](HdcFsRequest *) { return HdcFsResult(chown(p.c_str(), uid, gid)); });
 }
 int HdcFsRename(HdcLoop *l, HdcFsRequest *r, const char *from, const char *to, HdcFsCb cb)
 {
@@ -1224,7 +1224,7 @@ int HdcFsRename(HdcLoop *l, HdcFsRequest *r, const char *from, const char *to, H
     std::string a(from);
     std::string b(to);
     return HdcFsSubmit(l, r, 0, cb,
-                       [=](HdcFsRequest *) { return HdcFsResult(rename(a.c_str(), b.c_str())); });
+                       [a, b](HdcFsRequest *) { return HdcFsResult(rename(a.c_str(), b.c_str())); });
 }
 int HdcFsMkdir(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb cb)
 {
@@ -1232,7 +1232,7 @@ int HdcFsMkdir(HdcLoop *l, HdcFsRequest *r, const char *path, int mode, HdcFsCb 
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(mkdir(p.c_str(), mode)); });
+    return HdcFsSubmit(l, r, 0, cb, [p, mode](HdcFsRequest *) { return HdcFsResult(mkdir(p.c_str(), mode)); });
 }
 int HdcFsRmdir(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
 {
@@ -1240,7 +1240,7 @@ int HdcFsRmdir(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, 0, cb, [=](HdcFsRequest *) { return HdcFsResult(rmdir(p.c_str())); });
+    return HdcFsSubmit(l, r, 0, cb, [p](HdcFsRequest *) { return HdcFsResult(rmdir(p.c_str())); });
 }
 int HdcFsScandir(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, HdcFsCb cb)
 {
@@ -1248,7 +1248,7 @@ int HdcFsScandir(HdcLoop *l, HdcFsRequest *r, const char *path, int flags, HdcFs
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, HDC_IO_FS_SCANDIR, cb, [=](HdcFsRequest *q) -> ssize_t {
+    return HdcFsSubmit(l, r, HDC_IO_FS_SCANDIR, cb, [p](HdcFsRequest *q) -> ssize_t {
         DIR *dir = opendir(p.c_str());
         if (!dir) {
             return -errno;
@@ -1321,7 +1321,7 @@ int HdcFsStatfs(HdcLoop *l, HdcFsRequest *r, const char *path, HdcFsCb cb)
         return -EINVAL;
     }
     std::string p(path);
-    return HdcFsSubmit(l, r, HDC_IO_FS_STATFS, cb, [=](HdcFsRequest *q) -> ssize_t {
+    return HdcFsSubmit(l, r, HDC_IO_FS_STATFS, cb, [p](HdcFsRequest *q) -> ssize_t {
         struct statvfs s {};
         if (statvfs(p.c_str(), &s) < 0) {
             return -errno;

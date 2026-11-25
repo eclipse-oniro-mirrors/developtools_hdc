@@ -95,7 +95,7 @@ int HdcDaemonUnity::ExecuteShell(const string &shellCommand, string optionPath)
         if (!asyncCommand.ExecuteCommand(shellCommand, optionPath)) {
             // Command never started: FinishShellProc never runs, so ++refCount
             // would pin the task forever (host side hangs waiting for output).
-            // Fall through to TaskFinish so the task ends immediately.            
+            // Fall through to TaskFinish so the task ends immediately.
             WRITE_LOG(LOG_WARN, "ExecuteCommand failed, shell command not started");
             break;
         }

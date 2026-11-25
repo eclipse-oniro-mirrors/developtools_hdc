@@ -214,7 +214,7 @@ int HdcShell::StartShell()
         // Full rollback: ReadyForRelease() bails out early while !childReady,
         // so nothing else would free these — every failed spawn used to leak
         // the ptmx master fd (and the childShell object when the failure was
-        // StartWorkOnThread), exhausting the fd table on repeated failures.        
+        // StartWorkOnThread), exhausting the fd table on repeated failures.
         if (pidShell > 0) {
             kill(pidShell, SIGKILL);
             pidShell = 0;
@@ -225,7 +225,7 @@ int HdcShell::StartShell()
         }
         if (fdPTY > 0) {
             Base::CloseFd(fdPTY);
-            fdPTY = 0;            
+            fdPTY = 0;
         }
     }
     return ret;

@@ -126,28 +126,28 @@ HWTEST_F(HdcFileTest, TestBegintarnsfer, TestSize.Level0)
     EXPECT_FALSE(result);
 }
 
-HWTEST_F(HdcFileTest, TestCheckBlacklistPath, TestSize.Level0)
+HWTEST_F(HdcFileTest, TestCheckDenylistPath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
-    // case 1: path not in blacklist
+    // case 1: path not in denylist
     context.localPath = "/data/service/el1/public/validpath";
-    ASSERT_EQ(mockHdcdFile->CheckBlacklistPath(&context), true);
+    ASSERT_EQ(mockHdcdFile->CheckDenylistPath(&context), true);
 
-    // case 2: path in blacklist
+    // case 2: path in denylist
     context.localPath = "/data/service/el1/public/hdc";
-    ASSERT_EQ(mockHdcdFile->CheckBlacklistPath(&context), false);
+    ASSERT_EQ(mockHdcdFile->CheckDenylistPath(&context), false);
 
-    // case 3: path in blacklist
+    // case 3: path in denylist
     context.localPath = "/data/service/el1/public/../public/hdc";
-    ASSERT_EQ(mockHdcdFile->CheckBlacklistPath(&context), false);
+    ASSERT_EQ(mockHdcdFile->CheckDenylistPath(&context), false);
 
-    // case 4: path in blacklist
+    // case 4: path in denylist
     context.localPath = "/data/service/../service/el1/public/hdc";
-    ASSERT_EQ(mockHdcdFile->CheckBlacklistPath(&context), false);
+    ASSERT_EQ(mockHdcdFile->CheckDenylistPath(&context), false);
 
-    // case 5: path in blacklist
+    // case 5: path in denylist
     context.localPath = "/data/service/el1/public/../../../service/el1/public/hdc";
-    ASSERT_EQ(mockHdcdFile->CheckBlacklistPath(&context), false);
+    ASSERT_EQ(mockHdcdFile->CheckDenylistPath(&context), false);
 }
 
 HWTEST_F(HdcFileTest, TestParseMasterParameters, TestSize.Level0)
@@ -385,49 +385,49 @@ HWTEST_F(HdcFileTest, BeginTransfer_UnknownOption, TestSize.Level0)
     EXPECT_FALSE(mockHdcdFile->BeginTransfer(&context, "-x local remote"));
 }
 
-// BeginTransfer：黑名单路径 → false
-HWTEST_F(HdcFileTest, BeginTransfer_BlacklistPath, TestSize.Level0)
+// BeginTransfer：禁用名单路径 → false
+HWTEST_F(HdcFileTest, BeginTransfer_DenylistPath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
     EXPECT_FALSE(mockHdcdFile->BeginTransfer(&context, "/data/service/el1/public/hdc test.txt"));
 }
 
-// CheckBlacklistPath：第二条黑名单
-HWTEST_F(HdcFileTest, CheckBlacklistPath_SecondBlacklist, TestSize.Level0)
+// CheckDenylistPath：第二条禁用名单
+HWTEST_F(HdcFileTest, CheckDenylistPath_SecondDenylist, TestSize.Level0)
 {
     HdcFile::CtxFile context;
     context.localPath = "/data/service/el2/public/hdc_service";
-    ASSERT_FALSE(mockHdcdFile->CheckBlacklistPath(&context));
+    ASSERT_FALSE(mockHdcdFile->CheckDenylistPath(&context));
 }
 
-// CheckBlacklistPath：空路径 → true
-HWTEST_F(HdcFileTest, CheckBlacklistPath_EmptyPath, TestSize.Level0)
+// CheckDenylistPath：空路径 → true
+HWTEST_F(HdcFileTest, CheckDenylistPath_EmptyPath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
     context.localPath = "";
-    ASSERT_TRUE(mockHdcdFile->CheckBlacklistPath(&context));
+    ASSERT_TRUE(mockHdcdFile->CheckDenylistPath(&context));
 }
 
-// CheckBlacklistPath：合法长路径 → true
-HWTEST_F(HdcFileTest, CheckBlacklistPath_ValidLongPath, TestSize.Level0)
+// CheckDenylistPath：合法长路径 → true
+HWTEST_F(HdcFileTest, CheckDenylistPath_ValidLongPath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
     context.localPath = "/data/local/tmp/sub/dir/file.txt";
-    ASSERT_TRUE(mockHdcdFile->CheckBlacklistPath(&context));
+    ASSERT_TRUE(mockHdcdFile->CheckDenylistPath(&context));
 }
 
-// containsBlacklistedSubstring：命中
-HWTEST_F(HdcFileTest, ContainsBlacklistedSubstring_Match, TestSize.Level0)
+// containsDenylistedSubstring：命中
+HWTEST_F(HdcFileTest, ContainsDenylistedSubstring_Match, TestSize.Level0)
 {
-    std::unordered_set<std::string> blacklist = {"/bad/path"};
-    EXPECT_TRUE(mockHdcdFile->containsBlacklistedSubstring("/bad/path/file", blacklist));
+    std::unordered_set<std::string> denylist = {"/bad/path"};
+    EXPECT_TRUE(mockHdcdFile->containsDenylistedSubstring("/bad/path/file", denylist));
 }
 
-// containsBlacklistedSubstring：未命中
-HWTEST_F(HdcFileTest, ContainsBlacklistedSubstring_NoMatch, TestSize.Level0)
+// containsDenylistedSubstring：未命中
+HWTEST_F(HdcFileTest, ContainsDenylistedSubstring_NoMatch, TestSize.Level0)
 {
-    std::unordered_set<std::string> blacklist = {"/bad/path"};
-    EXPECT_FALSE(mockHdcdFile->containsBlacklistedSubstring("/good/path/file", blacklist));
+    std::unordered_set<std::string> denylist = {"/bad/path"};
+    EXPECT_FALSE(mockHdcdFile->containsDenylistedSubstring("/good/path/file", denylist));
 }
 
 // ParseMasterParameters：-z 压缩选项

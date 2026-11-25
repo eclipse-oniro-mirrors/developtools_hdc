@@ -901,14 +901,14 @@ void HdcUARTBase::TransferStateMachine::Wait()
         auto waitTimeout = std::chrono::duration_cast<std::chrono::milliseconds>(
             timeoutPoint - std::chrono::steady_clock::now());
         WRITE_LOG(LOG_ALL, "wait timeout %lld", waitTimeout.count());
-        if (cv.wait_for(lock, waitTimeout, [=] { return requested; }) == false) {
+        if (cv.wait_for(lock, waitTimeout, [this] { return requested; }) == false) {
             // must wait one timeout
             // because sometime maybe not timeout but we got a request first.
             timeout = false;
             WRITE_LOG(LOG_ALL, "timeout");
         }
     } else {
-        cv.wait(lock, [=] { return requested; });
+        cv.wait(lock, [this] { return requested; });
     }
     requested = false;
 }

@@ -69,6 +69,44 @@ void FillTestPsk(HdcSSLBase &ssl, uint8_t seed)
     }
     ASSERT_TRUE(ssl.InputPsk(psk, BUF_SIZE_PSK));
 }
+
+// pump: each side's handshake output feeds the peer's read UIO, max 10 flights
+void PumpHandshake(UTClientSSL &client, UTServerSSL &server)
+{
+    vector<uint8_t> flight;
+    int round = 0;
+    while (!(client.IsHandshakeFinish() && server.IsHandshakeFinish())) {
+        ASSERT_LT(round++, 10) << "handshake did not converge";
+        if (!client.IsHandshakeFinish()) {
+            flight.clear();
+            client.PerformHandshake(flight);
+            if (!flight.empty()) {
+                ASSERT_EQ(server.DoBIOWrite(flight.data(), static_cast<int>(flight.size())),
+                    static_cast<int>(flight.size()));
+            }
+        }
+        if (!server.IsHandshakeFinish()) {
+            flight.clear();
+            server.PerformHandshake(flight);
+            if (!flight.empty()) {
+                ASSERT_EQ(client.DoBIOWrite(flight.data(), static_cast<int>(flight.size())),
+                    static_cast<int>(flight.size()));
+            }
+        }
+    }
+}
+
+// one app-data roundtrip: encrypt on `from`, decrypt on `to`, expect byte-exact
+void RoundtripAppData(HdcSSLBase &from, HdcSSLBase &to, const string &payload)
+{
+    uint8_t buf[BUF_SIZE_DEFAULT16] = { 0 };
+    EXPECT_EQ(memcpy_s(buf, sizeof(buf), payload.data(), payload.size()), EOK);
+    int cipherLen = from.Encrypt(static_cast<int>(payload.size()), buf);
+    ASSERT_GT(cipherLen, 0);
+    int plainIdx = 0;
+    ASSERT_EQ(to.Decrypt(cipherLen, sizeof(buf), buf, plainIdx), RET_SUCCESS);
+    EXPECT_EQ(memcmp(buf, payload.data(), payload.size()), 0);
+}
 } // namespace
 
 class HdcLiteSSLTest : public testing::Test {
@@ -134,8 +172,8 @@ HWTEST_F(HdcLiteSSLTest, Handshake_NoPeerData_WantRead, TestSize.Level1)
     FillTestPsk(client, 1);
     ASSERT_EQ(client.InitSSL(), RET_SUCCESS);
     int ret = client.DoHandshake();
-    EXPECT_TRUE(ret == HITLS_WANT_READ || ret == HITLS_WANT_CONNECT || ret == HITLS_WANT_WRITE)
-        << "unexpected handshake state: " << ret;
+    EXPECT_TRUE(ret == HITLS_WANT_READ || ret == HITLS_WANT_CONNECT || ret == HITLS_WANT_WRITE) <<
+        "unexpected handshake state: " << ret;
     EXPECT_FALSE(client.IsHandshakeFinish());
 }
 
@@ -150,28 +188,7 @@ HWTEST_F(HdcLiteSSLTest, Tls13Psk_Loopback_HandshakeAndAppData, TestSize.Level1)
     ASSERT_EQ(client.InitSSL(), RET_SUCCESS);
     ASSERT_EQ(server.InitSSL(), RET_SUCCESS);
 
-    // pump: each side's handshake output feeds the peer's read UIO, max 10 flights
-    vector<uint8_t> flight;
-    int round = 0;
-    while (!(client.IsHandshakeFinish() && server.IsHandshakeFinish())) {
-        ASSERT_LT(round++, 10) << "handshake did not converge";
-        if (!client.IsHandshakeFinish()) {
-            flight.clear();
-            client.PerformHandshake(flight);
-            if (!flight.empty()) {
-                ASSERT_EQ(server.DoBIOWrite(flight.data(), static_cast<int>(flight.size())),
-                    static_cast<int>(flight.size()));
-            }
-        }
-        if (!server.IsHandshakeFinish()) {
-            flight.clear();
-            server.PerformHandshake(flight);
-            if (!flight.empty()) {
-                ASSERT_EQ(client.DoBIOWrite(flight.data(), static_cast<int>(flight.size())),
-                    static_cast<int>(flight.size()));
-            }
-        }
-    }
+    PumpHandshake(client, server);
 
     // negotiated parameters: TLS 1.3 + the configured IANA suite
     uint16_t version = 0;
@@ -184,23 +201,8 @@ HWTEST_F(HdcLiteSSLTest, Tls13Psk_Loopback_HandshakeAndAppData, TestSize.Level1)
     EXPECT_EQ(suites[0], static_cast<uint16_t>(0x1301)); // HITLS_AES_128_GCM_SHA256
 
     // application data roundtrip, both directions (29B as in the doc loopback)
-    const string request = "hdc lite tls13 psk payload";
-    uint8_t buf[BUF_SIZE_DEFAULT16] = { 0 };
-    memcpy_s(buf, sizeof(buf), request.data(), request.size());
-    int cipherLen = client.Encrypt(static_cast<int>(request.size()), buf);
-    ASSERT_GT(cipherLen, 0);
-    int plainIdx = 0;
-    ASSERT_EQ(server.Decrypt(cipherLen, sizeof(buf), buf, plainIdx), RET_SUCCESS);
-    EXPECT_EQ(memcmp(buf, request.data(), request.size()), 0);
-
-    const string response = "ack-from-daemon-lite";
-    memset_s(buf, sizeof(buf), 0, sizeof(buf));
-    memcpy_s(buf, sizeof(buf), response.data(), response.size());
-    cipherLen = server.Encrypt(static_cast<int>(response.size()), buf);
-    ASSERT_GT(cipherLen, 0);
-    plainIdx = 0;
-    ASSERT_EQ(client.Decrypt(cipherLen, sizeof(buf), buf, plainIdx), RET_SUCCESS);
-    EXPECT_EQ(memcmp(buf, response.data(), response.size()), 0);
+    RoundtripAppData(client, server, "hdc lite tls13 psk payload");
+    RoundtripAppData(server, client, "ack-from-daemon-lite");
 }
 
 HWTEST_F(HdcLiteSSLTest, Decrypt_BeforeHandshake_Rejected, TestSize.Level1)

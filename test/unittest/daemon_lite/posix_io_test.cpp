@@ -40,6 +40,66 @@ int DriveUntilDrained(HdcLoop *loop)
     }
     return r;
 }
+
+// init server + accept target, bind to an ephemeral loopback port, report it
+void BindLoopbackServer(HdcLoop *loop, HdcTcp *server, HdcTcp *accepted, sockaddr_in &addr)
+{
+    ASSERT_EQ(HdcTcpInit(loop, server), 0);
+    // accept target must be pre-initialized on the loop (libuv convention)
+    ASSERT_EQ(HdcTcpInit(loop, accepted), 0);
+    ASSERT_EQ(HdcIp4Addr("127.0.0.1", 0, &addr), 0);
+    ASSERT_EQ(HdcTcpBind(server, reinterpret_cast<sockaddr *>(&addr), 0), 0);
+    int slen = sizeof(addr);
+    ASSERT_EQ(HdcTcpGetsockname(server, reinterpret_cast<sockaddr *>(&addr), &slen), 0);
+}
+
+// raw socket connect (this layer owns only accepted/server fds), then attach
+// the fd to the loop
+void ConnectClient(HdcLoop *loop, const sockaddr_in &addr, HdcTcp *client)
+{
+    int cfd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(cfd, 0);
+    ASSERT_EQ(connect(cfd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)), 0);
+    ASSERT_EQ(HdcTcpInit(loop, client), 0);
+    ASSERT_EQ(HdcTcpOpen(client, cfd), 0);
+}
+
+// ---- TCP loopback shared state: the capture-less callbacks need statics ----
+char TCP_PAYLOAD[] = "hdc-lite-tcp"; // non-const: HdcBufInit takes char*
+char tcpRbuf[64];
+ssize_t tcpGot;
+bool tcpAcceptedFired;
+bool tcpWrote;
+HdcTcp tcpAccepted;
+
+// connection callback: accept the peer and start reading into tcpRbuf
+void TcpConnCb(HdcStream *srv, int status)
+{
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(HdcAccept(srv, &tcpAccepted), 0);
+    tcpAcceptedFired = true;
+    auto alloc = [](HdcHandle *, size_t, HdcBuffer *b) {
+        b->base = tcpRbuf;
+        b->len = sizeof(tcpRbuf);
+    };
+    auto rd = [](HdcStream *s, ssize_t nread, const HdcBuffer *) {
+        tcpGot = nread;
+        HdcClose(s, nullptr);
+    };
+    EXPECT_EQ(HdcReadStart(&tcpAccepted, alloc, rd), 0);
+}
+
+// queue one payload write through `client` (the loop completes it async)
+void WriteToClient(HdcTcp *client, char *payload)
+{
+    static HdcWriteRequest req {}; // the loop holds it until the write completes
+    auto writeCb = [](HdcWriteRequest *, int status) {
+        EXPECT_EQ(status, 0);
+        tcpWrote = true;
+    };
+    HdcBuffer out = HdcBufInit(payload, strlen(payload));
+    ASSERT_EQ(HdcWrite(&req, client, &out, 1, writeCb), 0); // 4th arg = buffer count
+}
 } // namespace
 
 namespace Hdc {
@@ -174,70 +234,33 @@ HWTEST_F(HdcLitePosixIOTest, Async_CrossThreadWakeAndStop, TestSize.Level1)
 
 HWTEST_F(HdcLitePosixIOTest, Tcp_LoopbackAcceptWriteRead, TestSize.Level1)
 {
-    static char rbuf[64];
-    static ssize_t got;
-    static HdcTcp accepted;
-    static bool connected;
-    got = 0;
-    connected = false;
+    tcpGot = 0;
+    tcpAcceptedFired = false;
+    tcpWrote = false;
 
     HdcTcp server {};
-    ASSERT_EQ(HdcTcpInit(&loop, &server), 0);
-    // accept target must be pre-initialized on the loop (libuv convention)
-    ASSERT_EQ(HdcTcpInit(&loop, &accepted), 0);
     sockaddr_in addr {};
-    ASSERT_EQ(HdcIp4Addr("127.0.0.1", 0, &addr), 0);
-    ASSERT_EQ(HdcTcpBind(&server, reinterpret_cast<sockaddr *>(&addr), 0), 0);
-    int slen = sizeof(addr);
-    ASSERT_EQ(HdcTcpGetsockname(&server, reinterpret_cast<sockaddr *>(&addr), &slen), 0);
-
-    auto conn = [](HdcStream *srv, int status) {
-        EXPECT_EQ(status, 0);
-        EXPECT_EQ(HdcAccept(srv, &accepted), 0);
-        connected = true;
-        auto alloc = [](HdcHandle *, size_t, HdcBuffer *b) {
-            b->base = rbuf;
-            b->len = sizeof(rbuf);
-        };
-        auto rd = [](HdcStream *s, ssize_t nread, const HdcBuffer *) {
-            got = nread;
-            HdcClose(s, nullptr);
-        };
-        EXPECT_EQ(HdcReadStart(&accepted, alloc, rd), 0);
-    };
-    ASSERT_EQ(HdcListen(&server, 1, conn), 0);
+    BindLoopbackServer(&loop, &server, &tcpAccepted, addr);
+    ASSERT_EQ(HdcListen(&server, 1, TcpConnCb), 0);
 
     // client side: raw connect (this layer owns only accepted/server fds), then
     // attach + write through the loop
-    int cfd = socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(cfd, 0);
-    ASSERT_EQ(connect(cfd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)), 0);
     HdcTcp client {};
-    ASSERT_EQ(HdcTcpInit(&loop, &client), 0);
-    ASSERT_EQ(HdcTcpOpen(&client, cfd), 0);
-
-    static char payload[] = "hdc-lite-tcp";
-    static HdcWriteRequest req {};
-    static bool wrote = false;
-    auto writeCb = [](HdcWriteRequest *, int status) {
-        EXPECT_EQ(status, 0);
-        wrote = true;
-    };
-    HdcBuffer out = HdcBufInit(payload, strlen(payload));
-    ASSERT_EQ(HdcWrite(&req, &client, &out, 1, writeCb), 0); // 4th arg = buffer count
+    ConnectClient(&loop, addr, &client);
+    WriteToClient(&client, TCP_PAYLOAD);
 
     // wait until the read landed (server/client stay open while exchanging)
     int guard = DRIVE_GUARD;
-    while (got == 0 && guard-- > 0) {
+    while (tcpGot == 0 && guard-- > 0) {
         HdcRun(&loop, HDC_IO_RUN_ONCE);
     }
-    EXPECT_TRUE(connected);
-    EXPECT_TRUE(wrote);
-    ASSERT_EQ(got, static_cast<ssize_t>(strlen(payload)));
-    EXPECT_EQ(memcmp(rbuf, payload, strlen(payload)), 0);
+    EXPECT_TRUE(tcpAcceptedFired);
+    EXPECT_TRUE(tcpWrote);
+    ASSERT_EQ(tcpGot, static_cast<ssize_t>(strlen(TCP_PAYLOAD)));
+    EXPECT_EQ(memcmp(tcpRbuf, TCP_PAYLOAD, strlen(TCP_PAYLOAD)), 0);
     HdcClose(&client, nullptr);
     HdcClose(&server, nullptr);
-    HdcClose(&accepted, nullptr); // idempotent: skipped when rd callback closed it
+    HdcClose(&tcpAccepted, nullptr); // idempotent: skipped when rd callback closed it
     EXPECT_EQ(DriveUntilDrained(&loop), 0);
 }
 

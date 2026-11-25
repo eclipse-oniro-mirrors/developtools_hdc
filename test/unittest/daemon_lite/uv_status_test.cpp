@@ -161,8 +161,6 @@ HWTEST_F(HandleTest, Display_BusyState_001, TestSize.Level0)
     ASSERT_NO_FATAL_FAILURE(mLoopStatus->Display("displayTest", true));
 }
 
-
-
 // daemon_lite port note: Display_FreezeCount_001 / Display_NoFreeze_001 dropped —
 // the statistic reporter (HdcStatisticReporter) is trimmed from utils_lite.
 

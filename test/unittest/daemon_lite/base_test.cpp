@@ -14,6 +14,7 @@
  */
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 #include <fstream>
 
 #include "log.h"
@@ -57,7 +58,7 @@ HWTEST_F(BaseTest, FeatureSet_ReturnsNonEmpty, TestSize.Level0) {
 HWTEST_F(BaseTest, FeatureSet_ReturnsSameReferenceOnMultipleCalls, TestSize.Level0) {
     const Base::HdcFeatureSet& firstCall = Base::GetSupportFeature();
     const Base::HdcFeatureSet& secondCall = Base::GetSupportFeature();
-    
+
     EXPECT_EQ(&firstCall, &secondCall);
     EXPECT_EQ(&featureSet, &firstCall);
 }
@@ -72,7 +73,7 @@ HWTEST_F(BaseTest, FeatureSet_ContainsExpectedFeatures, TestSize.Level0) {
 // 验证不包含非预期的特性
 HWTEST_F(BaseTest, FeatureSet_DoesNotContainUnexpectedFeatures, TestSize.Level0) {
     EXPECT_FALSE(std::find(featureSet.begin(), featureSet.end(), "unknown") != featureSet.end());
-    
+
     EXPECT_EQ(featureSet.size(), 2);
 }
 
@@ -126,9 +127,9 @@ HWTEST_F(BaseTest, FeatureToStringTest_ElementsWithSpecialCharacters, TestSize.L
 HWTEST_F(BaseTest, StringToFeatureSet_NormalCase, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "feature1,feature2,feature3";
-    
+
     Base::StringToFeatureSet(input, features);
-    
+
     ASSERT_EQ(features.size(), 3);
     EXPECT_EQ(features[0], "feature1");
     EXPECT_EQ(features[1], "feature2");
@@ -139,9 +140,9 @@ HWTEST_F(BaseTest, StringToFeatureSet_NormalCase, TestSize.Level0) {
 HWTEST_F(BaseTest, StringToFeatureSet_SingleFeature, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "feature1";
-    
+
     Base::StringToFeatureSet(input, features);
-    
+
     ASSERT_EQ(features.size(), 1);
     EXPECT_EQ(features[0], "feature1");
 }
@@ -150,9 +151,9 @@ HWTEST_F(BaseTest, StringToFeatureSet_SingleFeature, TestSize.Level0) {
 HWTEST_F(BaseTest, StringToFeatureSet_EmptyString, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "";
-    
+
     Base::StringToFeatureSet(input, features);
-    
+
     EXPECT_TRUE(features.empty());
 }
 
@@ -160,9 +161,9 @@ HWTEST_F(BaseTest, StringToFeatureSet_EmptyString, TestSize.Level0) {
 HWTEST_F(BaseTest, StringToFeatureSet_WithEmptyElements, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "feature1,,feature2";
-    
+
     Base::StringToFeatureSet(input, features);
-    
+
     ASSERT_EQ(features.size(), 2);
     EXPECT_EQ(features[0], "feature1");
     EXPECT_EQ(features[1], "feature2");
@@ -172,9 +173,9 @@ HWTEST_F(BaseTest, StringToFeatureSet_WithEmptyElements, TestSize.Level0) {
 HWTEST_F(BaseTest, StringToFeatureSet_OnlyDelimiter, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = ",";
-    
+
     Base::StringToFeatureSet(input, features);
-    
+
     ASSERT_EQ(features.size(), 0);
 }
 
@@ -637,9 +638,6 @@ HWTEST_F(BaseTest, TestSplitCommandToArgsLongArgs, TestSize.Level0) {
     EXPECT_EQ(std::string(argv[4]), "./aaaa");
     EXPECT_EQ(std::string(argv[5]), "./bbbb");
 }
-
-
-
 
 HWTEST_F(BaseTest, TestSplitString, TestSize.Level0) {
     const string origString = "a,b,c";
@@ -1129,14 +1127,14 @@ HWTEST_F(BaseTest, TestSetIsServerFlag, TestSize.Level0) {
     Base::g_isServer = false;
     Base::SetIsServerFlag(true);
     EXPECT_TRUE(Base::g_isServer);
-    
+
     Base::SetIsServerFlag(false);
     EXPECT_FALSE(Base::g_isServer);
 }
 
 HWTEST_F(BaseTest, ListDirectoryFiles_EmptyDir, TestSize.Level0) {
     std::string emptyDir = "/tmp/test_empty_dir_" + std::to_string(getpid());
-    mkdir(emptyDir.c_str(), 0755);
+    mkdir(emptyDir.c_str(), S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH); // rwxr-xr-x
     std::vector<std::string> files = Base::ListDirectoryFiles(emptyDir);
     EXPECT_TRUE(files.empty());
     rmdir(emptyDir.c_str());

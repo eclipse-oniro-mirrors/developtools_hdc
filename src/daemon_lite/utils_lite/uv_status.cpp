@@ -52,6 +52,15 @@ void LoopStatus::StartReportTimer(void)
     mReportTimer.data = this;
     HdcTimerStart(&mReportTimer, ReportTimerProc, 0, 1 * MS_PER_SEC);
 }
+// 同步停掉并从 loop 摘除上报定时器：HdcClose 是异步路径（loop 下次轮转才摘除），
+// 而 loop 关闭前若 handles 非空 HdcLoopClose 会返回 -EBUSY——UT 全量跑批时
+// fixture 析构后 loop 不再轮转，定时器/async 句柄滞留导致每用例泄漏一对管道
+// （R7 实证：fds 每用例 +2，1024 打满后 HdcLoopInit 的 pipe() 失败 → SEGV）
+void LoopStatus::StopReportTimer(void)
+{
+    HdcTimerStop(&mReportTimer);
+    HdcHandleUninit(reinterpret_cast<HdcHandle *>(&mReportTimer));
+}
 LoopStatus::LoopStatus(HdcLoop *loop, const string &loopName) : mLoop(loop), mLoopName(loopName)
 {
     mBusyNow = false;
@@ -154,7 +163,7 @@ static void LoopMonitorWorker(void)
 void StartLoopMonitor(void)
 {
     static std::once_flag flag;
-    std::call_once(flag, [&]() {
+    std::call_once(flag, []() {
         std::thread t(LoopMonitorWorker);
         t.detach();
     });

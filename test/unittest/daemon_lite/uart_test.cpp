@@ -78,6 +78,21 @@ public:
         MockHdcUARTBase(HdcSessionBase &mockSessionBaseIn, MockBaseInterface &interfaceIn)
             : HdcUARTBase(mockSessionBaseIn, interfaceIn) {};
     } mockUARTBase;
+
+    // rebuild the wire buffer from `head` (+ zero payload up to the declared
+    // packet size when withPayload) and validate; returns the verdict. Shared
+    // by ValidateUartPacket's scenario steps.
+    RetErrCode ValidateChecksummed(std::vector<uint8_t> &buffer, const UartHead &head,
+        uint32_t &sessionId, uint32_t &packageIndex, size_t &pkgLenth, bool withPayload)
+    {
+        const uint8_t *bufPtr = reinterpret_cast<const uint8_t *>(&head);
+        buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
+        if (withPayload) {
+            buffer.resize(head.dataSize + sizeof(UartHead));
+        }
+        reinterpret_cast<UartHead *>(buffer.data())->UpdateCheckSum();
+        return mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth);
+    }
 #if HDC_HOST
     static constexpr bool serverOrDaemon = true;
 #else
@@ -143,7 +158,7 @@ bool HdcUARTBaseTest::MakeRndData(std::vector<uint8_t> &data, uint32_t sessionId
         data.resize(MaxTestBufSize);
     }
     const constexpr int mod = 100;
-    std::generate(data.begin(), data.end(), [&]() { return rnd() % mod; });
+    std::generate(data.begin(), data.end(), [this, mod]() { return rnd() % mod; });
     return MakeData(data, head);
 }
 
@@ -199,7 +214,7 @@ HWTEST_F(HdcUARTBaseTest, SendUARTRaw, TestSize.Level1)
  */
 HWTEST_F(HdcUARTBaseTest, ResetOldSession, TestSize.Level1)
 {
-    EXPECT_CALL(mockUARTBase, ResetOldSession).WillRepeatedly([&](uint32_t sessionId) {
+    EXPECT_CALL(mockUARTBase, ResetOldSession).WillRepeatedly([this](uint32_t sessionId) {
         mockUARTBase.HdcUARTBase::ResetOldSession(sessionId);
     });
     const uint32_t sessionId = 12345;
@@ -215,7 +230,7 @@ HWTEST_F(HdcUARTBaseTest, ResetOldSession, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, SendUartSoftReset, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, SendUartSoftReset)
-        .WillRepeatedly([&](HSession hUART, uint32_t sessionId) {
+        .WillRepeatedly([this](HSession hUART, uint32_t sessionId) {
             mockUARTBase.HdcUARTBase::SendUartSoftReset(hUART, sessionId);
         });
     HSession hSession = nullptr;
@@ -245,7 +260,8 @@ HWTEST_F(HdcUARTBaseTest, SendUARTBlock, TestSize.Level1)
         size_t sendOffset = 0;
         EXPECT_CALL(mockUARTBase, RequestSendPackage(_, Le(MAX_UART_SIZE_IOBUF), true))
             .Times(sendTimes)
-            .WillRepeatedly(Invoke([&](uint8_t *data, const size_t length, bool queue) {
+            .WillRepeatedly(Invoke([this, &i, &sendOffset, &sourceDataPoint](
+                uint8_t *data, const size_t length, bool queue) {
                 // must big thean head
                 ASSERT_GE(length, sizeof(UartHead));
 
@@ -313,7 +329,7 @@ HWTEST_F(HdcUARTBaseTest, UartSendToHdcStreamLessBuff, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, UartSendToHdcStreamBadMagic, TestSize.Level1)
 {
     std::vector<uint8_t> sourceData(testPackageSize.back());
-    std::generate(sourceData.begin(), sourceData.end(), [&]() { return rnd() % 100; });
+    std::generate(sourceData.begin(), sourceData.end(), [this]() { return rnd() % 100; });
     for (size_t i = 0; i < testPackageSize.size() and testPackageSize[i] >= sizeof(UartHead); i++) {
         EXPECT_CALL(mockUARTBase, ResponseUartTrans(_, _, PKG_OPTION_NAK)).Times(1);
         ASSERT_EQ(
@@ -487,9 +503,9 @@ HWTEST_F(HdcUARTBaseTest, UartToHdcProtocol, TestSize.Level1)
     HdcSession session;
     const int MaxTestBufSize = MAX_UART_SIZE_IOBUF * 2 + 2;
     std::vector<uint8_t> data(MaxTestBufSize);
-    std::generate(data.begin(), data.end(), [&]() { return rnd() % 100; });
+    std::generate(data.begin(), data.end(), [this]() { return rnd() % 100; });
     EXPECT_CALL(mockUARTBase, UartToHdcProtocol)
-        .WillRepeatedly([&](HdcStream *stream, uint8_t *data, int dataSize) {
+        .WillRepeatedly([this](HdcStream *stream, uint8_t *data, int dataSize) {
             return mockUARTBase.HdcUARTBase::UartToHdcProtocol(stream, data, dataSize);
         });
 
@@ -529,83 +545,53 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket, TestSize.Level1)
     UartHead testHead;
     testHead.flag[0] = PACKET_FLAG.at(0);
     testHead.flag[1] = PACKET_FLAG.at(1);
-    uint8_t *bufPtr = reinterpret_cast<uint8_t *>(&testHead);
     testHead.sessionId = sessionIdTest;
     testHead.dataSize = dataSizeTest;
     testHead.packageIndex = packageIndexTest;
-    UartHead *headPointer = nullptr;
-
     std::vector<uint8_t> buffer(MAX_UART_SIZE_IOBUF * 3);
 
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
     EXPECT_CALL(mockUARTBase, ProcessResponsePackage).Times(AnyNumber());
     EXPECT_CALL(mockUARTBase, ResponseUartTrans).Times(AnyNumber());
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    // head-only buffer: checksum ok, but no payload -> data-check branch skipped
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, false),
               RET_SUCCESS);
 
     testHead.flag[0] = PACKET_FLAG.at(0);
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, false),
               RET_SUCCESS);
 
     testHead.flag[1] = PACKET_FLAG.at(1);
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, false),
               RET_SUCCESS);
     EXPECT_EQ(sessionId, testHead.sessionId);
     EXPECT_EQ(pkgLenth, testHead.dataSize + sizeof(UartHead));
 
     testHead.dataSize = MAX_UART_SIZE_IOBUF * 2;
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    buffer.resize(testHead.dataSize + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, true),
               ERR_BUF_OVERFLOW);
 
     testHead.dataSize = MAX_UART_SIZE_IOBUF * 1;
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    buffer.resize(testHead.dataSize + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, true),
               ERR_BUF_OVERFLOW);
 
     testHead.dataSize = MAX_UART_SIZE_IOBUF / 2;
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    buffer.resize(testHead.dataSize + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, true),
               RET_SUCCESS);
     EXPECT_EQ(sessionId, testHead.sessionId);
     EXPECT_EQ(pkgLenth, testHead.dataSize + sizeof(UartHead));
 
+    // peer restart: old session must be reset
     testHead.option = PKG_OPTION_RESET;
     testHead.dataSize = MAX_UART_SIZE_IOBUF - sizeof(UartHead);
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    buffer.resize(testHead.dataSize + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
-
     EXPECT_CALL(mockUARTBase, ResetOldSession(sessionIdTest)).Times(1);
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, true),
               ERR_IO_SOFT_RESET);
 
+    // response package path
     testHead.option = PKG_OPTION_ACK;
     testHead.dataSize = MAX_UART_SIZE_IOBUF - sizeof(UartHead);
-    buffer.assign(bufPtr, bufPtr + sizeof(UartHead));
-    buffer.resize(testHead.dataSize + sizeof(UartHead));
-    headPointer = (UartHead *)buffer.data();
-    headPointer->UpdateCheckSum();
     EXPECT_CALL(mockUARTBase, ProcessResponsePackage).Times(1);
-    EXPECT_EQ(mockUARTBase.ValidateUartPacket(buffer, sessionId, packageIndex, pkgLenth),
+    EXPECT_EQ(ValidateChecksummed(buffer, testHead, sessionId, packageIndex, pkgLenth, true),
               RET_SUCCESS);
 }
 
@@ -834,7 +820,7 @@ HWTEST_F(HdcUARTBaseTest, StopSession, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
-        .WillRepeatedly([&](uint32_t sessionId, uint32_t packageIndex, UartProtocolOption option) {
+        .WillRepeatedly([this](uint32_t sessionId, uint32_t packageIndex, UartProtocolOption option) {
             return mockUARTBase.HdcUARTBase::ResponseUartTrans(sessionId, packageIndex, option);
         });
     const uint32_t sessionId = 12345;
@@ -1034,7 +1020,7 @@ HWTEST_F(HdcUARTBaseTest, HeadToDebugString, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_ZeroIndex, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
-        .WillRepeatedly([&](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
+        .WillRepeatedly([this](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
             return mockUARTBase.HdcUARTBase::ResponseUartTrans(sid, idx, opt);
         });
     EXPECT_CALL(mockUARTBase, RequestSendPackage(_, sizeof(UartHead), false));
@@ -1077,7 +1063,7 @@ HWTEST_F(HdcUARTBaseTest, SendUARTData_ExactMaxPayload, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, SendUartSoftReset_ZeroSessionId, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, SendUartSoftReset)
-        .WillRepeatedly([&](HSession h, uint32_t sid) {
+        .WillRepeatedly([this](HSession h, uint32_t sid) {
             mockUARTBase.HdcUARTBase::SendUartSoftReset(h, sid);
         });
     EXPECT_CALL(mockUARTBase, SendUartSoftReset(nullptr, 0)).Times(1);
@@ -1208,7 +1194,7 @@ HWTEST_F(HdcUARTBaseTest, UartToHdcProtocol_ZeroDataSize, TestSize.Level1)
     session.dataFd[STREAM_MAIN] = fds[0];
     session.dataFd[STREAM_WORK] = fds[1];
     EXPECT_CALL(mockUARTBase, UartToHdcProtocol)
-        .WillRepeatedly([&](HdcStream *s, uint8_t *d, int sz) {
+        .WillRepeatedly([this](HdcStream *s, uint8_t *d, int sz) {
             return mockUARTBase.HdcUARTBase::UartToHdcProtocol(s, d, sz);
         });
     EXPECT_EQ(mockUARTBase.UartToHdcProtocol(&stream, nullptr, 0), 0);
@@ -1320,7 +1306,7 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_PlainPackageResponseAck, TestSize.L
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionAck, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
-        .WillRepeatedly([&](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
+        .WillRepeatedly([this](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
             return mockUARTBase.HdcUARTBase::ResponseUartTrans(sid, idx, opt);
         });
     EXPECT_CALL(mockUARTBase, RequestSendPackage(_, sizeof(UartHead), false));
@@ -1331,7 +1317,7 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionAck, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionNak, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
-        .WillRepeatedly([&](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
+        .WillRepeatedly([this](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
             return mockUARTBase.HdcUARTBase::ResponseUartTrans(sid, idx, opt);
         });
     EXPECT_CALL(mockUARTBase, RequestSendPackage(_, sizeof(UartHead), false));
@@ -1342,7 +1328,7 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionNak, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionReset, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
-        .WillRepeatedly([&](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
+        .WillRepeatedly([this](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
             return mockUARTBase.HdcUARTBase::ResponseUartTrans(sid, idx, opt);
         });
     EXPECT_CALL(mockUARTBase, RequestSendPackage(_, sizeof(UartHead), false));
@@ -1353,7 +1339,7 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionReset, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionTail, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
-        .WillRepeatedly([&](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
+        .WillRepeatedly([this](uint32_t sid, uint32_t idx, UartProtocolOption opt) {
             return mockUARTBase.HdcUARTBase::ResponseUartTrans(sid, idx, opt);
         });
     EXPECT_CALL(mockUARTBase, RequestSendPackage(_, sizeof(UartHead), false));
@@ -1410,7 +1396,7 @@ HWTEST_F(HdcUARTBaseTest, StopSession_NullSession, TestSize.Level1)
 HWTEST_F(HdcUARTBaseTest, ClearUARTOutMap_EmptyNoCrash, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ClearUARTOutMap)
-        .WillRepeatedly([&](uint32_t sid) {
+        .WillRepeatedly([this](uint32_t sid) {
             mockUARTBase.HdcUARTBase::ClearUARTOutMap(sid);
         });
     mockUARTBase.ClearUARTOutMap(12345);

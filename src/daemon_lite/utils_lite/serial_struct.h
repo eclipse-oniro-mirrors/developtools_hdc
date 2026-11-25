@@ -20,7 +20,6 @@
 
 namespace Hdc {
 namespace SerialStruct {
-
 constexpr int fieldOne = 1;
 constexpr int fieldTwo = 2;
 constexpr int fieldThree = 3;
@@ -36,7 +35,7 @@ constexpr int field12 = 12;
 constexpr int field13 = 13;
 
 template<> struct Descriptor<Hdc::HdcTransferBase::TransferConfig> {
-    static auto type()
+    static auto Type()
     {
         return Message(Field<fieldOne, &Hdc::HdcTransferBase::TransferConfig::fileSize>("fileSize"),
                        Field<fieldTwo, &Hdc::HdcTransferBase::TransferConfig::atime>("atime"),
@@ -55,7 +54,7 @@ template<> struct Descriptor<Hdc::HdcTransferBase::TransferConfig> {
 };
 
 template<> struct Descriptor<Hdc::HdcTransferBase::FileMode> {
-    static auto type()
+    static auto Type()
     {
         return Message(Field<fieldOne, &Hdc::HdcTransferBase::FileMode::perm>("perm"),
                        Field<fieldTwo, &Hdc::HdcTransferBase::FileMode::uId>("uId"),
@@ -66,7 +65,7 @@ template<> struct Descriptor<Hdc::HdcTransferBase::FileMode> {
 };
 
 template<> struct Descriptor<Hdc::HdcTransferBase::TransferPayload> {
-    static auto type()
+    static auto Type()
     {
         return Message(Field<fieldOne, &Hdc::HdcTransferBase::TransferPayload::index>("index"),
                        Field<fieldTwo, &Hdc::HdcTransferBase::TransferPayload::compressType>("compressType"),
@@ -76,7 +75,7 @@ template<> struct Descriptor<Hdc::HdcTransferBase::TransferPayload> {
 };
 
 template<> struct Descriptor<Hdc::HdcSessionBase::SessionHandShake> {
-    static auto type()
+    static auto Type()
     {
         return Message(Field<fieldOne, &Hdc::HdcSessionBase::SessionHandShake::banner>("banner"),
                        Field<fieldTwo, &Hdc::HdcSessionBase::SessionHandShake::authType>("authType"),
@@ -88,7 +87,7 @@ template<> struct Descriptor<Hdc::HdcSessionBase::SessionHandShake> {
 };
 
 template<> struct Descriptor<Hdc::HdcSessionBase::PayloadProtect> {
-    static auto type()
+    static auto Type()
     {
         return Message(Field<fieldOne, &Hdc::HdcSessionBase::PayloadProtect::channelId>("channelId"),
                        Field<fieldTwo, &Hdc::HdcSessionBase::PayloadProtect::commandFlag>("commandFlag"),
@@ -98,7 +97,7 @@ template<> struct Descriptor<Hdc::HdcSessionBase::PayloadProtect> {
 };
 
 template<> struct Descriptor<Hdc::HdcSessionBase::HeartbeatMsg> {
-    static auto type()
+    static auto Type()
     {
         return Message(
             Field<fieldOne, &Hdc::HdcSessionBase::HeartbeatMsg::heartbeatCount>("heartbeatCount"),

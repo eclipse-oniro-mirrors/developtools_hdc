@@ -43,9 +43,9 @@ private:
     bool BeginFileOperations();
     bool HandleFileExistenceAndNewness();
     bool CheckLocalPathAndFilename();
-    bool CheckBlacklistPath(CtxFile *context);
-    bool containsBlacklistedSubstring(const std::string& input,
-        const std::unordered_set<std::string>& blacklistFiles);
+    bool CheckDenylistPath(CtxFile *context);
+    bool containsDenylistedSubstring(const std::string& input,
+        const std::unordered_set<std::string>& denylistFiles);
     bool ParseAndValidateOptions(uint8_t *payload, const int payloadSize);
     bool ValidateAndSetPaths(CtxFile *context, int argc, char **argv, int &srcArgvIndex);
     string PathSimplify(const string &path);

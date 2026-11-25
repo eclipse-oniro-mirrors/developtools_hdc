@@ -19,10 +19,9 @@
 #include <cinttypes>
 
 namespace Hdc {
-
 namespace Base {
     extern std::atomic<uint8_t> g_logLevel;
- 
+
     inline bool IsLoggable(uint8_t logLevel) noexcept
     {
         return logLevel <= g_logLevel.load(std::memory_order_relaxed);

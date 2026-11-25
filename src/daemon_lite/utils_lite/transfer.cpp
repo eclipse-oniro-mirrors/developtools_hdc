@@ -43,7 +43,7 @@ HdcTransferBase::~HdcTransferBase()
     if (ctxNow.isFdOpen) {
         WRITE_LOG(LOG_DEBUG, "~HdcTransferBase channelId:%u lastErrno:%u result:%d ioFinish:%d",
             taskInfo->channelId, ctxNow.lastErrno, ctxNow.openFd, ctxNow.ioFinish);
-        
+
         if (ctxNow.lastErrno != 0 || (ctxNow.openFd > 0 && !ctxNow.ioFinish)) {
             CloseCtxFd(&ctxNow);
         }
@@ -205,6 +205,14 @@ bool HdcTransferBase::InitTransferPayload(TransferPayload &payloadHead, uint64_t
 
 bool HdcTransferBase::SendIOPayload(CtxFile *context, uint64_t index, uint8_t *data, int dataSize)
 {
+    // dataSize<=0 has no payload to send, and sendBuf below would point
+    // payloadPrefixReserve bytes BEFORE the caller buffer (heap underflow when
+    // the serialized head is written). Reject early. Upstream L2 has the same
+    // pattern; found by the ported UT under ASan.
+    if (dataSize <= 0) {
+        WRITE_LOG(LOG_WARN, "SendIOPayload invalid dataSize:%d", dataSize);
+        return false;
+    }
     TransferPayload payloadHead;
     string head;
     int compressSize = 0;

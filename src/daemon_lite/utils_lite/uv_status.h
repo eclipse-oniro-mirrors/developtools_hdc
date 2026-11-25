@@ -26,7 +26,6 @@
 using std::string;
 
 namespace Hdc {
-
 #define NS_PER_MS 1000000
 #define MS_PER_SEC 1000
 #define LOOP_MONITOR_PERIOD (3 * MS_PER_SEC)
@@ -47,6 +46,7 @@ public:
     void UnUsedForUpdater(void) const {}
 public:
     void StartReportTimer(void);
+    void StopReportTimer(void);
     static void ReportTimerProc(HdcTimer *req);
 private:
     HdcLoop *mLoop;

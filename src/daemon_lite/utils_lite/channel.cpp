@@ -459,14 +459,14 @@ void HdcChannelBase::AllocCallback(HdcHandle *handle, size_t sizeWanted, HdcBuff
         return;
     }
     Base::ReallocBuf(&context->ioBuf, &context->bufSize, Base::GetMaxBufSize() * BUF_EXTEND_SIZE);
-    
+
     int availSize = context->bufSize - context->availTailIndex;
     if (availSize <= 0) {
         buf->base = nullptr;
         buf->len = 0;
         return;
     }
-    
+
     size_t wanted = std::min(sizeWanted, static_cast<size_t>(INT_MAX));
     buf->base = reinterpret_cast<char *>(context->ioBuf) + context->availTailIndex;
     buf->len = std::min(availSize, static_cast<int>(wanted));

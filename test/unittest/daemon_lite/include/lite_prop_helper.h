@@ -53,7 +53,7 @@ public:
     }
     bool Write(const std::string &content)
     {
-        ::mkdir(PROP_DIR, 0755);
+        ::mkdir(PROP_DIR, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH); // rwxr-xr-x
         std::ofstream of(PROP_FILE, std::ios::trunc);
         if (!of.is_open()) {
             return false;

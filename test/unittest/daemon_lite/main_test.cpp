@@ -47,6 +47,11 @@ namespace {
 // 探针 re-exec 的环境开关：正常批量跑不进入，仅 fork 出的子进程携带
 constexpr const char *PROBE_ENV = "LITE_UT_MAIN_PROBE";
 
+// 探针退出码契约：父进程经 waitpid/WEXITSTATUS 观测（RunProbe 返回值）
+constexpr int PROBE_EXIT_EXEC_FAIL = 97;  // execl 本身失败，探针用例没跑起来
+constexpr int PROBE_EXIT_PARSED = 7;      // -i 被正常解析，函数已返回（修复后契约）
+constexpr int PROBE_EXIT_PARSE_ERR = 8;   // 函数返回但解析失败（另一种回归形态）
+
 // fork + execl(/proc/self/exe)：子进程是全新单线程镜像，只跑 filter 命中的
 // 隐藏探针用例。不能在 fork 出的子进程里直接调用被测函数——产品路径的
 // exit(0) 会冲刷从多线程父进程复制来的 stdio 锁，waitpid 永久悬挂（实测）。
@@ -69,7 +74,7 @@ int RunProbe(const char *caseName)
         }
         std::string filter = std::string("--gtest_filter=") + caseName;
         execl("/proc/self/exe", "hdcd_lite_ut", filter.c_str(), nullptr);
-        _exit(97); // execl 失败
+        _exit(PROBE_EXIT_EXEC_FAIL); // execl 失败
     }
     int status = -1;
     if (waitpid(pid, &status, 0) != pid) {
@@ -103,8 +108,8 @@ HWTEST_F(HdcLiteMainProbeTest, ProbeUnknownOptionExitsInside, TestSize.Level0)
 }
 
 // -i 已进 getopt 串（patch 修复）：传 -i 必须走 'i' 分支正常返回，不再 exit(0)。
-// 退出码约定：7 = 函数已返回（修复后契约）；8 = 返回了但解析失败；0 = 旧缺陷
-// 路径（调用内部 exit(0)，根本到不了显式 _exit）——由外层 RunProbe 断言区分。
+// 退出码语义见 PROBE_EXIT_* 常量；0 = 旧缺陷路径（调用内部 exit(0)，根本到不了
+// 显式 _exit）——由外层 RunProbe 断言区分。
 HWTEST_F(HdcLiteMainProbeTest, ProbeUartFlagParsed_NoExitInside, TestSize.Level0)
 {
 #ifdef HDC_SUPPORT_UART
@@ -113,9 +118,9 @@ HWTEST_F(HdcLiteMainProbeTest, ProbeUartFlagParsed_NoExitInside, TestSize.Level0
     }
     const char *argv[] = { "hdcd", "-i" };
     if (!GetDaemonCommandlineOptions(2, argv)) {
-        _exit(8); // 返回了但解析失败：契约破坏（另一种回归形态）
+        _exit(PROBE_EXIT_PARSE_ERR); // 返回了但解析失败：契约破坏（另一种回归形态）
     }
-    _exit(7); // 函数已返回：-i 被正常解析
+    _exit(PROBE_EXIT_PARSED); // 函数已返回：-i 被正常解析
 #endif
 }
 
@@ -124,7 +129,8 @@ public:
     static void SetUpTestCase(void)
     {
         // UNIT_TEST 下 daemon_unity/daemon_app 会向 UT_TMP_PATH 落结果文件
-        ::mkdir("/tmp/hdc-ut", 0755);
+        // rwxr-xr-x：UT 结果目录只需 owner 可写
+        ::mkdir("/tmp/hdc-ut", S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
     }
     static void TearDownTestCase(void) {}
     void SetUp() {}
@@ -192,17 +198,18 @@ HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_LogLevel, TestSize.Level1)
 // 未知选项进程内 exit(0)：经 re-exec 探针观测（exit(0)=0 / 函数返回=1，见 RunProbe）
 HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_UnknownOptionExits, TestSize.Level1)
 {
-    ASSERT_EQ(RunProbe("HdcLiteMainProbeTest.ProbeUnknownOptionExitsInside"), 0)
-        << "unknown option must exit(0) inside the call";
+    ASSERT_EQ(RunProbe("HdcLiteMainProbeTest.ProbeUnknownOptionExitsInside"), 0) <<
+        "unknown option must exit(0) inside the call";
 }
 
 // 修复后契约：用法串广告的 -i 已进 getopt 串，传 -i 正常解析并返回（patch 修复
-// 前是 exit(0)，探针曾钉住该缺口）。退出码语义见 ProbeUartFlagParsed_NoExitInside。
+// 前是 exit(0)，探针曾钉住该缺口）。退出码语义见 PROBE_EXIT_* 常量。
 HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_UartFlagParsed_NoExit, TestSize.Level1)
 {
 #ifdef HDC_SUPPORT_UART
-    ASSERT_EQ(RunProbe("HdcLiteMainProbeTest.ProbeUartFlagParsed_NoExitInside"), 7)
-        << "-i must be parsed (function returns 7-path), not exit(0) as an unknown option";
+    ASSERT_EQ(RunProbe("HdcLiteMainProbeTest.ProbeUartFlagParsed_NoExitInside"),
+        PROBE_EXIT_PARSED) <<
+        "-i must be parsed (function returns 7-path), not exit(0) as an unknown option";
 #endif
 }
 

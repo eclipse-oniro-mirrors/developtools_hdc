@@ -43,8 +43,12 @@ void HdcFileDescriptorTest::SetUp()
 }
 void HdcFileDescriptorTest::TearDown()
 {
-    if (fds[0] >= 0) close(fds[0]);
-    if (fds[1] >= 0) close(fds[1]);
+    if (fds[0] >= 0) {
+        close(fds[0]);
+    }
+    if (fds[1] >= 0) {
+        close(fds[1]);
+    }
     HdcLoopClose(&loop);
 }
 

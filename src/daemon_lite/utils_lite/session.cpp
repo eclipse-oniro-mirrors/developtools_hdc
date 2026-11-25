@@ -403,6 +403,10 @@ uint32_t HdcSessionBase::GetSessionPseudoUid()
     return uid;
 }
 
+// Every session pins this many long-lived handles on loopMain once built:
+// pollHandle[STREAM_MAIN] + dataPipe[STREAM_MAIN].
+constexpr int HANDLES_PER_SESSION_LOOPMAIN = 2;
+
 // when client 0 to automatic generated，when daemon First place 1 followed by
 HSession HdcSessionBase::MallocSession(bool serverOrDaemon, const ConnType connType, void *classModule,
                                        uint32_t sessionId)
@@ -411,10 +415,10 @@ HSession HdcSessionBase::MallocSession(bool serverOrDaemon, const ConnType connT
     mallopt(M_DELAYED_FREE, M_DELAYED_FREE_DISABLE);
     mallopt(M_SET_THREAD_CACHE, M_THREAD_CACHE_DISABLE);
 #endif
-    // Every session registers two long-lived handles on loopMain (pollHandleMain and
-    // dataPipe[STREAM_MAIN]) before authentication. Reject the connection up front when
-    // the loop is full, so an unauthenticated peer cannot force a half-built session.
-    if (!HdcLoopHasCapacity(&loopMain, 2)) {
+    // Every session registers HANDLES_PER_SESSION_LOOPMAIN long-lived handles on
+    // loopMain before authentication. Reject the connection up front when the loop
+    // is full, so an unauthenticated peer cannot force a half-built session.
+    if (!HdcLoopHasCapacity(&loopMain, HANDLES_PER_SESSION_LOOPMAIN)) {
         WRITE_LOG(LOG_WARN, "MallocSession loopMain handle capacity exhausted, reject new session");
         return nullptr;
     }

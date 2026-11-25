@@ -17,24 +17,28 @@
 #include "common.h"
 
 // If these functions occupy too high a load, you can consider placing them in a thread for execution, and perform
-// subsequent processing in the callback directly after completion.
-// daemon_lite(mbedtls): HDC_HOST branches (keygen/sign/PEM-write host flows) were
-// removed in the OpenSSL -> mbedTLS round; the L2 src/common/auth.cpp owns those
-// paths. Only daemon-side verify/PSK-encrypt code remains here, see MBEDTLS_MIGRATION.md.
+// the callback directly after completion.
+// daemon_lite(crypto): OpenSSL -> mbedTLS -> OpenHiTLS. The HDC_HOST branches (keygen/
+// sign/PEM-write host flows) live in the L2 src/common/auth.cpp; daemon-side
+// verify/PSK-encrypt code remains here, see MBEDTLS_MIGRATION.md and
+// OPENHITLS_MIGRATION.md.
 namespace HdcAuth {
 const uint8_t RSA_TOKEN_SIZE = 20;  // SHA_DIGEST_LENGTH
 // in daemon out=RSAPublicKey*
 bool KeylistIncrement(list<void *> *listKey, uint8_t &authKeyIndex, void **out);
 void FreeKey(bool publicOrPrivate, list<void *> *listKey);
 
-// shared CTR-DRBG (ex OpenSSL RAND_priv_bytes / RNG callbacks), mbedtls types stay internal
-void *GetCtrDrbg();
-int RandomCb(void *ctx, unsigned char *out, size_t len);  // mbedtls f_rng compatible
+// shared default-entropy DRBG (ex OpenSSL RAND_priv_bytes / mbedtls CTR-DRBG);
+// the OpenHiTLS context stays internal to auth.cpp
 bool SecureRandom(unsigned char *out, size_t len);
+
+// Parse a host-side PEM SubjectPublicKeyInfo ("-----BEGIN PUBLIC KEY-----")
+// into an OpenHiTLS RSA public-key context. Caller frees via CRYPT_EAL_PkeyFreeCtx.
+bool ParsePemRsaPubkey(const string &pem, CRYPT_EAL_PkeyCtx *pubkey);
 
 int RsaPubkeyEncryptPsk(const unsigned char* in, int inLen, unsigned char* out, int outBufSize, const string& pubkey);
 
 // daemon
 bool AuthVerify(uint8_t *token, uint8_t *sig, int siglen);
 }
-#endif
+#endif // HDC_AUTH_H

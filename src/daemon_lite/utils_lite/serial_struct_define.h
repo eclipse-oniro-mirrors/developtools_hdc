@@ -19,6 +19,7 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <securec.h>
 #include <string>
 #include <tuple>
 #include <variant>
@@ -129,7 +130,7 @@ template<uint32_t flags = flags::no> struct FlagsType {
 
 template<class T> struct Descriptor {
     static_assert(sizeof(T) == 0, "You need to implement descriptor for your own types");
-    static void type()
+    static void Type()
     {
     }
 };
@@ -158,7 +159,7 @@ constexpr auto MapField(const std::string &fieldName)
 
 template<class T> const auto &MessageType()
 {
-    static const auto message = Descriptor<T>::type();
+    static const auto message = Descriptor<T>::Type();
     return message;
 }
 
@@ -236,7 +237,9 @@ template<class To, class From> To BitCast(From from)
     static_assert(std::is_trivially_copyable_v<To>, "");
     static_assert(std::is_trivially_copyable_v<From>, "");
     To to;
-    memcpy_s(&to, sizeof(To), &from, sizeof(from));
+    if (memcpy_s(&to, sizeof(To), &from, sizeof(from)) != EOK) {
+        return To{}; // unreachable: sizes are static_assert-equal, copy cannot fail
+    }
     return to;
 }
 
@@ -544,7 +547,7 @@ void WriteField(const T &value, const SerialDetail::FieldImpl<Tag, MemPtrT, MemP
 template<class T, class... Field>
 void WriteMessage(const T &value, const SerialDetail::MessageImpl<Field...> &message, Writer &out)
 {
-    message.Visit([&](const auto &field) { WriteField(value, field, out); });
+    message.Visit([&value, &out](const auto &field) { WriteField(value, field, out); });
 }
 
 template<uint32_t Flags, class ValueType, class It>
@@ -707,7 +710,9 @@ template<class T, class... Field> bool ReadMessage(T &value, const MessageImpl<F
         uint32_t tag;
         WireType wireType;
         ReadTagWireType(tagKey, tag, wireType);
-        message.Visit([&](const auto &field) { ReadField(value, tag, wireType, field, in); });
+        message.Visit([&value, &tag, &wireType, &in](const auto &field) {
+            ReadField(value, tag, wireType, field, in);
+        });
     }
     return true;
 }

@@ -110,7 +110,7 @@ void HdcDaemonTCP::AcceptClient(HdcStream *server, int /* status */)
     const uint16_t maxWaitTime = UV_DEFAULT_INTERVAL;
     // declared before the first goto Finish: jumps must not cross initialization
     constexpr int threadUpMaxLoops = 20000;
-    int threadUpLoops = 0;    
+    int threadUpLoops = 0;
     auto ctrl = daemon->BuildCtrlString(SP_START_SESSION, 0, nullptr, 0);
     HSession hSession = ptrConnect->MallocSession(false, CONN_TCP, thisClass);
     if (!hSession) {
@@ -145,7 +145,7 @@ void HdcDaemonTCP::AcceptClient(HdcStream *server, int /* status */)
             WRITE_LOG(LOG_FATAL, "session work thread not up after %d loops sessionId:%s", threadUpLoops,
                 Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
             goto Finish;
-        }        
+        }
     }
     Base::SendToPollFd(hSession->ctrlFd[STREAM_MAIN], ctrl.data(), ctrl.size());
     return;

@@ -280,7 +280,7 @@ HWTEST_F(HdcTransferTest, TestSendIOPayload, TestSize.Level0)
     HdcTransferBase::CtxFile context = {};
     uint64_t index = rand();
     uint8_t *payload = new uint8_t[MAX_SIZE_IOBUF_STABLE];
-    memset_s(payload, MAX_SIZE_IOBUF_STABLE, 1, MAX_SIZE_IOBUF_STABLE);
+    EXPECT_EQ(memset_s(payload, MAX_SIZE_IOBUF_STABLE, 1, MAX_SIZE_IOBUF_STABLE), EOK);
 
     bool result = mockHdcdTransfer->SendIOPayload(&context, index,
                                                     payload, -1);
@@ -381,7 +381,7 @@ HWTEST_F(HdcTransferTest, TestRecvIOPayload, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
     uint8_t *payload = new uint8_t[BUF_SIZE_TINY];
-    memset_s(payload, BUF_SIZE_TINY, 1, BUF_SIZE_TINY);
+    EXPECT_EQ(memset_s(payload, BUF_SIZE_TINY, 1, BUF_SIZE_TINY), EOK);
 
     bool result = mockHdcdTransfer->RecvIOPayload(&context, payload, -1);
     ASSERT_EQ(result, false);

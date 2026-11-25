@@ -295,7 +295,7 @@ bool HdcDaemon::ShowPermitDialog()
     if ((pid = fork()) == -1) {
         WRITE_LOG(LOG_FATAL, "fork failed %s", strerror(errno));
         close(fds[0]);  // pipe was already created: leaking 2 fds per failed
-        close(fds[1]);  // spawn exhausted the fd table on EAGAIN-prone boards        
+        close(fds[1]);  // spawn exhausted the fd table on EAGAIN-prone boards
         return false;
     }
     if (pid == 0) {
@@ -519,7 +519,7 @@ bool HdcDaemon::HandConnectValidationPubkey(HSession hSession, const uint32_t ch
         WRITE_LOG(LOG_FATAL, "get pubkey failed for %u", hSession->sessionId);
         return false;
     }
- 
+
     if (HdcValidation::CheckAuthPubKeyIsValid(pubkey)) {
         SendAuthMsg(handshake, channelId, hSession, pubkey);
     } else {
@@ -611,6 +611,32 @@ UserPermit HdcDaemon::ConfirmPubkeyWithUser(const string &hostname, const string
     return PostUIConfirm(hostname, pubkey);
 }
 
+// RSASSA-PSS / SHA-512 verify, any salt length accepted (ex
+// EVP_PKEY_CTX_set_rsa_padding(RSA_PKCS1_PSS_PADDING) +
+// set_rsa_pss_saltlen(RSA_PSS_SALTLEN_AUTO)). OpenHiTLS's
+// CRYPT_CTRL_SET_RSA_EMSA_PSS requires an explicit BSL_Param list —
+// val==NULL returns CRYPT_NULL_INPUT (rsa_ctrl.c RsaSetPss), which is
+// what silently kept PSS unset and failed every host auth. saltLen
+// AUTO(-3) makes the verify recover the salt length from the signature
+// (the Windows host signs with RSA_PSS_SALTLEN_DIGEST, src/common/auth.cpp).
+static bool SetRsaPssPadding(CRYPT_EAL_PkeyCtx *pubkey, const string &sessionIdMaskStr)
+{
+    int32_t pssMdId = CRYPT_MD_SHA512;
+    int32_t pssMgfId = CRYPT_MD_SHA512;  // MGF1 hash = signature hash (OpenSSL default)
+    int32_t pssSaltLen = CRYPT_RSA_SALTLEN_TYPE_AUTOLEN;
+    BSL_Param pssParam[] = {
+        {CRYPT_PARAM_RSA_MD_ID, BSL_PARAM_TYPE_INT32, &pssMdId, sizeof(pssMdId), 0},
+        {CRYPT_PARAM_RSA_MGF1_ID, BSL_PARAM_TYPE_INT32, &pssMgfId, sizeof(pssMgfId), 0},
+        {CRYPT_PARAM_RSA_SALTLEN, BSL_PARAM_TYPE_INT32, &pssSaltLen, sizeof(pssSaltLen), 0},
+        BSL_PARAM_END
+    };
+    if (CRYPT_EAL_PkeyCtrl(pubkey, CRYPT_CTRL_SET_RSA_EMSA_PSS, pssParam, 0) != 0) {
+        WRITE_LOG(LOG_FATAL, "set PSS padding failed for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    return true;
+}
+
 /*
  * tokenSignBase64 is Base64 encode of the signing from server
  * token is the source data same of server for signing
@@ -648,25 +674,7 @@ bool HdcDaemon::RsaSignVerify(HSession hSession, CRYPT_EAL_PkeyCtx *pubkey, cons
             WRITE_LOG(LOG_FATAL, "sha512 token failed for session %s", sessionIdMaskStr.c_str());
             return false;
         }
-        // RSASSA-PSS / SHA-512 verify, any salt length accepted (ex
-        // EVP_PKEY_CTX_set_rsa_padding(RSA_PKCS1_PSS_PADDING) +
-        // set_rsa_pss_saltlen(RSA_PSS_SALTLEN_AUTO)). OpenHiTLS's
-        // CRYPT_CTRL_SET_RSA_EMSA_PSS requires an explicit BSL_Param list —
-        // val==NULL returns CRYPT_NULL_INPUT (rsa_ctrl.c RsaSetPss), which is
-        // what silently kept PSS unset and failed every host auth. saltLen
-        // AUTO(-3) makes the verify recover the salt length from the signature
-        // (the Windows host signs with RSA_PSS_SALTLEN_DIGEST, src/common/auth.cpp).
-        int32_t pssMdId = CRYPT_MD_SHA512;
-        int32_t pssMgfId = CRYPT_MD_SHA512;  // MGF1 hash = signature hash (OpenSSL default)
-        int32_t pssSaltLen = CRYPT_RSA_SALTLEN_TYPE_AUTOLEN;
-        BSL_Param pssParam[] = {
-            {CRYPT_PARAM_RSA_MD_ID, BSL_PARAM_TYPE_INT32, &pssMdId, sizeof(pssMdId), 0},
-            {CRYPT_PARAM_RSA_MGF1_ID, BSL_PARAM_TYPE_INT32, &pssMgfId, sizeof(pssMgfId), 0},
-            {CRYPT_PARAM_RSA_SALTLEN, BSL_PARAM_TYPE_INT32, &pssSaltLen, sizeof(pssSaltLen), 0},
-            BSL_PARAM_END
-        };
-        if (CRYPT_EAL_PkeyCtrl(pubkey, CRYPT_CTRL_SET_RSA_EMSA_PSS, pssParam, 0) != 0) {
-            WRITE_LOG(LOG_FATAL, "set PSS padding failed for session %s", sessionIdMaskStr.c_str());
+        if (!SetRsaPssPadding(pubkey, sessionIdMaskStr)) {
             return false;
         }
         // ex EVP_PKEY_verify(ctx, sig, sigLen, digest, digestLen): tokenSha512 is
@@ -848,7 +856,7 @@ bool HdcDaemon::HandDaemonAuth(HSession hSession, const uint32_t channelId, Sess
     int connectValidationStatus = HdcValidation::GetConnectValidationParam();
     bool connectstatus = (connectValidationStatus == VALIDATION_HDC_DAEMON
         || connectValidationStatus == VALIDATION_HDC_HOST_AND_DAEMON);
- 
+
     if (!connectstatus && !authEnable && !ShouldSkipAuthBypassForEncrypt(hSession)) {
         WRITE_LOG(LOG_INFO, "not enable secure, allow access for %s",
             Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
@@ -1319,7 +1327,7 @@ void HdcDaemon::SendAuthOkMsg(SessionHandShake &handshake, uint32_t channelid,
         Base::TlvAppend(emgmsg, TAG_EMGMSG, msg);
         Base::TlvAppend(emgmsg, TAG_DEVNAME, hostname);
         Base::TlvAppend(emgmsg, TAG_DAEOMN_AUTHSTATUS, daemonAuthResult);
-        
+
         int connectValidationStatus = HdcValidation::GetConnectValidationParam();
         bool connectstatus = (connectValidationStatus == VALIDATION_HDC_DAEMON
             || connectValidationStatus == VALIDATION_HDC_HOST_AND_DAEMON);
