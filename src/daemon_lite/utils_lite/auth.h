@@ -28,8 +28,8 @@ const uint8_t RSA_TOKEN_SIZE = 20;  // SHA_DIGEST_LENGTH
 bool KeylistIncrement(list<void *> *listKey, uint8_t &authKeyIndex, void **out);
 void FreeKey(bool publicOrPrivate, list<void *> *listKey);
 
-// shared default-entropy DRBG (ex OpenSSL RAND_priv_bytes / mbedtls CTR-DRBG);
-// the OpenHiTLS context stays internal to auth.cpp
+// shared default-entropy DRBG wrapper — formerly OpenSSL RAND_priv_bytes and
+// mbedtls CTR-DRBG, now the OpenHiTLS context internal to auth.cpp
 bool SecureRandom(unsigned char *out, size_t len);
 
 // Parse a host-side PEM SubjectPublicKeyInfo ("-----BEGIN PUBLIC KEY-----")

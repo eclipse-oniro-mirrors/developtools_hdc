@@ -75,8 +75,11 @@ void PumpHandshake(UTClientSSL &client, UTServerSSL &server)
 {
     vector<uint8_t> flight;
     int round = 0;
+    // TLS1.3 PSK-only: 1-RTT, a few flights must converge; bound so a stuck
+    // handshake fails the assert instead of spinning forever
+    constexpr int maxHandshakeRounds = 10;
     while (!(client.IsHandshakeFinish() && server.IsHandshakeFinish())) {
-        ASSERT_LT(round++, 10) << "handshake did not converge";
+        ASSERT_LT(round++, maxHandshakeRounds) << "handshake did not converge";
         if (!client.IsHandshakeFinish()) {
             flight.clear();
             client.PerformHandshake(flight);
@@ -100,7 +103,8 @@ void PumpHandshake(UTClientSSL &client, UTServerSSL &server)
 void RoundtripAppData(HdcSSLBase &from, HdcSSLBase &to, const string &payload)
 {
     uint8_t buf[BUF_SIZE_DEFAULT16] = { 0 };
-    EXPECT_EQ(memcpy_s(buf, sizeof(buf), payload.data(), payload.size()), EOK);
+    errno_t rc = memcpy_s(buf, sizeof(buf), payload.data(), payload.size());
+    EXPECT_EQ(rc, EOK);
     int cipherLen = from.Encrypt(static_cast<int>(payload.size()), buf);
     ASSERT_GT(cipherLen, 0);
     int plainIdx = 0;

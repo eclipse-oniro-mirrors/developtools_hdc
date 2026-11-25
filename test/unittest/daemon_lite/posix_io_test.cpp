@@ -65,28 +65,28 @@ void ConnectClient(HdcLoop *loop, const sockaddr_in &addr, HdcTcp *client)
 }
 
 // ---- TCP loopback shared state: the capture-less callbacks need statics ----
-char TCP_PAYLOAD[] = "hdc-lite-tcp"; // non-const: HdcBufInit takes char*
-char tcpRbuf[64];
-ssize_t tcpGot;
-bool tcpAcceptedFired;
-bool tcpWrote;
-HdcTcp tcpAccepted;
+char g_tcpPayload[] = "hdc-lite-tcp"; // non-const: HdcBufInit takes char*
+char g_tcpRbuf[64];
+ssize_t g_tcpGot;
+bool g_tcpAcceptedFired;
+bool g_tcpWrote;
+HdcTcp g_tcpAccepted;
 
-// connection callback: accept the peer and start reading into tcpRbuf
+// connection callback: accept the peer and start reading into g_tcpRbuf
 void TcpConnCb(HdcStream *srv, int status)
 {
     EXPECT_EQ(status, 0);
-    EXPECT_EQ(HdcAccept(srv, &tcpAccepted), 0);
-    tcpAcceptedFired = true;
+    EXPECT_EQ(HdcAccept(srv, &g_tcpAccepted), 0);
+    g_tcpAcceptedFired = true;
     auto alloc = [](HdcHandle *, size_t, HdcBuffer *b) {
-        b->base = tcpRbuf;
-        b->len = sizeof(tcpRbuf);
+        b->base = g_tcpRbuf;
+        b->len = sizeof(g_tcpRbuf);
     };
     auto rd = [](HdcStream *s, ssize_t nread, const HdcBuffer *) {
-        tcpGot = nread;
+        g_tcpGot = nread;
         HdcClose(s, nullptr);
     };
-    EXPECT_EQ(HdcReadStart(&tcpAccepted, alloc, rd), 0);
+    EXPECT_EQ(HdcReadStart(&g_tcpAccepted, alloc, rd), 0);
 }
 
 // queue one payload write through `client` (the loop completes it async)
@@ -95,7 +95,7 @@ void WriteToClient(HdcTcp *client, char *payload)
     static HdcWriteRequest req {}; // the loop holds it until the write completes
     auto writeCb = [](HdcWriteRequest *, int status) {
         EXPECT_EQ(status, 0);
-        tcpWrote = true;
+        g_tcpWrote = true;
     };
     HdcBuffer out = HdcBufInit(payload, strlen(payload));
     ASSERT_EQ(HdcWrite(&req, client, &out, 1, writeCb), 0); // 4th arg = buffer count
@@ -234,33 +234,33 @@ HWTEST_F(HdcLitePosixIOTest, Async_CrossThreadWakeAndStop, TestSize.Level1)
 
 HWTEST_F(HdcLitePosixIOTest, Tcp_LoopbackAcceptWriteRead, TestSize.Level1)
 {
-    tcpGot = 0;
-    tcpAcceptedFired = false;
-    tcpWrote = false;
+    g_tcpGot = 0;
+    g_tcpAcceptedFired = false;
+    g_tcpWrote = false;
 
     HdcTcp server {};
     sockaddr_in addr {};
-    BindLoopbackServer(&loop, &server, &tcpAccepted, addr);
+    BindLoopbackServer(&loop, &server, &g_tcpAccepted, addr);
     ASSERT_EQ(HdcListen(&server, 1, TcpConnCb), 0);
 
     // client side: raw connect (this layer owns only accepted/server fds), then
     // attach + write through the loop
     HdcTcp client {};
     ConnectClient(&loop, addr, &client);
-    WriteToClient(&client, TCP_PAYLOAD);
+    WriteToClient(&client, g_tcpPayload);
 
     // wait until the read landed (server/client stay open while exchanging)
     int guard = DRIVE_GUARD;
-    while (tcpGot == 0 && guard-- > 0) {
+    while (g_tcpGot == 0 && guard-- > 0) {
         HdcRun(&loop, HDC_IO_RUN_ONCE);
     }
-    EXPECT_TRUE(tcpAcceptedFired);
-    EXPECT_TRUE(tcpWrote);
-    ASSERT_EQ(tcpGot, static_cast<ssize_t>(strlen(TCP_PAYLOAD)));
-    EXPECT_EQ(memcmp(tcpRbuf, TCP_PAYLOAD, strlen(TCP_PAYLOAD)), 0);
+    EXPECT_TRUE(g_tcpAcceptedFired);
+    EXPECT_TRUE(g_tcpWrote);
+    ASSERT_EQ(g_tcpGot, static_cast<ssize_t>(strlen(g_tcpPayload)));
+    EXPECT_EQ(memcmp(g_tcpRbuf, g_tcpPayload, strlen(g_tcpPayload)), 0);
     HdcClose(&client, nullptr);
     HdcClose(&server, nullptr);
-    HdcClose(&tcpAccepted, nullptr); // idempotent: skipped when rd callback closed it
+    HdcClose(&g_tcpAccepted, nullptr); // idempotent: skipped when rd callback closed it
     EXPECT_EQ(DriveUntilDrained(&loop), 0);
 }
 

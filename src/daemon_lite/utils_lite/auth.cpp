@@ -84,6 +84,8 @@ constexpr int LEGACY_PUBKEY_MODULUS_SIZE = 256;
 // (e=65537 etc.), at most 4 bytes in the DER INTEGER.
 constexpr uint32_t MAX_RSA_MODULUS_SIZE = 512;   // 4096-bit
 constexpr uint32_t MAX_RSA_EXPONENT_SIZE = 4;
+// OAEP ctrl 的 BSL_Param 实参数：MD_ID + MGF1_ID，数组多留一格放 BSL_PARAM_END
+constexpr size_t OAEP_PARAM_COUNT = 2;
 
 bool RSAPublicKey2RSA(const uint8_t *keyBuf, CRYPT_EAL_PkeyCtx **outCtx)
 {
@@ -292,23 +294,31 @@ static bool DecodePemBody(const string &pem, vector<uint8_t> &der)
 // prints trace the raw wire shape when a hostile/legacy key fails to parse.
 static bool DerReadTagLen(const vector<uint8_t> &der, size_t &pos, uint8_t expectTag, size_t &outLen)
 {
-    if (pos + 2 > der.size() || der[pos] != expectTag) {
+    // X.690 short-form TLV header is fixed: one tag byte + one length byte;
+    // long-form continuation length bytes are validated after decoding `b`
+    constexpr size_t minTlvHeaderLen = 2;
+    if (pos + minTlvHeaderLen > der.size() || der[pos] != expectTag) {
         printf("  [walkdbg] TAGFAIL pos=%zu byte=%02x expect=%02x size=%zu\n",
             pos, der[pos], expectTag, der.size());
         return false;
     }
     pos++;
     uint8_t b = der[pos++];
-    if ((b & 0x80) == 0) {
+    // long-form flag / remaining length-byte count of the first length octet
+    constexpr uint8_t derLongFormFlag = 0x80;
+    constexpr uint8_t derLenCountMask = 0x7F;
+    if ((b & derLongFormFlag) == 0) {
         outLen = b;
     } else {
-        size_t numLenBytes = b & 0x7F;
+        size_t numLenBytes = b & derLenCountMask;
         if (numLenBytes == 0 || numLenBytes > sizeof(size_t) || pos + numLenBytes > der.size()) {
             return false;
         }
         outLen = 0;
         for (size_t i = 0; i < numLenBytes; i++) {
-            outLen = (outLen << 8) | der[pos++];
+            // 大端逐字节装配：每字节左移一个完整字节宽
+            constexpr size_t bitsPerByte = 8;
+            outLen = (outLen << bitsPerByte) | der[pos++];
         }
     }
     bool ok = outLen <= der.size() - pos;
@@ -421,7 +431,6 @@ bool ParsePemRsaPubkey(const string &pem, CRYPT_EAL_PkeyCtx *pubkey)
 // —— mbedtls 时代的 nullptr 用法在其上报 CRYPT_NULL_INPUT(R3 迁移漏项,2026-11-24 实测)。
 static int32_t SetOaepSha1Padding(CRYPT_EAL_PkeyCtx *key)
 {
-    constexpr size_t OAEP_PARAM_COUNT = 2; // MD_ID + MGF1_ID，数组多留一格放终止符
     int32_t mdId = CRYPT_MD_SHA1;
     int32_t mgfId = CRYPT_MD_SHA1;
     BSL_Param params[OAEP_PARAM_COUNT + 1];

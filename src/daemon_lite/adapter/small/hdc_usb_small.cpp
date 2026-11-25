@@ -159,6 +159,51 @@ void HdcDaemonUSB::FillUsbV2Head(UsbFunctionfsDescV2 &descUsbFfs)
     descUsbFfs.osPropValues = g_osPropValues;
 }
 
+// open ep0 and, until the FFS descriptors are accepted, (re)send them + the
+// strings/values blob, then publish the usb-ffs-ready properties. Idempotent
+// when controlEp is already open (only the bulk endpoints remain to set up).
+bool HdcDaemonUSB::InitControlEp(const struct UsbFunctionfsDescV2 &descUsbFfs)
+{
+    if (controlEp > 0) {
+        return true;
+    }
+    // After the control port sends the instruction, the device is initialized by the device to the HOST host,
+    // which can be found for USB devices. Do not send initialization to the EP0 control port, the USB
+    // device will not be initialized by Host
+    WRITE_LOG(LOG_INFO, "Begin send to control(EP0) for usb descriptor init");
+    string ep0Path = basePath + "/ep0";
+    if ((controlEp = open(ep0Path.c_str(), O_RDWR)) < 0) {
+        WRITE_LOG(LOG_WARN, "%s: cannot open control endpoint: errno=%d", ep0Path.c_str(), errno);
+        return false;
+    }
+    if (!descSent) {
+        if (write(controlEp, &descUsbFfs, sizeof(descUsbFfs)) < 0) {
+            WRITE_LOG(LOG_WARN, "%s: write ffs configs failed: errno=%d", ep0Path.c_str(), errno);
+            // The instance is already FFS_ACTIVE (e.g. this daemon was
+            // (re)started against a consumed instance, or an earlier
+            // pass sent the descriptors before a session drop): the
+            // writes are rejected forever. Treat the descriptors as
+            // consumed and go straight for the endpoints instead of
+            // failing the watchdog retry loop permanently.
+            if (errno == EINVAL || errno == EBUSY) {
+                descSent = true;
+            } else {
+                return false;
+            }
+        } else if (write(controlEp, &USB_FFS_VALUE, sizeof(USB_FFS_VALUE)) < 0) {
+            WRITE_LOG(LOG_WARN, "%s: write USB_FFS_VALUE failed: errno=%d", ep0Path.c_str(), errno);
+            return false;
+        }
+    }
+    descSent = true;
+    // active usbrc，Send USB initialization signal
+    Adapter::PropertySet("sys.usb.ffs.ready.hdc", "0");
+    Adapter::PropertySet("sys.usb.ffs.ready", "1");
+    Adapter::PropertySet("sys.usb.ffs.ready.hdc", "1");
+    WRITE_LOG(LOG_DEBUG, "ConnectEPPoint ctrl init finish, set usb-ffs ready");
+    return true;
+}
+
 // DAEMON end USB module USB-FFS EP port connection
 int HdcDaemonUSB::ConnectEPPoint(HUSB hUSB)
 {
@@ -168,41 +213,8 @@ int HdcDaemonUSB::ConnectEPPoint(HUSB hUSB)
     // linear init sequence with error exits; do-while(false) instead of a
     // never-iterating while(true) whose trailing break is unconditional (G.OTH.01)
     do {
-        if (controlEp <= 0) {
-            // After the control port sends the instruction, the device is initialized by the device to the HOST host,
-            // which can be found for USB devices. Do not send initialization to the EP0 control port, the USB
-            // device will not be initialized by Host
-            WRITE_LOG(LOG_INFO, "Begin send to control(EP0) for usb descriptor init");
-            string ep0Path = basePath + "/ep0";
-            if ((controlEp = open(ep0Path.c_str(), O_RDWR)) < 0) {
-                WRITE_LOG(LOG_WARN, "%s: cannot open control endpoint: errno=%d", ep0Path.c_str(), errno);
-                break;
-            }
-            if (!descSent) {
-                if (write(controlEp, &descUsbFfs, sizeof(descUsbFfs)) < 0) {
-                    WRITE_LOG(LOG_WARN, "%s: write ffs configs failed: errno=%d", ep0Path.c_str(), errno);
-                    // The instance is already FFS_ACTIVE (e.g. this daemon was
-                    // (re)started against a consumed instance, or an earlier
-                    // pass sent the descriptors before a session drop): the
-                    // writes are rejected forever. Treat the descriptors as
-                    // consumed and go straight for the endpoints instead of
-                    // failing the watchdog retry loop permanently.
-                    if (errno == EINVAL || errno == EBUSY) {
-                        descSent = true;
-                    } else {
-                        break;
-                    }
-                } else if (write(controlEp, &USB_FFS_VALUE, sizeof(USB_FFS_VALUE)) < 0) {
-                    WRITE_LOG(LOG_WARN, "%s: write USB_FFS_VALUE failed: errno=%d", ep0Path.c_str(), errno);
-                    break;
-                }
-            }
-            descSent = true;
-            // active usbrc，Send USB initialization signal
-            Adapter::PropertySet("sys.usb.ffs.ready.hdc", "0");
-            Adapter::PropertySet("sys.usb.ffs.ready", "1");
-            Adapter::PropertySet("sys.usb.ffs.ready.hdc", "1");
-            WRITE_LOG(LOG_DEBUG, "ConnectEPPoint ctrl init finish, set usb-ffs ready");
+        if (!InitControlEp(descUsbFfs)) {
+            break;
         }
         string outPath = basePath + "/ep1";
         if ((hUSB->bulkOut = open(outPath.c_str(), O_RDWR)) < 0) {
@@ -237,7 +249,7 @@ void HdcDaemonUSB::CloseEndpoint(HUSB hUSB, bool closeCtrlEp)
     if (!hUSB->isBulkOutClosing) {
         Base::CloseFd(hUSB->bulkOut);
     }
-    
+
     if (controlEp > 0 && closeCtrlEp) {
         Base::CloseFd(controlEp);
         controlEp = 0;
@@ -476,7 +488,7 @@ HSession HdcDaemonUSB::PrepareNewSession(uint32_t sessionId)
             daemon->FreeSession(hChildSession->sessionId);
             currentSessionId = 0;
             return nullptr;
-        }        
+        }
     }
 
     HSessionInfo hSessionInfo = new(std::nothrow) HdcSessionInfo();
