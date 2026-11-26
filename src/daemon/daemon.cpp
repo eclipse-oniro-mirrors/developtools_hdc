@@ -357,15 +357,20 @@ bool HdcDaemon::ShowPermitDialog()
         WRITE_LOG(LOG_FATAL, "pipe failed %s", strerror(errno));
         return false;
     }
-
+#ifdef HDC_HILOG
+    fdsan_exchange_owner_tag(fds[0], 0, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
+    fdsan_exchange_owner_tag(fds[1], 0, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
+#endif
     if ((pid = fork()) == -1) {
         WRITE_LOG(LOG_FATAL, "fork failed %s", strerror(errno));
+        Base::CloseFd(fds[0]);
+        Base::CloseFd(fds[1]);
         return false;
     }
     if (pid == 0) {
         Base::DeInitProcess();
         // close the child read channel
-        close(fds[0]);
+        Base::CloseFd(fds[0]);
         // redirect the child write channel
         dup2(fds[1], STDOUT_FILENO);
         dup2(fds[1], STDERR_FILENO);
@@ -380,12 +385,12 @@ bool HdcDaemon::ShowPermitDialog()
             _exit(0);
         }
     } else {
-            Base::CloseFd(fds[1]);
-            waitpid(pid, nullptr, 0);
-            char buf[1024] = { 0 };
-            int nbytes = read(fds[0], buf, sizeof(buf) - 1);
-            WRITE_LOG(LOG_FATAL, "user_permit put %d bytes: %s", nbytes, buf);
-            close(fds[0]);
+        Base::CloseFd(fds[1]);
+        waitpid(pid, nullptr, 0);
+        char buf[1024] = { 0 };
+        int nbytes = read(fds[0], buf, sizeof(buf) - 1);
+        WRITE_LOG(LOG_FATAL, "user_permit put %d bytes: %s", nbytes, buf);
+        Base::CloseFd(fds[0]);
     }
 
     return true;

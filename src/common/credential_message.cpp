@@ -397,18 +397,20 @@ ssize_t GetCredential(const std::string &messageStr, char data[], ssize_t size)
         WRITE_LOG(LOG_FATAL, "Failed to create socket.");
         return -1;
     }
-
+#ifdef HDC_HILOG
+    fdsan_exchange_owner_tag(sockfd, 0, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
+#endif
     if (!SendMessageByUnixSocket(sockfd, messageStr)) {
-        close(sockfd);
+        Base::CloseFd(sockfd);
         return -1;
     }
 
     ssize_t count = RecvMessageByUnixSocket(sockfd, data, size);
     if (count < 0) {
-        close(sockfd);
+        Base::CloseFd(sockfd);
         return -1;
     }
     
-    close(sockfd);
+    Base::CloseFd(sockfd);
     return count;
 }

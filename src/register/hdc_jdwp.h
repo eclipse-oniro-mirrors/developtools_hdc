@@ -57,7 +57,9 @@ private:
     bool SendBuf(const uint8_t *buf, const int bufLen);
     bool Connect2Jdwp();
     bool Send2Jdwp();
+    bool HandleJdwpMessage(int rfd);
     void ReadFromJdwp();
+    static void CloseFd(int fd);
 
     static void ParameterChanged(const char *key, const char *value, void *context);
 
