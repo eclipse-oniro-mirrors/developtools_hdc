@@ -205,11 +205,17 @@ bool HdcTransferBase::InitTransferPayload(TransferPayload &payloadHead, uint64_t
 
 bool HdcTransferBase::SendIOPayload(CtxFile *context, uint64_t index, uint8_t *data, int dataSize)
 {
-    // dataSize<=0 has no payload to send, and sendBuf below would point
-    // payloadPrefixReserve bytes BEFORE the caller buffer (heap underflow when
-    // the serialized head is written). Reject early. Upstream L2 has the same
-    // pattern; found by the ported UT under ASan.
-    if (dataSize <= 0) {
+    // dataSize==0 is the EOF marker frame and MUST go out: the master read hit
+    // EOF, and the EMPTY data packet emitted here is the slave's completion
+    // signal (slave write callback fires with result==0 -> closeNotify ->
+    // FINISH handshake -> client prints the summary). Swallowing it deadlocks
+    // the whole transfer. On-board repro 2026-11-26: frecv /sys/power/state
+    // (fstat reports PAGE_SIZE=4096, read returns 11 bytes then EOF) hung
+    // forever, the last daemon log being "invalid dataSize:0". Only negative
+    // sizes are invalid. (The read path's sendBuf = data - reserve is the
+    // circle-buffer base, in-bounds; the ASan finding came from a UT calling
+    // this with a raw unreserved buffer.)
+    if (dataSize < 0) {
         WRITE_LOG(LOG_WARN, "SendIOPayload invalid dataSize:%d", dataSize);
         return false;
     }
