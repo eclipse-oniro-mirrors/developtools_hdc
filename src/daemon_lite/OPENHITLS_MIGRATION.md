@@ -194,6 +194,6 @@ Windows host（hdc `Ver: 3.2.0g`）↔ hispark_taurus 小型系统（hdcd，secu
 - 命令：`./build.sh --product-name ipcamera_hispark_taurus_linux --gn-args linux_kernel_version=linux-5.10`（全量镜像，无 --build-target）
 - 结果：**成功**，`rootfs_ext4.img` 产出
 - 落位核验：`rootfs/bin/hdcd`（stripped 1.03MB）✓、`rootfs/etc/hdc_lite/param.cfg` ✓（hdcd_lite_param copy 目标生效）
-- 依赖核验：`hdcd` NEEDED 仅 libsec_shared.so/libc++.so/libc.so——**无 mbedtls、无 openhitls 动态库**（三库静态链接进 daemon）
+- 依赖核验：`hdcd` NEEDED 仅 libsec_shared.so、libc.so 与 C++ 标准库动态库（共 3 个 .so，含 LLVM 系 C++ 运行库）——**无 mbedtls、无 openhitls 动态库**（三库静态链接进 daemon）
 - 镜像内 `usr/lib/libmbedtls.so` 来自 **init 部件 udid 模块**（base/startup/init，部件自身既有依赖，与 hdc 无关）——mbedtls 在 hdc 组件范围已 100% 剔除
 - small 分支迭代过程共 11 轮构建修正（平台分支/GN 结构/守卫/config 传播顺序/工具链/noasm 组合/pki 依赖/C 运行库 include），全部记录在案
