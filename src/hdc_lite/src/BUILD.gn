@@ -1,0 +1,136 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/lite/config/component/lite_component.gni")
+
+# hdc lite 编译开关（开关配置化，默认全部关闭，产品按需打开）：
+#   hdc_lite_feature_at      AT 调测命令模块（COM 口 AT 通道，mini/L0 设备）
+# 关闭时本组件编译为空，不占 ROM/RAM；标准 hdc（developtools/hdc 组件）只在
+# 标准系统产品中编译，二者互不影响，可分别独立编译：
+#   hb build -T //developtools/hdc/src/hdc_lite/src:hdc_lite   # 只编译 AT 模块
+declare_args() {
+  hdc_lite_feature_at = false
+
+  # 通信方式（编译期选择，运行期不再变更）：
+  #   uart = 板级串口通道（当前唯一实现）
+  #   tcp  = 预留，网络通道尚未实现，选择后构建直接报错
+  hdc_lite_feature_transport = "uart"
+
+  # 厂商 UART 参数覆盖（不同厂商/板型 UART 口配置差异），0 = 跟随 at_cfg.h
+  # 默认值；校验位取值对齐 AtUartParity：1 = odd，2 = even。port 为 0 的
+  # 板型请直接修改 at_cfg.h（GN 侧 0 表示"不覆盖"）。
+  hdc_lite_feature_uart_port = 0
+  hdc_lite_feature_uart_baud = 0
+  hdc_lite_feature_uart_data_bits = 0
+  hdc_lite_feature_uart_stop_bits = 0
+  hdc_lite_feature_uart_parity = 0
+}
+
+# 通信方式字符串 → at_cfg.h 中的整型编号（AT_CFG_TRANSPORT_UART / _TCP）。
+if (hdc_lite_feature_transport == "uart") {
+  hdc_lite_transport_id = 1
+} else if (hdc_lite_feature_transport == "tcp") {
+  hdc_lite_transport_id = 2
+} else {
+  hdc_lite_transport_id = 0
+}
+assert(hdc_lite_transport_id != 0,
+       "hdc_lite_feature_transport 取值非法，仅支持 \"uart\"")
+assert(hdc_lite_transport_id != 2,
+       "hdc_lite_feature_transport=\"tcp\" 为预留通道，实现前请使用 \"uart\"")
+
+config("hdc_lite_at_config") {
+  include_dirs = [ "//developtools/hdc/src/hdc_lite/include" ]
+  defines = []
+  if (hdc_lite_feature_uart_port != 0) {
+    defines += [ "AT_CFG_UART_PORT=$hdc_lite_feature_uart_port" ]
+  }
+  if (hdc_lite_feature_uart_baud != 0) {
+    defines += [ "AT_CFG_UART_BAUD=$hdc_lite_feature_uart_baud" ]
+  }
+  if (hdc_lite_feature_uart_data_bits != 0) {
+    defines += [ "AT_CFG_UART_DATA_BITS=$hdc_lite_feature_uart_data_bits" ]
+  }
+  if (hdc_lite_feature_uart_stop_bits != 0) {
+    defines += [ "AT_CFG_UART_STOP_BITS=$hdc_lite_feature_uart_stop_bits" ]
+  }
+  if (hdc_lite_feature_uart_parity != 0) {
+    defines += [ "AT_CFG_UART_PARITY=$hdc_lite_feature_uart_parity" ]
+  }
+  defines += [ "AT_CFG_TRANSPORT=$hdc_lite_transport_id" ]
+  if (ohos_kernel_type == "liteos_m") {
+    defines += [ "AT_CFG_TARGET_LITEOS_M=1" ]
+  }
+}
+
+# 参与编译的源文件集合：特性打开时为目标源文件，关闭时仅为占位文件。
+# 这样静态库在两种状态下都会生成，避免增量构建残留旧库被误链接。
+_at_sources = []
+if (hdc_lite_feature_at) {
+  # 平台无关层：解析、注册分发、命令实现、串口通道，加厂商扩展命令。
+  _at_sources = [
+    "at_parse.c",
+    "at_dispatch.c",
+    "at_cmd.c",
+    "at_uart.c",
+    "at_log.c",
+    "//developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c",
+  ]
+  if (ohos_kernel_type == "liteos_m") {
+    _at_sources += [
+      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_port_hi3863.c",
+      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_debug_hi3863.c",
+      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_sdk_at_hi3863.c",
+    ]
+  } else {
+    _at_sources += [ "at_port_posix.c" ]
+  }
+} else {
+  _at_sources = [ "at_stub.c" ]
+}
+
+if (ohos_kernel_type == "liteos_m") {
+  # liteos_m 无独立可执行程序：编译为静态库，由 hm_build.sh 收集并链接进
+  # SDK 镜像，SYS_RUN(AtTaskEntry) 在开机时启动 AT 任务。
+  static_library("at_core") {
+    sources = _at_sources
+    public_configs = [ ":hdc_lite_at_config" ]
+    include_dirs = [
+      "//base/iothardware/peripheral/interfaces/inner_api",
+      "//device/soc/hisilicon/ws63v100/sdk/middleware/utils/dfx/dfx_reboot/reboot/shared",
+    ]
+    deps = [
+      "//base/iothardware/peripheral:iothardware",
+      "//base/hiviewdfx/hilog_lite/frameworks/mini:hilog_lite",
+    ]
+    cflags = [ "-Wall" ]
+  }
+} else if (hdc_lite_feature_at) {
+  # 主机/POSIX 构建：termios 串口 + 模拟数据，供测试验证。
+  executable("at_core") {
+    sources = _at_sources
+    public_configs = [ ":hdc_lite_at_config" ]
+    cflags = [ "-Wall" ]
+    ldflags = [ "-lpthread" ]
+  }
+} else {
+  # 主机侧关闭特性时不生成可执行程序，显式标记变量已使用以通过 GN 检查。
+  not_needed([ "_at_sources" ])
+}
+
+lite_component("hdc_lite") {
+  features = []
+  if (hdc_lite_feature_at) {
+    features = [ ":at_core" ]
+  }
+}
