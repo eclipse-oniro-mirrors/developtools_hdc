@@ -57,7 +57,7 @@ the TCP and UART channels are controlled by the following three macro switches (
 
 **Channel mode control**: By default, "all compiled-in channels are started" (what you compile is what you get); at runtime this can be
 overridden via `/etc/hdc_lite/param.cfg`: `persist.hdc.mode=usb|tcp|uart|all`.
-The `hdc tmode` commands of the standard system do not apply to L1 devices.
+The `hdc tmode` commands of the standard system do not apply to small-system devices.
 
 ## 2. Common Commands (File Transfer / shell / App Installation and Uninstallation)
 
@@ -71,7 +71,7 @@ hdc file recv /data/local/tmp/a.txt ./a.txt     # Pull a file from the device to
 ```
 
 - `/data/local/tmp` is the commonly used temporary directory; before pushing to other paths, confirm that the partition is writable.
-- L1 devices have limited storage resources; check the remaining space before transferring large files.
+- Small-system devices have limited storage resources; check the remaining space before transferring large files.
 
 ### 2.2 shell
 
@@ -97,7 +97,7 @@ hdc uninstall com.example.xxx      # Uninstall an app
 
 You can also run it directly on the device side: `hdc shell bm install -p /data/local/tmp/xxx.hap`.
 
-### 2.4 Features Removed from L1
+### 2.4 Features Removed from the Small System
 
 Port forwarding (`hdc fport` / `hdc rport`), JDWP debugging (`hdc jpid`), statistics reporting,
 command event reporting, and other such capabilities have been removed.
@@ -107,5 +107,5 @@ command event reporting, and other such capabilities have been removed.
 1. The host side uses the standard hdc tool (see `developtools/hdc/README_zh.md` for how to obtain it), and it must be kept matched with the
    source code version on the device side (`hdc -v` shows the version).
 2. When `hdc list targets` shows no device, troubleshoot in the same way as for the standard system (connection, driver, versions on both ends, whether the daemon
-   is running). Refer to the "Usage Issue Self-Check Guide" section and the FAQ in the L2 README.
+   is running). Refer to the "Usage Issue Self-Check Guide" section and the FAQ in the standard-system README.
 3. Channel mode switching (usb/tcp/uart) is governed by `/etc/hdc_lite/param.cfg`; `hdc tmode` does not apply.

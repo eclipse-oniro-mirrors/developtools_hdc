@@ -383,6 +383,50 @@ HWTEST_F(HdcLiteAuthTest, KeylistIncrement_NullEntry_StopsIteration, TestSize.Le
     EXPECT_FALSE(HdcAuth::KeylistIncrement(&keys, index, &out));
 }
 
+// G.FUD.05:主用例拆出的两个阶段 helper(各 <50 行;ASSERT 语义以返回值传递)
+// 生成 RSA3072 密钥(e=65537)
+static bool MakeRsa3072Key(CRYPT_EAL_PkeyCtx *pk)
+{
+    unsigned char e65537[3] = { 0x01, 0x00, 0x01 };
+    CRYPT_EAL_PkeyPara para = {};
+    para.id = CRYPT_PKEY_RSA;
+    para.para.rsaPara.e = e65537;
+    para.para.rsaPara.eLen = sizeof(e65537);
+    para.para.rsaPara.bits = 3072;
+    if (CRYPT_EAL_PkeySetPara(pk, &para) != 0) {
+        return false;
+    }
+    return CRYPT_EAL_PkeyGen(pk) == 0;
+}
+
+// 从签名 ctx 导出公钥 → 独立验签 ctx(产品 RSAPublicKey2RSA 形态)→ 施加同一 PSS ctrl
+static bool MakeVerifyCtxWithPss(CRYPT_EAL_PkeyCtx *signPk, BSL_Param *pssParam,
+                                 CRYPT_EAL_PkeyCtx **outPub)
+{
+    CRYPT_EAL_PkeyPub pubExp = {};
+    pubExp.id = CRYPT_PKEY_RSA;
+    unsigned char nBuf[512];
+    unsigned char eBuf[8];
+    pubExp.key.rsaPub.n = nBuf;
+    pubExp.key.rsaPub.nLen = sizeof(nBuf);
+    pubExp.key.rsaPub.e = eBuf;
+    pubExp.key.rsaPub.eLen = sizeof(eBuf);
+    if (CRYPT_EAL_PkeyGetPub(signPk, &pubExp) != 0) {
+        return false;
+    }
+    CRYPT_EAL_PkeyCtx *pub = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
+    if (pub == nullptr) {
+        return false;
+    }
+    if (CRYPT_EAL_PkeySetPub(pub, &pubExp) != 0 ||
+        CRYPT_EAL_PkeyCtrl(pub, CRYPT_CTRL_SET_RSA_EMSA_PSS, pssParam, 0) != 0) {
+        CRYPT_EAL_PkeyFreeCtx(pub);
+        return false;
+    }
+    *outPub = pub;
+    return true;
+}
+
 // ---------------- RSA_3072_SHA512 协商认证算法(PSS/SHA512)组件验证 ----------------
 // 握手 TLV(TAG_AUTH_TYPE=1)协商出的增强算法,验签链路 = daemon.cpp
 // SetRsaPssPadding + RsaSignVerify 的产品序列:host 私钥对 token 摘要
@@ -391,20 +435,12 @@ HWTEST_F(HdcLiteAuthTest, KeylistIncrement_NullEntry_StopsIteration, TestSize.Le
 // 本用例在板端把同一 ctrl 序列走一遍,证明 arm32 openhitls 支持该算法组合。
 HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, TestSize.Level1)
 {
-    constexpr uint32_t RSA3072_BITS = 3072;
-    constexpr uint32_t RSA3072_BYTES = RSA3072_BITS / 8;
+    constexpr uint32_t RSA3072_BYTES = 3072 / 8;
     constexpr uint32_t SHA512_LEN = 64;
 
     CRYPT_EAL_PkeyCtx *pk = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
     ASSERT_NE(pk, nullptr);
-    unsigned char e65537[3] = { 0x01, 0x00, 0x01 };
-    CRYPT_EAL_PkeyPara para = {};
-    para.id = CRYPT_PKEY_RSA;
-    para.para.rsaPara.e = e65537;
-    para.para.rsaPara.eLen = sizeof(e65537);
-    para.para.rsaPara.bits = RSA3072_BITS;
-    ASSERT_EQ(CRYPT_EAL_PkeySetPara(pk, &para), 0);
-    ASSERT_EQ(CRYPT_EAL_PkeyGen(pk), 0);
+    ASSERT_TRUE(MakeRsa3072Key(pk));
 
     // 产品 SetRsaPssPadding 的 ctrl 序列(签名侧)
     int32_t pssMdId = CRYPT_MD_SHA512;
@@ -434,20 +470,9 @@ HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, Te
     ASSERT_EQ(CRYPT_EAL_PkeySignData(pk, tokenSha512, sizeof(tokenSha512), sig, &sigLen), 0);
     ASSERT_EQ(sigLen, RSA3072_BYTES);
 
-    // daemon: 公钥独立 ctx(产品 RSAPublicKey2RSA 形态)+ 同一 PSS ctrl + PkeyVerifyData
-    CRYPT_EAL_PkeyPub pubExp = {};
-    pubExp.id = CRYPT_PKEY_RSA;
-    unsigned char nBuf[512];
-    unsigned char eBuf[8];
-    pubExp.key.rsaPub.n = nBuf;
-    pubExp.key.rsaPub.nLen = sizeof(nBuf);
-    pubExp.key.rsaPub.e = eBuf;
-    pubExp.key.rsaPub.eLen = sizeof(eBuf);
-    ASSERT_EQ(CRYPT_EAL_PkeyGetPub(pk, &pubExp), 0);
-    CRYPT_EAL_PkeyCtx *pub = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
-    ASSERT_NE(pub, nullptr);
-    ASSERT_EQ(CRYPT_EAL_PkeySetPub(pub, &pubExp), 0);
-    ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pub, CRYPT_CTRL_SET_RSA_EMSA_PSS, pssParam, 0), 0);
+    // daemon: 公钥独立 ctx + 同一 PSS ctrl + PkeyVerifyData
+    CRYPT_EAL_PkeyCtx *pub = nullptr;
+    ASSERT_TRUE(MakeVerifyCtxWithPss(pk, pssParam, &pub));
     EXPECT_EQ(CRYPT_EAL_PkeyVerifyData(pub, tokenSha512, sizeof(tokenSha512), sig, sigLen), 0);
 
     // 篡改摘要必须失败(与板上真实拒绝行为同构)

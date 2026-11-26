@@ -57,7 +57,7 @@ TCP 与 UART 通道由以下三个宏开关控制（`hdc_lite_os` 为平台选�
 
 **通道模式控制**：默认"编译进的通道全部启动"（编译即所得）；运行时可用
 `/etc/hdc_lite/param.cfg` 覆盖：`persist.hdc.mode=usb|tcp|uart|all`。
-标准系统的 `hdc tmode` 系列命令在 L1 设备上不适用。
+标准系统的 `hdc tmode` 系列命令在小型系统设备上不适用。
 
 ## 2、常用命令（文件传输 / shell / 应用安装卸载）
 
@@ -70,8 +70,8 @@ hdc file send E:\a.txt /data/local/tmp/a.txt    # 从 host 推送文件到设备
 hdc file recv /data/local/tmp/a.txt ./a.txt     # 从设备拉取文件到 host
 ```
 
-- `/data/local/tmp` 为常用临时目录；向其他路径推送前请确认分区可写。
-- L1 设备存储资源有限，大文件传输请评估余量。
+- `/data/local/tmp` 为常用临时目录；推送到该目录之外的路径前，请确认分区可写。
+- 小型系统设备存储资源有限，大文件传输请评估余量。
 
 ### 2.2 shell
 
@@ -97,7 +97,7 @@ hdc uninstall com.example.xxx      # 卸载应用
 
 也可在设备侧直接执行：`hdc shell bm install -p /data/local/tmp/xxx.hap`。
 
-### 2.4 L1 已裁剪的功能
+### 2.4 小型系统已裁剪的功能
 
 端口转发（`hdc fport` / `hdc rport`）、JDWP 调试（`hdc jpid`）、统计上报与
 命令事件上报等能力已裁剪。
@@ -107,5 +107,5 @@ hdc uninstall com.example.xxx      # 卸载应用
 1. host 端使用标准 hdc 工具（获取方式见 `developtools/hdc/README_zh.md`），并与设备端
    源码版本保持配套（`hdc -v` 查看版本）。
 2. `hdc list targets` 无设备时的排查思路与标准系统一致（连接、驱动、两端版本、daemon
-   是否启动），可参考 L2 README《使用问题自查说明》与 FAQ。
+   是否启动），可参考标准系统 README《使用问题自查说明》与 FAQ。
 3. 通道模式切换（usb/tcp/uart）以 `/etc/hdc_lite/param.cfg` 为准，`hdc tmode` 不适用。

@@ -10,10 +10,10 @@
 |---|---|---|
 | `utils_lite/hdc_ssl.h/.cpp`（503 行） | 加密 TCP 的 TLS1.3 会话包装 + 内存 BIO（`HdcMemBio`）+ 跨部件宏检查（`MBEDTLS_SSL_SRV_BUILT`） | `ssl_context/config/setup/handshake/read/write/set_bio`、`conf_psk/conf_ciphersuites/conf_min_max_tls_version/conf_tls13_key_exchange_modes`、`entropy/ctr_drbg` |
 | `daemon_ssl.cpp`（52 行） | 服务器侧配置入口 | `conf_psk` + `conf_tls13_key_exchange_modes(PSK)` |
-| `utils_lite/auth.h/.cpp`（346 行） | 认证：公钥验签（PKCS1v15 + PSS）、OAEP 加密 PSK、共享 CTR-DRBG、`RandomCb`（mbedtls `f_rng` 兼容回调） | `pk_context/pk_setup/pk_parse_public_key/pk_verify_ext/pk_rsa→rsa_*`、`rsa_rsassa_pkcs1_v15_verify/rsaes_oaep_encrypt/rsa_import/mpi_*`、`base64_*` |
+| `utils_lite/auth.h/.cpp`（346 行） | 身份校验：公钥验签（PKCS1v15 + PSS）、OAEP 加密 PSK、共享 CTR-DRBG、`RandomCb`（mbedtls `f_rng` 兼容回调） | `pk_context/pk_setup/pk_parse_public_key/pk_verify_ext/pk_rsa→rsa_*`、`rsa_rsassa_pkcs1_v15_verify/rsaes_oaep_encrypt/rsa_import/mpi_*`、`base64_*` |
 | 散点 | `connect_validation.cpp`/`base.cpp`/`common.h`/`define.h` | `mbedtls_sha256/sha512` |
 
-TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端为 OpenSSL/L2 栈）。
+TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端为 OpenSSL/标准系统栈）。
 
 ### 1.2 构建接线（当前）
 
@@ -78,7 +78,7 @@ TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端�
 
 | # | 风险 | 等级 | 对策 |
 |---|---|---|---|
-| 1 | **openhitls 在 small（linux-musl arm32）统一构建图的可编译性未实测**：BUILD.gn 的 lite 分支是 `public_liteos_defines`（面向 liteos_a），当前 small 产品是 musl/linux——`openhitls_selected_platform` 在该产品下的取值需实测 | 中高 | S0 首要验证点；不可编译则 fallback：保留 mbedtls 仅迁 auth/哈希层，或为 small 增加 musl defines 分支（上游改动） |
+| 1 | **openhitls 在 small（linux 内核 musl libc arm32）统一构建图的可编译性未实测**：BUILD.gn 的 lite 分支是 `public_liteos_defines`（面向 liteos_a），当前 small 产品是 musl libc/linux——`openhitls_selected_platform` 在该产品下的取值需实测 | 中高 | S0 首要验证点；不可编译则 fallback：保留 mbedtls 仅迁 auth/哈希层，或为 small 增加 musl libc defines 分支（上游改动） |
 | 2 | TLS1.3-PSK-only + 内存 BIO 的非常规形态功能等价 | 中 | S2 先打通 server 一条握手→读写→关闭的最小链路，再批量迁移 |
 | 3 | 套件枚举/版本接口语义差异（mbedtls 线性枚举 vs HITLS 套件 ID） | 低 | 迁移时对照 hitls_type.h 套件表 |
 | 4 | 镜像体积/RAM（openhitls 5 so 全量 vs 裁剪） | 低 | 参照 R7 方案 A 的宏核对方法做特性裁剪对照（mbedtls 裁剪项 → openhitls defines 差集） |
@@ -104,12 +104,12 @@ TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端�
 
 | 文件 | 改动 | 状态 |
 |---|---|---|
-| `third_party/openhitls/BUILD.gn` | 新增 small（linux 内核 musl arm32）lite 分支：`ohos_static_library` 三目标（bsl/crypto/tls 静态库）+ 特征宏传播 config + noasm 源组合（sha1/sha2_256/sha3/chacha20block/bn noasm 替换 asm-dispatch 文件）+ pki 源列表守卫 | ✅ 编译过 |
+| `third_party/openhitls/BUILD.gn` | 新增 small（linux 内核 musl libc arm32）lite 分支：`ohos_static_library` 三目标（bsl/crypto/tls 静态库）+ 特征宏传播 config + noasm 源组合（sha1/sha2_256/sha3/chacha20block/bn noasm 替换 asm-dispatch 文件）+ pki 源列表守卫 | ✅ 编译过 |
 | `vendor/hisilicon/hispark_taurus_linux/config.json` | thirdparty 组件清单 +`openhitls` | ✅ |
 | `bundle.json` | deps.components +`openhitls`（mbedtls 暂留：UT 测试侧仍用） | ✅ |
 | `utils_lite/common.h` | mbedtls 头 8 个 → OpenHiTLS EAL 头（md/pkey/rand/bsl_base64/bsl_uio/hitls*） | ✅ |
 | `utils_lite/auth.h` / `auth.cpp` | 整体重写：默认熵源 DRBG 单例（`CRYPT_EAL_DrbgNew(CRYPT_RAND_SHA256, nullptr, nullptr)`）、`SecureRandom`→`Drbgbytes`、`RSAPublicKey2RSA`→`PkeyNewCtx+PkeyPub(e/n)+SetPub`、`AuthVerify`→`PkeyVerify(SHA256, token, 20)`（DigestInfo 语义等价）、`RsaPubkeyEncryptPsk`→OAEP+`PkeyEncrypt`+`BSL_BASE64_Encode`；**新增 `ParsePemRsaPubkey`**（armor strip + BSL decode + 固定形 DER SPKI walk + SetPub）；`GetCtrDrbg/RandomCb` 移除（mbedtls 专属） | ✅ |
-| `daemon.h` / `daemon.cpp` | 三个认证方法签名 `mbedtls_pk_context*` → `CRYPT_EAL_PkeyCtx*`；sha256/sha512 → `CRYPT_EAL_Md`；PSS 验签 → `PkeyCtrl(EMSA_PSS)+PkeyVerify`；raw-v1.5 → `PkeyCtrl(NO_PADDING)+PkeyVerify`；PEM 解析 → `ParsePemRsaPubkey`；base64 → `Base::Base64DecodeBuf`（BSL 后端） | ✅ |
+| `daemon.h` / `daemon.cpp` | 三个身份校验方法签名 `mbedtls_pk_context*` → `CRYPT_EAL_PkeyCtx*`；sha256/sha512 → `CRYPT_EAL_Md`；PSS 验签 → `PkeyCtrl(EMSA_PSS)+PkeyVerify`；raw-v1.5 → `PkeyCtrl(NO_PADDING)+PkeyVerify`；PEM 解析 → `ParsePemRsaPubkey`；base64 → `Base::Base64DecodeBuf`（BSL 后端） | ✅ |
 | `utils_lite/hdc_ssl.h` / `hdc_ssl.cpp` | TLS 层整体重写：`HITLS_CFG_NewTLS13Config`（内建 TLS1.3-only，min/max pin 由配置承担）→ `SetCipherSuites(HITLS_AES_128_GCM_SHA256)` → `SetKeyExchMode(HITLS_KEY_EXCH_PSK)` → `SetPsk()` → `HITLS_New` → `SetEndPoint` → 双内存 UIO（`SetUio` 挂出方向、`SetReadUio` 挂入方向）；PSK 服务端回调经 `HITLS_SetUserData` 携带实例；`MBEDTLS_SSL_SRV_BUILT` 跨部件检查替换为 `HITLS_TLS_PROTO_TLS13` | ✅ |
 | `daemon_ssl.cpp` | `SetSSLEndpoint` → `SSL_ENDPOINT_SERVER`；`SetPsk` → `SetPskServerCallback(PskServerCb)` | ✅ |
 | `utils_lite/base.cpp` | `Base64EncodeBuf/DecodeBuf` → `BSL_BASE64_Encode/Decode` | ✅ |
@@ -147,33 +147,33 @@ TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端�
 
 ### S0 关键结论（可编译性）
 
-- openhitls 原 BUILD.gn 的目标全部位于 `!defined(ohos_lite)` 分支 → small 统一构建图无目标（GN "Assignment had no effect"）。已补 **linux-musl-arm32 lite 分支**：`ohos_static_library` 三目标 + noasm 源组合（arm64 asm 步进函数在本快照无 arm32 实现，以 noasm/standalone 文件替换：noasm_bn_bincal/noasm_bn_mont/noasm_sha1/noasm_sha256/noasm_sha512/noasm_sha3/chacha20block + crypt_aes 全套）+ 特征宏传播 config（注意 GN config 按值拷贝，必须放在增删之后）+ POSIX SAL/DEVRANDOM 保留（musl 具备）。
-- `posix_net.c` 需补 `<sys/select.h>`（musl 不从 sys/socket.h 透出 fd_set）——上游 1 行改动。
+- openhitls 原 BUILD.gn 的目标全部位于 `!defined(ohos_lite)` 分支 → small 统一构建图无目标（GN "Assignment had no effect"）。已补 **linux 内核 musl libc arm32 lite 分支**：`ohos_static_library` 三目标 + noasm 源组合（arm64 asm 步进函数在本快照无 arm32 实现，以 noasm/standalone 文件替换：noasm_bn_bincal/noasm_bn_mont/noasm_sha1/noasm_sha256/noasm_sha512/noasm_sha3/chacha20block + crypt_aes 全套）+ 特征宏传播 config（注意 GN config 按值拷贝，必须放在增删之后）+ POSIX SAL/DEVRANDOM 保留（musl libc 具备）。
+- `posix_net.c` 需补 `<sys/select.h>`（musl libc 不从 sys/socket.h 透出 fd_set）——上游 1 行改动。
 
 ### 待办
 
 1. **UT 构建**（本轮暂停）：auth_test 的 `RSAPublicKey2RSA` 声明同步（`CRYPT_EAL_PkeyCtx **`）、`UtGenRsaKey` 的 f_rng 改测试侧本地 mbedtls DRBG（auth.h 已无 GetCtrDrbg/RandomCb）；ssl_test 同类核对。
 2. **E2E 运行时核对**（⚠ 三条）：OAEP 默认 hash == SHA1？PSS saltlen == max？NO_PADDING 恢复比对语义？——host OpenSSL ↔ device OpenHiTLS 全流程一次覆盖。
 3. **TLS 层语义差异备案**：`ParseFromString/ReadMessage` 宽容语义（见 UT 报告已知限制）与本迁移无关，但 `ParsePemRsaPubkey` 的 DER walk 是严格校验，行为独立。
-4. mbedtls 组件摘除评估（其它部件/L2 仍依赖则保留，仅 hdc 摘除——bundle.json 暂留）。
+4. mbedtls 组件摘除评估（其它部件/标准系统仍依赖则保留，仅 hdc 摘除——bundle.json 暂留）。
 
 ---
 
-## 执行记录（2026-11-24，设备认证 E2E 打通：R3 迁移漏项 5+1 处修复）
+## 执行记录（2026-11-24，host-设备 RSA 身份校验链路 E2E 打通：R3 迁移漏项 5+1 处修复）
 
 ### 背景
 
-Windows host（hdc `Ver: 3.2.0g`）↔ hispark_taurus L1（hdcd，secure=1 白名单认证）全流程必失败，host 恒显 `Unauthorized`。按握手三阶段逐关排查（白名单 → 验签 → 公钥解析），每处失败都被上层统一归并为 E000010/E000003，需逐层剥壳。定位手段：板上串口 F 级日志 + 临时 `[AUTH-TRACE]` 打点（已全部摘除）。前置非迁移项：白名单 `/data/service/el1/public/hdc/hdc_keys` 必须与 host 发送串**逐字节一致**（RSA-3072 规范化 PEM，恰好 625 字节含结尾换行，LF、无引号）。
+Windows host（hdc `Ver: 3.2.0g`）↔ hispark_taurus 小型系统（hdcd，secure=1 公钥白名单校验）全流程必失败，host 恒显 `Unauthorized`。按握手三阶段逐关排查（白名单 → 验签 → 公钥解析），每处失败都被上层统一归并为 E000010/E000003，需逐层剥壳。定位手段：板上串口 F 级日志 + 临时 `[AUTH-TRACE]` 打点（已全部摘除）。前置非迁移项：白名单 `/data/service/el1/public/hdc/hdc_keys` 必须与 host 发送串**逐字节一致**（RSA-3072 规范化 PEM，恰好 625 字节含结尾换行，LF、无引号）。
 
-### 修复清单（对照 L2 OpenSSL 语义逐条溯源）
+### 修复清单（对照标准系统 OpenSSL 语义逐条溯源）
 
-| # | 位置 | 问题（根因） | 修复 | L2/OpenSSL 对照 |
+| # | 位置 | 问题（根因） | 修复 | 标准系统/OpenSSL 对照 |
 |---|---|---|---|---|
-| 1 | `daemon.cpp` `RsaSignVerify` | 解码长度丢弃：`Base::Base64DecodeBuf` 的解码长度在**返回值**里，`tokenRsaSignLen` 声明后未接 → `PkeyVerify` 收到 sigLen=0，任何签名必败 | `int tokenRsaSignLen = Base::Base64DecodeBuf(...)` 接住并下传 | `EVP_DecodeBlock` 返回值语义（L2 同款用返回值） |
+| 1 | `daemon.cpp` `RsaSignVerify` | 解码长度丢弃：`Base::Base64DecodeBuf` 的解码长度在**返回值**里，`tokenRsaSignLen` 声明后未接 → `PkeyVerify` 收到 sigLen=0，任何签名必败 | `int tokenRsaSignLen = Base::Base64DecodeBuf(...)` 接住并下传 | `EVP_DecodeBlock` 返回值语义（标准系统同款用返回值） |
 | 2 | `daemon.cpp` `RsaSignVerify` | PSS 未设置：`CRYPT_EAL_PkeyCtrl(CRYPT_CTRL_SET_RSA_EMSA_PSS, nullptr, 0)` → `RsaSetPss`（rsa_ctrl.c）要求 BSL_Param 非空，返回 `CRYPT_NULL_INPUT` → padding 从未生效 | 构造 `BSL_Param{MD_ID=SHA512, MGF1_ID=SHA512, SALTLEN=CRYPT_RSA_SALTLEN_TYPE_AUTOLEN(-3)}` 传入；AUTO(-3) 验签时从签名恢复 salt 长度 | `EVP_PKEY_CTX_set_rsa_padding(RSA_PKCS1_PSS_PADDING)` + `set_rsa_pss_saltlen(RSA_PSS_SALTLEN_AUTO)`；host 侧以 `RSA_PSS_SALTLEN_DIGEST` 签名，AUTO 验签兼容 |
 | 3 | `daemon.cpp` `RsaSignVerify` | 双重哈希：`CRYPT_EAL_PkeyVerify`（EAL 绑定 `CRYPT_RSA_Verify`）对入参**先用 mdId 再哈希一次**，代码传入的却是预哈希摘要 → SHA512(SHA512(token)) 必不匹配 | 改用 `CRYPT_EAL_PkeyVerifyData`（绑定 `CRYPT_RSA_VerifyData`，直吃摘要） | `EVP_PKEY_verify(ctx, sig, sigLen, digest, digestLen)` 的"摘要入参"语义；`PkeyVerify` 对应的是"原始消息入参" |
-| 4 | `auth.cpp` `DerWalkRsaSpki` | algId TLV 跳过偏移少 2 字节：`pos = algStart + algLen` 从 **tag 字节**起算，而 `readTagLen` 返回时 pos 已指向 **content 起点** → 落点在 OID 内（der[17]=0x05），`readTagLen(0x03)` 必败 → **任何**公钥 `SPKI walk failed` | `pos += algLen`（用真实 3072 公钥离线复演：422/422 字节恰好耗尽，n=384、e=65537） | 严格 DER 校验为本仓实现（L2 用 `PEM_read_bio_RSA_PUBKEY`） |
-| 5 | `auth.cpp` `DerWalkRsaSpki` | 模数上限错置：复用 legacy 白名单结构体常量 256（2048-bit），host RSA-3072（nLen=384）被拒 | 放宽 `MAX_RSA_MODULUS_SIZE = 512`（4096-bit；OpenHiTLS 自身上限 16384-bit） | L2 无上限 |
+| 4 | `auth.cpp` `DerWalkRsaSpki` | algId TLV 跳过偏移少 2 字节：`pos = algStart + algLen` 从 **tag 字节**起算，而 `readTagLen` 返回时 pos 已指向 **content 起点** → 落点在 OID 内（der[17]=0x05），`readTagLen(0x03)` 必败 → **任何**公钥 `SPKI walk failed` | `pos += algLen`（用真实 3072 公钥离线复演：422/422 字节恰好耗尽，n=384、e=65537） | 严格 DER 校验为本仓实现（标准系统用 `PEM_read_bio_RSA_PUBKEY`） |
+| 5 | `auth.cpp` `DerWalkRsaSpki` | 模数上限错置：复用 legacy 白名单结构体常量 256（2048-bit），host RSA-3072（nLen=384）被拒 | 放宽 `MAX_RSA_MODULUS_SIZE = 512`（4096-bit；OpenHiTLS 自身上限 16384-bit） | 标准系统无上限 |
 | 6 | `auth.cpp` `RsaPubkeyEncryptPsk` | OAEP ctrl 同型漏项：`SET_RSA_RSAES_OAEP` 传 nullptr → `CRYPT_NULL_INPUT`（R3 迁移漏项，2026-11-24 实测） | 新增 `SetOaepSha1Padding`：`BSL_Param{MD_ID=SHA1, MGF1_ID=SHA1}` | `RSA_public_encrypt` 默认 OAEP+SHA-1（`RSA_default_md`） |
 
 共性结论：**OpenHiTLS 的 padding 类 PkeyCtrl 全部要求显式 `BSL_Param`（nullptr 一律 `CRYPT_NULL_INPUT`），且 `PkeyVerify` 与 `PkeyVerifyData` 的入参语义（原始消息 vs 已哈希摘要）与 OpenSSL 的 EVP 分工不同**——这两点是本次 6 处中 4 处的公共根因，后续任何 EAL 调用面扩展先对照这两条。
@@ -194,6 +194,6 @@ Windows host（hdc `Ver: 3.2.0g`）↔ hispark_taurus L1（hdcd，secure=1 白�
 - 命令：`./build.sh --product-name ipcamera_hispark_taurus_linux --gn-args linux_kernel_version=linux-5.10`（全量镜像，无 --build-target）
 - 结果：**成功**，`rootfs_ext4.img` 产出
 - 落位核验：`rootfs/bin/hdcd`（stripped 1.03MB）✓、`rootfs/etc/hdc_lite/param.cfg` ✓（hdcd_lite_param copy 目标生效）
-- 依赖核验：`hdcd` NEEDED 仅 libsec_shared/libc++/libc——**无 mbedtls、无 openhitls 动态库**（三库静态链接进 daemon）
+- 依赖核验：`hdcd` NEEDED 仅 libsec_shared.so/libc++.so/libc.so——**无 mbedtls、无 openhitls 动态库**（三库静态链接进 daemon）
 - 镜像内 `usr/lib/libmbedtls.so` 来自 **init 部件 udid 模块**（base/startup/init，部件自身既有依赖，与 hdc 无关）——mbedtls 在 hdc 组件范围已 100% 剔除
-- small 分支迭代过程共 11 轮构建修正（平台分支/GN 结构/守卫/config 传播顺序/工具链/noasm 组合/pki 依赖/musl include），全部记录在案
+- small 分支迭代过程共 11 轮构建修正（平台分支/GN 结构/守卫/config 传播顺序/工具链/noasm 组合/pki 依赖/musl libc include），全部记录在案
