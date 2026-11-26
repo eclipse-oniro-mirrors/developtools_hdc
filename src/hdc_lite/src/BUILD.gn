@@ -129,8 +129,9 @@ if (ohos_kernel_type == "liteos_m") {
 }
 
 lite_component("hdc_lite") {
-  features = []
-  if (hdc_lite_feature_at) {
-    features = [ ":at_core" ]
-  }
+  # at_core 始终产出：feature 开 = 完整实现，关 = at_stub.c 空占位库。
+  # 产品侧链接清单固定引用 libat_core.a，库文件两种状态下都存在，
+  # 因此 hdc_lite_feature_at（产品 config.json features 或 GN 参数）
+  # 是启用/停用 AT 功能的唯一开关，无需联动其它配置。
+  features = [ ":at_core" ]
 }
