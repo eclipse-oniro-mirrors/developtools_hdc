@@ -38,6 +38,12 @@ namespace {
 
 // legacy hdckey modulus size (2048-bit); UtExportModulus 的 outLen 契约与之对应
 constexpr uint32_t UT_RSA_KEY_BITS = 2048;
+// host 端真实规格 RSA-3072（MakeRsa3072Key 用；须能被 daemon 侧 DerWalkRsaSpki 接受）
+constexpr uint32_t UT_RSA3072_KEY_BITS = 3072;
+// RSA F4 公开指数（行业标准值 0x10001；RSAPublicKey2RSA 组件验证用）
+constexpr unsigned long UT_RSA_E_F4 = 65537;
+// 负向用例：故意传错的 wordModulusSize（正确值应为 64，见 256 字节模长换算）
+constexpr int UT_BAD_WORD_SIZE = 32;
 
 // RFC 1421: PEM 正文每行 64 字符（UtBuildPemSpki 换行用）
 constexpr size_t PEM_LINE_WIDTH = 64;
@@ -257,7 +263,7 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
     CRYPT_EAL_PkeyCtx *pk = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
     ASSERT_NE(pk, nullptr);
     ASSERT_TRUE(UtGenRsaKey(pk));
-    unsigned char nBE[256];
+    unsigned char nBE[UT_RSA_KEY_BITS / 8]; // 2048-bit 模长 BE 字节
     ASSERT_TRUE(UtExportModulus(pk, nBE, sizeof(nBE)));
 
     // build the legacy little-endian struct: wordModulusSize=64 (2048bit), e=65537.
@@ -270,8 +276,8 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
         uint32_t rr[128];
         unsigned long exponent;
     } key = {};
-    key.wordModulusSize = 256 / static_cast<int>(sizeof(uint32_t));
-    key.exponent = 65537;
+    key.wordModulusSize = UT_RSA_KEY_BITS / 8 / static_cast<int>(sizeof(uint32_t));
+    key.exponent = UT_RSA_E_F4;
     Base::ReverseBytes(nBE, sizeof(nBE)); // struct stores little-endian
     if (memcpy_s(key.modulus, sizeof(key.modulus), nBE, sizeof(nBE)) != 0) {
         ADD_FAILURE() << "memcpy_s failed";
@@ -322,8 +328,8 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_WrongModulusSize_Rejected, TestSize.L
         uint32_t rr[128];
         unsigned long exponent;
     } key = {};
-    key.wordModulusSize = 32; // not 64 -> rejected by the converter
-    key.exponent = 65537;
+    key.wordModulusSize = UT_BAD_WORD_SIZE; // not 64 -> rejected by the converter
+    key.exponent = UT_RSA_E_F4;
     CRYPT_EAL_PkeyCtx *pub = nullptr;
     EXPECT_FALSE(HdcAuth::RSAPublicKey2RSA(reinterpret_cast<const uint8_t *>(&key), &pub));
     EXPECT_EQ(pub, nullptr);
@@ -392,7 +398,7 @@ static bool MakeRsa3072Key(CRYPT_EAL_PkeyCtx *pk)
     para.id = CRYPT_PKEY_RSA;
     para.para.rsaPara.e = e65537;
     para.para.rsaPara.eLen = sizeof(e65537);
-    para.para.rsaPara.bits = 3072;
+    para.para.rsaPara.bits = UT_RSA3072_KEY_BITS;
     if (CRYPT_EAL_PkeySetPara(pk, &para) != 0) {
         return false;
     }
@@ -435,7 +441,7 @@ static bool MakeVerifyCtxWithPss(CRYPT_EAL_PkeyCtx *signPk, BSL_Param *pssParam,
 // 本用例在板端把同一 ctrl 序列走一遍,证明 arm32 openhitls 支持该算法组合。
 HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, TestSize.Level1)
 {
-    constexpr uint32_t RSA3072_BYTES = 3072 / 8;
+    constexpr uint32_t RSA3072_BYTES = UT_RSA3072_KEY_BITS / 8;
     constexpr uint32_t SHA512_LEN = 64;
 
     CRYPT_EAL_PkeyCtx *pk = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);

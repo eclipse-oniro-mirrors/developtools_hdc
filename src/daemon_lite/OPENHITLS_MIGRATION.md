@@ -78,7 +78,7 @@ TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端�
 
 | # | 风险 | 等级 | 对策 |
 |---|---|---|---|
-| 1 | **openhitls 在 small（linux 内核 musl libc arm32）统一构建图的可编译性未实测**：BUILD.gn 的 lite 分支是 `public_liteos_defines`（面向 liteos_a），当前 small 产品是 musl libc/linux——`openhitls_selected_platform` 在该产品下的取值需实测 | 中高 | S0 首要验证点；不可编译则 fallback：保留 mbedtls 仅迁 auth/哈希层，或为 small 增加 musl libc defines 分支（上游改动） |
+| 1 | ~~openhitls 在 small（linux 内核、arm32、轻量 C 运行库）统一构建图的可编译性未实测~~ **已消除（2026-11-25 实证）**：small lite 分支落地（见 §5），构建通过；板上全量 919 用例 916 过 / 0 失败（openhitls 链入 hdc_test_lite_base） | 中高 → 已关闭 | S0 完成；fallback（保留 mbedtls 仅迁 auth/哈希层 / 上游加 defines 分支）不再需要 |
 | 2 | TLS1.3-PSK-only + 内存 BIO 的非常规形态功能等价 | 中 | S2 先打通 server 一条握手→读写→关闭的最小链路，再批量迁移 |
 | 3 | 套件枚举/版本接口语义差异（mbedtls 线性枚举 vs HITLS 套件 ID） | 低 | 迁移时对照 hitls_type.h 套件表 |
 | 4 | 镜像体积/RAM（openhitls 5 so 全量 vs 裁剪） | 低 | 参照 R7 方案 A 的宏核对方法做特性裁剪对照（mbedtls 裁剪项 → openhitls defines 差集） |
@@ -104,7 +104,7 @@ TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端�
 
 | 文件 | 改动 | 状态 |
 |---|---|---|
-| `third_party/openhitls/BUILD.gn` | 新增 small（linux 内核 musl libc arm32）lite 分支：`ohos_static_library` 三目标（bsl/crypto/tls 静态库）+ 特征宏传播 config + noasm 源组合（sha1/sha2_256/sha3/chacha20block/bn noasm 替换 asm-dispatch 文件）+ pki 源列表守卫 | ✅ 编译过 |
+| `third_party/openhitls/BUILD.gn` | 新增 small（linux 内核、arm32、轻量 C 运行库）lite 分支：`ohos_static_library` 三目标（bsl/crypto/tls 静态库）+ 特征宏传播 config + noasm 源组合（sha1/sha2_256/sha3/chacha20block/bn noasm 替换 asm-dispatch 文件）+ pki 源列表守卫 | ✅ 编译过 |
 | `vendor/hisilicon/hispark_taurus_linux/config.json` | thirdparty 组件清单 +`openhitls` | ✅ |
 | `bundle.json` | deps.components +`openhitls`（mbedtls 暂留：UT 测试侧仍用） | ✅ |
 | `utils_lite/common.h` | mbedtls 头 8 个 → OpenHiTLS EAL 头（md/pkey/rand/bsl_base64/bsl_uio/hitls*） | ✅ |
@@ -147,8 +147,8 @@ TLS 形态：**TLS1.3-only + PSK-only + 自定义内存 BIO**（host 侧对端�
 
 ### S0 关键结论（可编译性）
 
-- openhitls 原 BUILD.gn 的目标全部位于 `!defined(ohos_lite)` 分支 → small 统一构建图无目标（GN "Assignment had no effect"）。已补 **linux 内核 musl libc arm32 lite 分支**：`ohos_static_library` 三目标 + noasm 源组合（arm64 asm 步进函数在本快照无 arm32 实现，以 noasm/standalone 文件替换：noasm_bn_bincal/noasm_bn_mont/noasm_sha1/noasm_sha256/noasm_sha512/noasm_sha3/chacha20block + crypt_aes 全套）+ 特征宏传播 config（注意 GN config 按值拷贝，必须放在增删之后）+ POSIX SAL/DEVRANDOM 保留（musl libc 具备）。
-- `posix_net.c` 需补 `<sys/select.h>`（musl libc 不从 sys/socket.h 透出 fd_set）——上游 1 行改动。
+- openhitls 原 BUILD.gn 的目标全部位于 `!defined(ohos_lite)` 分支 → small 统一构建图无目标（GN "Assignment had no effect"）。已补 **linux 内核 arm32 lite 分支**：`ohos_static_library` 三目标 + noasm 源组合（arm64 asm 步进函数在本快照无 arm32 实现，以 noasm/standalone 文件替换：noasm_bn_bincal/noasm_bn_mont/noasm_sha1/noasm_sha256/noasm_sha512/noasm_sha3/chacha20block + crypt_aes 全套）+ 特征宏传播 config（注意 GN config 按值拷贝，必须放在增删之后）+ POSIX SAL/DEVRANDOM 保留（轻量 C 运行库具备）。
+- `posix_net.c` 需补 `<sys/select.h>`（该 C 运行库不从 sys/socket.h 透出 fd_set）——上游 1 行改动。
 
 ### 待办
 
@@ -196,4 +196,4 @@ Windows host（hdc `Ver: 3.2.0g`）↔ hispark_taurus 小型系统（hdcd，secu
 - 落位核验：`rootfs/bin/hdcd`（stripped 1.03MB）✓、`rootfs/etc/hdc_lite/param.cfg` ✓（hdcd_lite_param copy 目标生效）
 - 依赖核验：`hdcd` NEEDED 仅 libsec_shared.so/libc++.so/libc.so——**无 mbedtls、无 openhitls 动态库**（三库静态链接进 daemon）
 - 镜像内 `usr/lib/libmbedtls.so` 来自 **init 部件 udid 模块**（base/startup/init，部件自身既有依赖，与 hdc 无关）——mbedtls 在 hdc 组件范围已 100% 剔除
-- small 分支迭代过程共 11 轮构建修正（平台分支/GN 结构/守卫/config 传播顺序/工具链/noasm 组合/pki 依赖/musl libc include），全部记录在案
+- small 分支迭代过程共 11 轮构建修正（平台分支/GN 结构/守卫/config 传播顺序/工具链/noasm 组合/pki 依赖/C 运行库 include），全部记录在案
