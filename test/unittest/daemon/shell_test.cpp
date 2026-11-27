@@ -96,7 +96,6 @@ HWTEST_F(ShellTest, TestStopTask_Initial, TestSize.Level0)
 HWTEST_F(ShellTest, TestInitShell_WithValidBundle, TestSize.Level0)
 {
     std::string bundleName = "com.example.testapp";
-    std::string basePath = DEBUG_BUNDLE_PATH;
     int id = DEFAULT_USER_ID;
 #ifndef HDC_NO_ACCOUNT
     std::vector<int32_t> ids;
@@ -107,8 +106,9 @@ HWTEST_F(ShellTest, TestInitShell_WithValidBundle, TestSize.Level0)
         id = ids[0];
     }
 #endif
-    basePath += std::to_string(id) + "/debug_hap/";
-    
+    std::string userPath = DEBUG_BUNDLE_PATH + std::to_string(id);
+    mkdir(userPath.c_str(), 0755);
+    std::string basePath = userPath + "/debug_hap/";
     mkdir(basePath.c_str(), 0755);
     std::string bundlePath = basePath + bundleName;
     mkdir(bundlePath.c_str(), 0755);
@@ -126,6 +126,7 @@ HWTEST_F(ShellTest, TestInitShell_WithValidBundle, TestSize.Level0)
     delete[] buf;
     rmdir(bundlePath.c_str());
     rmdir(basePath.c_str());
+    rmdir(userPath.c_str());
 }
 
 HWTEST_F(ShellTest, TestInitShell_WithoutBundle, TestSize.Level0)
