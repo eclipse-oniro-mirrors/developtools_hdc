@@ -33,25 +33,36 @@ extern "C" {
 
 /** Max length of one AT command line in characters, excluding '\r\n'; longer lines are dropped with AT_ERR_OVERFLOW. */
 #define AT_CFG_LINE_MAX 256
-/** Max command name length in characters, excluding the "AT " prefix; names reaching this length fail parsing as syntax errors. */
+/** Max command name length in characters, excluding the "AT " prefix;
+ *  a name of this length fails parsing with a syntax error. */
 #define AT_CFG_CMD_NAME_MAX 32
-/** Max entries of the command table (builtin + vendor); registering beyond it returns AT_ERR_FULL. */
+/** Max entries of the command table (builtin + vendor); registering
+ *  beyond it returns AT_ERR_FULL. */
 #define AT_CFG_CMD_MAX 32
-/** Size in bytes of one formatted output buffer (response lines with CRLF, log lines); excess is truncated. */
+/** Size in bytes of one formatted output buffer (response lines with
+ *  CRLF, log lines); output longer than the buffer is truncated. */
 #define AT_CFG_TEXT_MAX 192
-/** Max entries reported for a task/CPU list; also sizes the arrays a command handler places on the AT task stack. */
+/** Max entries reported for a task/CPU list; also sizes the arrays a
+ *  command handler places on the AT task stack. */
 #define AT_CFG_TASK_LIST_MAX 32
 
-/** RX interrupt ring buffer size in bytes, must be a power of two; a static array on the device side, larger survives bursts better. */
+/** RX interrupt ring buffer size in bytes, must be a power of two; a
+ *  static array on the device side, a larger buffer absorbs bursts. */
 #define AT_CFG_RX_RING_SIZE 512
-/** Trigger length in bytes passed when registering the RX callback; the driver's "enough data" threshold, smaller means more interrupts. */
+/** Trigger length in bytes passed when registering the RX callback;
+ *  the driver's "enough data" threshold, smaller means more
+ *  interrupts. */
 #define AT_CFG_RX_CHUNK 16
 
-/** AT channel task name shown in the kernel task list; length is bounded by the kernel task-name limit. */
+/** AT channel task name shown in the kernel task list; the length is
+ *  limited by the kernel task-name limit. */
 #define AT_CFG_TASK_NAME "at_cmd"
-/** AT channel task stack size in bytes (4 KiB here); must hold the line buffer and formatting calls, too small overflows. */
+/** AT channel task stack size in bytes (4 KiB here); it must hold the
+ *  line buffer and formatting calls, a smaller one overflows. */
 #define AT_CFG_TASK_STACK_SIZE 4096
-/** AT channel task priority: osPriorityNormal (24), below critical real-time tasks; higher number means higher priority in CMSIS-RTOS. */
+/** AT channel task priority: osPriorityNormal (24), below critical
+ *  real-time tasks; in CMSIS-RTOS a larger number means a higher
+ *  priority. */
 #define AT_CFG_TASK_PRIORITY 24
 
 /** Idle wait when the UART polls with no data, in ms; controls CPU usage and command response latency. */
