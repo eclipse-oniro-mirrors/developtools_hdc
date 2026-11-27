@@ -39,8 +39,9 @@ extern "C" {
 /** Max entries of the command table (builtin + vendor); registering
  *  beyond it returns AT_ERR_FULL. */
 #define AT_CFG_CMD_MAX 32
-/** Size in bytes of one formatted output buffer (response lines with
- *  CRLF, log lines); output longer than the buffer is truncated. */
+/** Size in bytes of the buffer for formatting one output line. The
+ *  buffer is shared by response lines and log lines, each ending with
+ *  CRLF; a line longer than this size is truncated. */
 #define AT_CFG_TEXT_MAX 192
 /** Max entries reported for a task/CPU list; also sizes the arrays a
  *  command handler places on the AT task stack. */
