@@ -43,8 +43,7 @@ extern "C" {
  *  buffer is shared by response lines and log lines, each ending with
  *  CRLF; a line longer than this size is truncated. */
 #define AT_CFG_TEXT_MAX 192
-/** Max entries reported for a task/CPU list; also sizes the arrays a
- *  command handler places on the AT task stack. */
+/** Max entries reported for a task/CPU list. */
 #define AT_CFG_TASK_LIST_MAX 32
 
 /** RX interrupt ring buffer size in bytes, must be a power of two; a
