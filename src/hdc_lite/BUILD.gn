@@ -11,10 +11,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 组件入口转发：bundle.json 的 sub_component 以
-# //developtools/hdc/src/hdc_lite:hdc_lite 引用本目录，实际的
-# lite_component("hdc_lite") 定义在 src/ 子目录（src/BUILD.gn），
-# 这里做一层 group 转发，保持组件级 label 与目录结构一致。
+# Component entry forwarder: bundle.json references this directory via
+# //developtools/hdc/src/hdc_lite:hdc_lite in sub_component, while the
+# actual lite_component("hdc_lite") is defined in the src/ subdirectory
+# (src/BUILD.gn). This group keeps the component-level label consistent
+# with the directory layout.
 
 group("hdc_lite") {
   deps = [ "//developtools/hdc/src/hdc_lite/src:hdc_lite" ]

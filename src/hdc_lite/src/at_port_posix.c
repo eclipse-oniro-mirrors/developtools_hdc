@@ -15,16 +15,17 @@
 
 /**
  * @file at_port_posix.c
- * @brief hdc_lite 适配层的 POSIX 主机侧实现，供主机构建与测试使用（无真实硬件）。
+ * @brief POSIX host implementation of the hdc_lite adaptation layer,
+ *        for host builds and testing (no real hardware).
  *
- * 提供：
- * - 基于 termios 的 UART 端口适配层（可接 pty 或真实 COM 设备）；
- * - AtDebug* 调试数据桩，使每条命令在没有内核时也能返回应答；
- * - 在调用线程运行循环的 AtTaskSpawn，以及程序入口 main()。
+ * Provides:
+ * - a termios-based UART port layer (attachable to a pty or a real COM device);
+ * - AtDebug* stubs so every command still answers without a kernel;
+ * - AtTaskSpawn that runs the loop on the calling thread, plus main().
  */
 
 #ifndef _DEFAULT_SOURCE
-#define _DEFAULT_SOURCE /* 启用 cfmakeraw、CLOCK_MONOTONIC 等特性，配合 -std=c99 */
+#define _DEFAULT_SOURCE /* enables cfmakeraw, CLOCK_MONOTONIC etc., together with -std=c99 */
 #endif
 
 #include "at_command_lite.h"
@@ -39,28 +40,29 @@
 #include <time.h>
 #include <unistd.h>
 
-/* ------------------------------- UART 端口 -------------------------------- */
+/* ------------------------------- UART port -------------------------------- */
 
-/** 默认串口设备节点路径，可被 -d 选项覆盖（见 main()）。 */
+/** Default serial device node path, overridable via the -d option (see main()). */
 #define AT_PORTIX_DEV_DEFAULT "/dev/ttyUSB0"
-/** 预留的空闲轮询间隔（毫秒）；当前文件内未被引用，仅作配置占位。 */
+/** Reserved idle polling interval in ms; unreferenced in this file, kept as a config placeholder. */
 #define AT_PORTIX_IDLE_MS 100
 
-/* 主机侧串口文件描述符：-1 表示未打开。
- * 由 AtUartPortInit() 写、AtUartPortReadByte/Write/Deinit() 读；非线程安全。 */
+/* Host-side serial file descriptor: -1 means not open.
+ * Written by AtUartPortInit(), read by AtUartPortReadByte/Write/Deinit(); not thread safe. */
 static int g_portFd = -1;
-/* 主机侧串口设备节点路径缓冲：初值为 AT_PORTIX_DEV_DEFAULT。
- * 由 AtUartPortSetDevice() 写、AtUartPortInit() 读；长度固定 128 字节。 */
+/* Host-side serial device node buffer: initialized to AT_PORTIX_DEV_DEFAULT.
+ * Written by AtUartPortSetDevice(), read by AtUartPortInit(); fixed 128 bytes. */
 static char g_portDev[128] = AT_PORTIX_DEV_DEFAULT;
 
 /**
- * @brief 设置主机侧串口设备路径。
+ * @brief Set the host-side serial device path.
  *
- * @param dev 设备节点路径，如 "/dev/ttyUSB0"；为 NULL、空串或长度达到
- *            g_portDev 容量时不修改，保持原值。
- * @return 无返回值。
- * @note 仅主机侧有意义，由 main() 的 -d 选项调用；只写全局 g_portDev，
- *       必须在 AtUartPortInit() 之前调用才生效。
+ * @param dev Device node path, e.g. "/dev/ttyUSB0"; NULL, an empty
+ *            string or a length reaching the g_portDev capacity leaves
+ *            the current value untouched.
+ * @return No return value.
+ * @note Host-only, called by main() for the -d option; only writes the
+ *       global g_portDev and must be called before AtUartPortInit().
  */
 void AtUartPortSetDevice(const char *dev)
 {
@@ -71,11 +73,13 @@ void AtUartPortSetDevice(const char *dev)
 }
 
 /**
- * @brief 将整数波特率转换为 termios 的 speed_t 常量。
+ * @brief Convert an integer baud rate to a termios speed_t constant.
  *
- * @param baud 波特率，单位 bit/s，支持 9600~921600 的常用档位。
- * @return 对应的 speed_t 常量（如 B115200）；不支持的值回退为 B115200。
- * @note 静态函数，仅被 AtUartPortInit() 调用；不打开任何设备，不修改全局状态。
+ * @param baud Baud rate in bit/s, common values 9600..921600.
+ * @return The matching speed_t constant (e.g. B115200); unsupported
+ *         values fall back to B115200.
+ * @note Static, called by AtUartPortInit() only; opens no device and
+ *       touches no global state.
  */
 static speed_t AtPortixBaudToSpeed(unsigned int baud)
 {
@@ -102,30 +106,35 @@ static speed_t AtPortixBaudToSpeed(unsigned int baud)
 }
 
 /**
- * @brief 按参数打开并配置主机侧串口（termios）。
+ * @brief Open and configure the host-side serial port (termios).
  *
- * @param config 串口参数，不允许为 NULL；port 字段在主机侧无意义，实际使用 g_portDev。
- * @return AT_OK 表示成功；AT_ERROR 表示参数非法、打开设备或 termios 配置失败。
- * @note 主机侧仅有一个端口，路径由 -d 选择；重复调用会先关闭旧句柄 g_portFd 再
- *       重新打开。配置为 raw 模式（数据位/停止位/校验位按 config），VMIN=0、
- *       VTIME=1，使单次 read 最多阻塞 100 ms，保持循环响应及时。
+ * @param config Serial parameters, must not be NULL; the port field is
+ *               meaningless on the host, g_portDev is used instead.
+ * @return AT_OK on success; AT_ERROR on invalid arguments, an open or
+ *         termios configuration failure.
+ * @note The host has a single port selected via -d; repeated calls
+ *       close the old g_portFd before reopening. Configured in raw
+ *       mode (data/stop/parity bits from config) with VMIN=0 and
+ *       VTIME=1, so a single read blocks at most 100 ms keeping the
+ *       loop responsive.
  */
 int AtUartPortInit(const AtUartConfig *config)
 {
     if (config == NULL) {
         return AT_ERROR;
     }
-    /* 主机侧只有一个端口；设备路径由 -d 选项指定（见 g_portDev）。 */
+    /* The host owns a single port; the device path comes from the -d
+     * option (see g_portDev). */
     if (g_portFd >= 0) {
         (void)close(g_portFd);
         g_portFd = -1;
     }
-    /* 新建的串口文件描述符，配置成功后保存到 g_portFd。 */
+    /* Fresh serial file descriptor, stored into g_portFd on success. */
     int fd = open(g_portDev, O_RDWR | O_NOCTTY);
     if (fd < 0) {
         return AT_ERROR;
     }
-    /* termios 配置结构体：先读取当前值，再在其上修改。 */
+    /* termios configuration: read the current values first, then edit. */
     struct termios tio;
     if (tcgetattr(fd, &tio) != 0) {
         (void)close(fd);
@@ -159,7 +168,7 @@ int AtUartPortInit(const AtUartConfig *config)
         tio.c_cflag |= PARENB | PARODD;
     }
     tio.c_cc[VMIN] = 0;
-    tio.c_cc[VTIME] = 1; /* 单次 read 最多阻塞 100 ms，保持接收循环响应及时 */
+    tio.c_cc[VTIME] = 1; /* a single read blocks at most 100 ms, keeping the receive loop responsive */
     if (tcsetattr(fd, TCSANOW, &tio) != 0) {
         (void)close(fd);
         return AT_ERROR;
@@ -169,12 +178,14 @@ int AtUartPortInit(const AtUartConfig *config)
 }
 
 /**
- * @brief 从已打开的端口读取一个字节。
+ * @brief Read one byte from the opened port.
  *
- * @param byte 输出参数，接收读到的字节，不允许为 NULL。
- * @return 1 表示读到 1 字节；0 表示当前无数据（含 n==0、EAGAIN、EINTR）；-1 表示
- *         参数非法、端口未打开或 read 发生致命错误。
- * @note 受 VTIME=1 控制，无数据时最多阻塞 100 ms 后返回 0；被 AtUartRecvLine() 轮询。
+ * @param byte Output receiving the byte, must not be NULL.
+ * @return 1 when one byte was read; 0 when no data right now (n==0,
+ *         EAGAIN, EINTR included); -1 on invalid arguments, a closed
+ *         port or a fatal read error.
+ * @note Bounded by VTIME=1: at most 100 ms of blocking before
+ *       returning 0; polled by AtUartRecvLine().
  */
 int AtUartPortReadByte(uint8_t *byte)
 {
@@ -192,20 +203,22 @@ int AtUartPortReadByte(uint8_t *byte)
 }
 
 /**
- * @brief 向端口写出原始字节，内部循环处理短写直到全部写完或出错。
+ * @brief Write raw bytes to the port, looping over short writes until
+ *        complete or failed.
  *
- * @param data 数据起始地址，不允许为 NULL。
- * @param len  字节数。
- * @return AT_OK 表示全部写出；AT_ERROR 表示参数非法、端口未打开或 write 失败
- *         （EAGAIN/EINTR 之外的错误）。
- * @note 被 AtUartSendData() 调用；对 EAGAIN/EINTR 自动重试，不写日志。
+ * @param data Start of the data, must not be NULL.
+ * @param len  Number of bytes.
+ * @return AT_OK when fully written; AT_ERROR on invalid arguments, a
+ *         closed port or a write failure (other than EAGAIN/EINTR).
+ * @note Called by AtUartSendData(); retries EAGAIN/EINTR
+ *       automatically, no logging.
  */
 int AtUartPortWrite(const uint8_t *data, size_t len)
 {
     if (data == NULL || g_portFd < 0) {
         return AT_ERROR;
     }
-    /* 已成功写出的字节数，从 0 累加到 len。 */
+    /* Bytes successfully written, accumulated from 0 up to len. */
     size_t done = 0;
     while (done < len) {
         ssize_t n = write(g_portFd, data + done, len - done);
@@ -221,25 +234,28 @@ int AtUartPortWrite(const uint8_t *data, size_t len)
 }
 
 /**
- * @brief 按指定毫秒数让出 CPU（主机侧用 nanosleep 实现）。
+ * @brief Yield the CPU for the given milliseconds (nanosleep on the host).
  *
- * @param ms 等待时长，单位 ms；0 时仍会发起一次 nanosleep（可能立即返回）。
- * @return 无返回值。
- * @note 被 AtUartRecvLine() 在无数据时调用，避免忙等；第二个参数传 NULL，
- *       被信号中断时不保留剩余时间。
+ * @param ms Wait in ms; 0 still issues one nanosleep (which may return
+ *           immediately).
+ * @return No return value.
+ * @note Called by AtUartRecvLine() when out of data to avoid busy
+ *       waiting; the second argument is NULL so an interrupted sleep
+ *       does not resume the remainder.
  */
 void AtUartPortIdle(int ms)
 {
-    /* nanosleep 的入参：tv_sec 秒 + tv_nsec 纳秒。 */
+    /* nanosleep input: tv_sec seconds + tv_nsec nanoseconds. */
     struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
     (void)nanosleep(&ts, NULL);
 }
 
 /**
- * @brief 关闭主机侧端口句柄。
+ * @brief Close the host-side port handle.
  *
- * @return 无返回值。
- * @note 将全局 g_portFd 置 -1；未初始化（g_portFd < 0）时调用无副作用。
+ * @return No return value.
+ * @note Resets the global g_portFd to -1; a no-op when uninitialized
+ *       (g_portFd < 0).
  */
 void AtUartPortDeinit(void)
 {
@@ -249,14 +265,14 @@ void AtUartPortDeinit(void)
     }
 }
 
-/* ------------------------------- 调试数据桩 ------------------------------- */
+/* ------------------------------- Debug data stubs ------------------------------- */
 
 /**
- * @brief 取主机启动后的单调时钟毫秒数。
+ * @brief Monotonic milliseconds since host start.
  *
- * @return 自系统启动以来的毫秒数，单位 ms。
- * @note 静态函数，仅被 AtDebugGetUptimeMs() 调用；基于 CLOCK_MONOTONIC，
- *       不受系统时间回拨影响。
+ * @return Milliseconds since system boot.
+ * @note Static, called by AtDebugGetUptimeMs() only; based on
+ *       CLOCK_MONOTONIC, unaffected by wall-clock jumps.
  */
 static uint64_t AtPortixUpMs(void)
 {
@@ -266,13 +282,15 @@ static uint64_t AtPortixUpMs(void)
 }
 
 /**
- * @brief 取内存信息（主机侧桩：固定模拟值，不访问真实内核）。
+ * @brief Get memory info (host stub: fixed simulated values, no real kernel).
  *
- * @param info 输出参数，不允许为 NULL；写入 totalSize=256 KiB、usedSize=96 KiB、
- *             freeSize=160 KiB、maxFreeNode=120 KiB 等模拟值。
- * @return AT_OK 表示成功；AT_ERROR 表示 info 为 NULL。
- * @note 主机侧无真实内核，返回编译期常量，仅供主机联调与测试；设备侧实现见
- *       vendor/hi3863/at_debug_hi3863.c。
+ * @param info Output, must not be NULL; filled with totalSize=256 KiB,
+ *             usedSize=96 KiB, freeSize=160 KiB, maxFreeNode=120 KiB
+ *             and other simulated values.
+ * @return AT_OK on success; AT_ERROR when info is NULL.
+ * @note The host has no real kernel, so compile-time constants are
+ *       returned for host-side bring-up and tests only; the device
+ *       implementation is vendor/hi3863/at_debug_hi3863.c.
  */
 int AtDebugGetMemInfo(AtMemInfo *info)
 {
@@ -291,21 +309,23 @@ int AtDebugGetMemInfo(AtMemInfo *info)
 }
 
 /**
- * @brief 取任务列表（主机侧桩：4 条固定模拟任务）。
+ * @brief Get the task list (host stub: 4 fixed simulated tasks).
  *
- * @param tasks 输出数组，不允许为 NULL。
- * @param max   可写入的最大条目数。
- * @param count 输出参数，不允许为 NULL，返回实际写入条目数（≤max 且 ≤4）。
- * @return AT_OK 表示成功；AT_ERROR 表示 tasks 或 count 为 NULL。
- * @note 始终填充模拟任务名 "at_cmd"/"idle"/"hilog_svc"/"app_main"，taskId 为下标，
- *       优先级 24 起、栈使用量按 index 递增，仅供主机联调。
+ * @param tasks Output array, must not be NULL.
+ * @param max   Maximum entries writable.
+ * @param count Output, must not be NULL, receives the actual count
+ *              (<= max and <= 4).
+ * @return AT_OK on success; AT_ERROR when tasks or count is NULL.
+ * @note Always fills the simulated names "at_cmd"/"idle"/"hilog_svc"/
+ *       "app_main" with index task ids, priorities from 24 and stack
+ *       usage growing with the index; host bring-up only.
  */
 int AtDebugGetTaskList(AtTaskBrief *tasks, size_t max, size_t *count)
 {
     if (tasks == NULL || count == NULL) {
         return AT_ERROR;
     }
-    /* 固定的 4 个模拟任务名；仅用于主机侧测试。 */
+    /* The 4 fixed simulated task names; host-side testing only. */
     static const char *names[] = {"at_cmd", "idle", "hilog_svc", "app_main"};
     *count = 0;
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && *count < max; i++) {
@@ -325,38 +345,42 @@ int AtDebugGetTaskList(AtTaskBrief *tasks, size_t max, size_t *count)
 }
 
 /**
- * @brief 取整机 CPU 使用率（主机侧桩：固定 23.45%）。
+ * @brief Get whole-machine CPU usage (host stub: fixed 23.45%).
  *
- * @param percentX100 输出参数，不允许为 NULL；写入 2345（单位 0.01%，即 23.45%）。
- * @return AT_OK 表示成功；AT_ERROR 表示参数为 NULL。
+ * @param percentX100 Output, must not be NULL; receives 2345 (unit
+ *                    0.01%, i.e. 23.45%).
+ * @return AT_OK on success; AT_ERROR when the argument is NULL.
  */
 int AtDebugGetSystemCpuUsage(uint32_t *percentX100)
 {
     if (percentX100 == NULL) {
         return AT_ERROR;
     }
-    *percentX100 = 2345; /* 固定 2345，即 23.45% */
+    *percentX100 = 2345; /* fixed 2345, i.e. 23.45% */
     return AT_OK;
 }
 
 /**
- * @brief 取各任务 CPU 使用率（主机侧桩：5 条固定模拟值）。
+ * @brief Get per-task CPU usage (host stub: 5 fixed simulated values).
  *
- * @param usages 输出数组，不允许为 NULL。
- * @param max    可写入的最大条目数。
- * @param count  输出参数，不允许为 NULL，返回实际写入条目数（≤max 且 ≤5）。
- * @return AT_OK 表示成功；AT_ERROR 表示参数为 NULL。
- * @note 任务名循环取自 4 个固定名字（下标对 4 取模），percentX100 取自编译期常量
- *       数组，仅供主机联调。
+ * @param usages Output array, must not be NULL.
+ * @param max    Maximum entries writable.
+ * @param count  Output, must not be NULL, receives the actual count
+ *               (<= max and <= 5).
+ * @return AT_OK on success; AT_ERROR on NULL arguments.
+ * @note Task names cycle over 4 fixed names (index modulo 4),
+ *       percentX100 comes from a compile-time constant array; host
+ *       bring-up only.
  */
 int AtDebugGetTaskCpuUsage(AtTaskCpuUsage *usages, size_t max, size_t *count)
 {
     if (usages == NULL || count == NULL) {
         return AT_ERROR;
     }
-    /* 固定的 4 个模拟任务名；perTask 有 5 个值，超出名字时循环复用。 */
+    /* The 4 fixed simulated task names; perTask has 5 values, names
+     * wrap around past the end. */
     static const char *names[] = {"at_cmd", "idle", "hilog_svc", "app_main"};
-    /* 每个任务的 CPU 使用率（单位 0.01%），模拟值。 */
+    /* Per-task CPU usage (unit 0.01%), simulated. */
     static const uint32_t perTask[] = {2345, 1200, 35, 120, 432};
     *count = 0;
     for (size_t i = 0; i < sizeof(perTask) / sizeof(perTask[0]) && *count < max; i++) {
@@ -371,12 +395,12 @@ int AtDebugGetTaskCpuUsage(AtTaskCpuUsage *usages, size_t max, size_t *count)
 }
 
 /**
- * @brief 取平台信息字符串（主机侧桩：固定标识串）。
+ * @brief Get the platform info string (host stub: fixed identifier).
  *
- * @param buf  输出缓冲区，不允许为 NULL。
- * @param size 缓冲区字节数，必须大于 0。
- * @return AT_OK 表示成功；AT_ERROR 表示参数非法。
- * @note 写入固定串 "posix-host stub (hdc_lite test)"，主机专用标识。
+ * @param buf  Output buffer, must not be NULL.
+ * @param size Buffer size in bytes, must be greater than 0.
+ * @return AT_OK on success; AT_ERROR on invalid arguments.
+ * @note Writes the fixed host-only string "posix-host stub (hdc_lite test)".
  */
 int AtDebugGetPlatformInfo(char *buf, size_t size)
 {
@@ -388,11 +412,12 @@ int AtDebugGetPlatformInfo(char *buf, size_t size)
 }
 
 /**
- * @brief 取系统运行时长（主机侧：真实单调时钟，非固定桩）。
+ * @brief Get the system uptime (host: real monotonic clock, not a fixed stub).
  *
- * @param ms 输出参数，不允许为 NULL，写入自启动以来的毫秒数。
- * @return AT_OK 表示成功；AT_ERROR 表示参数为 NULL。
- * @note 调用 AtPortixUpMs() 取真实值，不像其它桩返回固定值。
+ * @param ms Output, must not be NULL, receives milliseconds since start.
+ * @return AT_OK on success; AT_ERROR when the argument is NULL.
+ * @note Calls AtPortixUpMs() for the real value, unlike the other
+ *       stubs returning constants.
  */
 int AtDebugGetUptimeMs(uint64_t *ms)
 {
@@ -404,17 +429,19 @@ int AtDebugGetUptimeMs(uint64_t *ms)
 }
 
 /**
- * @brief 取主机当前日期时间（本地时区，非 UTC）。
+ * @brief Get the host date and time (local timezone, not UTC).
  *
- * @param dt 输出参数，不允许为 NULL。
- * @return AT_OK 表示成功；AT_ERROR 表示 dt 为 NULL 或 time()/localtime_r() 失败。
- * @note 使用本地时间；年份为完整年份（tm_year + 1900），月份为 1~12。
+ * @param dt Output, must not be NULL.
+ * @return AT_OK on success; AT_ERROR when dt is NULL or time()/
+ *         localtime_r() fails.
+ * @note Uses local time; the year is complete (tm_year + 1900) and
+ *       the month is 1..12.
  */
 int AtDebugGetDateTime(AtDateTime *dt)
 {
-    /* 当前 UTC 秒级时间戳。 */
+    /* Current UTC timestamp in seconds. */
     time_t now;
-    /* 按本地时区分解后的年月日时分秒。 */
+    /* Year/month/day/hour/minute/second split in the local timezone. */
     struct tm local;
 
     if (dt == NULL) {
@@ -434,10 +461,10 @@ int AtDebugGetDateTime(AtDateTime *dt)
 }
 
 /**
- * @brief 模拟重启（主机侧桩：仅打印提示，不真正重启）。
+ * @brief Simulated reboot (host stub: prints a notice, does not reboot).
  *
- * @return 始终返回 AT_OK。
- * @note 只向 stdout 打印一行提示，不执行系统重启；仅供主机联调。
+ * @return Always AT_OK.
+ * @note Only prints one line to stdout; host bring-up only.
  */
 int AtDebugReboot(void)
 {
@@ -445,17 +472,19 @@ int AtDebugReboot(void)
     return AT_OK;
 }
 
-/* 日志暂停标志（主机侧桩）：仅记录状态，不真正停止日志输出。
- * 由 AtDebugSetLogPaused() 写、AtDebugGetLogPaused() 读；初值 0 表示未暂停。 */
+/* Log pause flag (host stub): records the state only, does not really
+ * stop log output. Written by AtDebugSetLogPaused(), read by
+ * AtDebugGetLogPaused(); initial 0 means not paused. */
 static int g_logPaused = 0;
 
 /**
- * @brief 设置日志暂停标志（主机侧桩）。
+ * @brief Set the log pause flag (host stub).
  *
- * @param paused 非 0 表示暂停，0 表示恢复。
- * @return 始终返回 AT_OK。
- * @note 仅写全局 g_logPaused，不影响 AT_LOG_* 的实际输出（与设备侧通过
- *       HiLogSetLogLevel 控制 hilog 的行为不同）。
+ * @param paused Non-zero pauses, 0 resumes.
+ * @return Always AT_OK.
+ * @note Only writes the global g_logPaused; AT_LOG_* output is
+ *       unaffected (unlike the device side, which steers hilog via
+ *       HiLogSetLogLevel).
  */
 int AtDebugSetLogPaused(int paused)
 {
@@ -464,41 +493,44 @@ int AtDebugSetLogPaused(int paused)
 }
 
 /**
- * @brief 读取日志暂停标志（主机侧桩）。
+ * @brief Read the log pause flag (host stub).
  *
- * @return 当前暂停状态：1 表示暂停，0 表示未暂停。
- * @note 直接返回全局 g_logPaused；不做真实的日志开关。
+ * @return Current state: 1 paused, 0 not paused.
+ * @note Returns the global g_logPaused directly; no real log switch.
  */
 int AtDebugGetLogPaused(void)
 {
     return g_logPaused;
 }
 
-/* ------------------------------- 任务创建与主函数 --------------------------- */
+/* ------------------------------- Task spawn and main --------------------------- */
 
 /**
- * @brief 启动 AT 通道任务（主机侧桩：在调用线程直接运行任务体）。
+ * @brief Start the AT channel task (host stub: runs the body on the calling thread).
  *
- * @param body 任务体函数指针，不允许为 NULL；参数固定传 NULL。
- * @return AT_OK 表示成功（body 返回后）；AT_ERROR 表示 body 为 NULL。
- * @note 主机侧不创建新线程，直接在当前线程执行 body(NULL)，因此 main() 会阻塞
- *       直到任务循环退出；设备侧（见 at_port_hi3863.c）才会 osThreadNew 建任务。
+ * @param body Task body function pointer, must not be NULL; the
+ *             argument is always NULL.
+ * @return AT_OK on success (after body returns); AT_ERROR when body is NULL.
+ * @note The host spawns no thread and runs body(NULL) on the current
+ *       thread, so main() blocks until the task loop exits; the device
+ *       side (at_port_hi3863.c) creates a real task with osThreadNew.
  */
 int AtTaskSpawn(AtTaskBody body)
 {
     if (body == NULL) {
         return AT_ERROR;
     }
-    body(NULL); /* 在调用线程上运行任务循环，阻塞到循环退出 */
+    body(NULL); /* run the task loop on the calling thread, blocking until it exits */
     return AT_OK;
 }
 
 /**
- * @brief 打印主机程序的命令行用法到 stderr。
+ * @brief Print the host program usage to stderr.
  *
- * @param prog 程序名（argv[0]），显示在用法提示中。
- * @return 无返回值。
- * @note 静态函数，由 main() 在 -h 或参数错误时调用；不修改全局状态。
+ * @param prog Program name (argv[0]) shown in the usage text.
+ * @return No return value.
+ * @note Static, called by main() for -h or on an option error; touches
+ *       no global state.
  */
 static void AtPortixUsage(const char *prog)
 {
@@ -512,21 +544,25 @@ static void AtPortixUsage(const char *prog)
 }
 
 /**
- * @brief 主机侧 hdc_lite 入口：解析参数、覆盖 UART 配置并启动 AT 任务。
+ * @brief Host-side hdc_lite entry: parses options, overrides the UART
+ *        config and starts the AT task.
  *
- * @param argc 参数个数。
- * @param argv 参数数组，支持 -d dev（设备节点）、-b baud（波特率）、-h（帮助）、
- *             -v（版本）。
- * @return 0 表示正常返回；1 表示参数错误或 AtTaskStartup() 失败。
- * @note 未传 -b 时 baud 为 0，AtUartOverride() 不覆盖，实际使用 AT_CFG_UART_BAUD
- *       （115200）。AtTaskStartup() 在主机侧于当前线程运行任务循环，循环退出后
- *       才会执行后续的 "COM ready" 打印与 AtUartDeinit() 收尾。
+ * @param argc Argument count.
+ * @param argv Argument array, supporting -d dev (device node), -b baud
+ *             (baud rate), -h (help) and -v (version).
+ * @return 0 on a normal return; 1 on an option error or an
+ *         AtTaskStartup() failure.
+ * @note Without -b the baud stays 0, AtUartOverride() skips it and
+ *       AT_CFG_UART_BAUD (115200) applies. AtTaskStartup() runs the
+ *       task loop on the current thread on the host; the "COM ready"
+ *       print and the AtUartDeinit() teardown happen only after the
+ *       loop exits.
  */
 int main(int argc, const char *argv[])
 {
-    /* -d 选项指定的设备节点路径；未指定时为 NULL，保持默认设备。 */
+    /* Device node path from -d; NULL when absent, keeping the default. */
     const char *dev = NULL;
-    /* -b 选项指定的波特率；0 表示未指定，由 AtUartOverride() 保持默认。 */
+    /* Baud rate from -b; 0 means absent, AtUartOverride() keeps the default. */
     unsigned int baud = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-d") == 0 && i + 1 < argc) {

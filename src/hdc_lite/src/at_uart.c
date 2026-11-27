@@ -15,7 +15,8 @@
 
 /**
  * @file at_uart.c
- * @brief AT 通道 UART 层（AtCmd 接收侧）：在板级端口适配层之上完成按行组包与原始发送。
+ * @brief AT channel UART layer (AtCmd receive side): line assembly and raw
+ *        transmission on top of the board port adaptation layer.
  */
 
 #include "at_uart.h"
@@ -26,22 +27,26 @@
 
 #include <string.h>
 
-/* UART 参数：初值取 at_cfg.h 默认值，可经 AtUartOverride() 在初始化前覆盖。
- * 仅由 AtUartOverride() 写，由 AtUartInit() 读并下发给端口适配层；非线程安全。 */
+/* UART parameters: initialized from the at_cfg.h defaults, overridable via
+ * AtUartOverride() before init. Written by AtUartOverride() only, read by
+ * AtUartInit() and passed down to the port layer; not thread safe. */
 static AtUartConfig g_uartConfig = AT_CFG_UART_DEFAULT_CONFIG;
 
-/* 响应输出重定向目标：NULL 表示直接写本端口。
- * 由 AtUartSetSink() 写、AtUartSend() 读；传 NULL 即恢复串口直发。 */
+/* Response output redirection target: NULL means write to this port.
+ * Written by AtUartSetSink(), read by AtUartSend(); passing NULL restores
+ * direct UART output. */
 static AtUartSink g_atUartSink = NULL;
 
 /**
- * @brief 在 AtUartInit() 之前按需覆盖 UART 参数。
+ * @brief Override UART parameters before AtUartInit().
  *
- * @param cfg 待应用的参数；为 NULL 时直接返回，不做任何修改。
- * @return 无返回值。
- * @note 逐字段判断：port 为 AT_UART_PORT_KEEP、baudRate/dataBits/stopBits 为 0、
- *       parity 为 AT_UART_PARITY_NONE 时均保留原值，因此无法用本接口把校验位
- *       显式改回无校验。只改写全局 g_uartConfig，须在初始化前调用。
+ * @param cfg Parameters to apply; a NULL pointer returns without changes.
+ * @return No return value.
+ * @note Field by field: port == AT_UART_PORT_KEEP, baudRate/dataBits/
+ *       stopBits == 0 and parity == AT_UART_PARITY_NONE all keep the
+ *       current value, so the interface cannot explicitly set parity
+ *       back to none. Only writes the global g_uartConfig; must be
+ *       called before initialization.
  */
 void AtUartOverride(const AtUartConfig *cfg)
 {
@@ -66,12 +71,13 @@ void AtUartOverride(const AtUartConfig *cfg)
 }
 
 /**
- * @brief 记录当前 UART 参数并初始化端口。
+ * @brief Log the current UART parameters and initialize the port.
  *
- * @return AT_OK 表示成功；AT_ERROR 表示端口打开或参数配置失败（来自
- *         AtUartPortInit()）。
- * @note 由 AtTaskInit() 在 AT 任务体内调用；先经 AT_LOG_INFO 输出端口号、波特率、
- *       数据位、停止位与校验方式，再打开端口。POSIX 侧会改写全局 g_portFd。
+ * @return AT_OK on success; AT_ERROR when the port open or parameter
+ *         setup fails (from AtUartPortInit()).
+ * @note Called by AtTaskInit() inside the AT task; logs port, baud rate,
+ *       data bits, stop bits and parity via AT_LOG_INFO first, then opens
+ *       the port. The POSIX side rewrites the global g_portFd.
  */
 int AtUartInit(void)
 {
@@ -83,10 +89,11 @@ int AtUartInit(void)
 }
 
 /**
- * @brief 关闭 AT UART。
+ * @brief Close the AT UART.
  *
- * @return 无返回值。
- * @note 直接转调 AtUartPortDeinit()；关闭后需重新 AtUartInit() 才能收发。
+ * @return No return value.
+ * @note Forwards to AtUartPortDeinit(); after closing, AtUartInit() is
+ *       required again before any I/O.
  */
 void AtUartDeinit(void)
 {
@@ -94,13 +101,15 @@ void AtUartDeinit(void)
 }
 
 /**
- * @brief 发送原始字节，不做转义、不分片、不追加 CRLF。
+ * @brief Send raw bytes with no escaping, no chunking, no CRLF appended.
  *
- * @param data 数据起始地址，不允许为 NULL。
- * @param len  字节数，必须大于 0。
- * @return AT_OK 表示全部写出；AT_ERROR 表示参数非法或端口写失败。
- * @note 整段一次性交给 AtUartPortWrite()，由端口层内部循环写完；本函数不关心
- *       分片边界，调用方需保证 data 在返回前有效。
+ * @param data Start of the data, must not be NULL.
+ * @param len  Number of bytes, must be greater than 0.
+ * @return AT_OK when fully written; AT_ERROR on invalid arguments or a
+ *         port write failure.
+ * @note The whole block goes to AtUartPortWrite() at once; the port layer
+ *       loops internally until done. This function is unaware of chunk
+ *       boundaries; the caller keeps data valid until it returns.
  */
 int AtUartSendData(const uint8_t *data, size_t len)
 {
@@ -111,12 +120,14 @@ int AtUartSendData(const uint8_t *data, size_t len)
 }
 
 /**
- * @brief 设置或清空响应输出重定向。
+ * @brief Set or clear the response output redirection.
  *
- * @param sink 输出回调；非 NULL 时 AtUartSend() 改为调用它输出，传 NULL 表示
- *             清空重定向、恢复直接写串口。
- * @return 无返回值。
- * @note 仅写全局 g_atUartSink，无锁保护；应在 AT 任务启动前或与发送互斥时调用。
+ * @param sink Output callback; when non-NULL, AtUartSend() calls it
+ *             instead; NULL clears the redirection and restores direct
+ *             UART output.
+ * @return No return value.
+ * @note Only writes the global g_atUartSink with no lock; call before
+ *       the AT task starts or mutually excluded with sends.
  */
 void AtUartSetSink(AtUartSink sink)
 {
@@ -124,13 +135,15 @@ void AtUartSetSink(AtUartSink sink)
 }
 
 /**
- * @brief 发送一个以 '\0' 结尾的字符串，原样输出，不追加换行。
+ * @brief Send a null-terminated string as is, no line break appended.
  *
- * @param text 待发送文本，不允许为 NULL。
- * @return AT_OK 表示已交给 sink 或全部字节写出；AT_ERROR 表示 text 为 NULL 或
- *         端口写失败。
- * @note 已设置 sink 时不写串口，直接回调并返回 AT_OK；否则按 strlen 长度调用
- *       AtUartSendData()。CRLF 需由调用方附加（如 AtRespPrintf() 会追加 "\r\n"）。
+ * @param text Text to send, must not be NULL.
+ * @return AT_OK when handed to the sink or fully written; AT_ERROR when
+ *         text is NULL or the port write fails.
+ * @note With a sink set, the sink is invoked and AT_OK returned without
+ *       touching the UART; otherwise AtUartSendData() is called with the
+ *       strlen length. CRLF is the caller's business (AtRespPrintf()
+ *       appends "\r\n").
  */
 int AtUartSend(const char *text)
 {
@@ -145,16 +158,21 @@ int AtUartSend(const char *text)
 }
 
 /**
- * @brief 以轮询方式从端口组装一行以 '\n' 结尾的文本。
+ * @brief Assemble one line of text from the port by polling.
  *
- * @param line      输出缓冲区，不允许为 NULL；进入时先写 line[0] = '\0'。
- * @param size      缓冲区字节数，必须大于 0；最多保存 size - 1 个字符。
- * @param timeoutMs 最长等待时间，单位 ms；-1 表示一直等到完整一行。
- * @return AT_OK（取到一行，含超时返回的部分行）、AT_ERR_EMPTY（超时且未收到
- *         任何字节）、AT_ERR_OVERFLOW（行超长，剩余部分已丢弃）、AT_ERROR
- *         （参数非法或端口读失败）。
- * @note 在 AT 任务主循环中阻塞调用：无数据时等待 AT_CFG_RECV_IDLE_MS 毫秒并累加
- *       超时计数；'\r' 一律跳过，只有收到 '\n' 或等待超时才结束一行。
+ * @param line      Output buffer, must not be NULL; line[0] is set to
+ *                  '\0' on entry.
+ * @param size      Buffer size in bytes, must be greater than 0; at most
+ *                  size - 1 characters are stored.
+ * @param timeoutMs Maximum wait in ms; -1 waits indefinitely for a
+ *                  complete line.
+ * @return AT_OK (a line was read, including a partial line returned on
+ *         timeout), AT_ERR_EMPTY (timeout with not a single byte),
+ *         AT_ERR_OVERFLOW (line too long, remainder dropped), AT_ERROR
+ *         (invalid arguments or a port read failure).
+ * @note Called blocking from the AT task main loop: with no data it
+ *       waits AT_CFG_RECV_IDLE_MS ms and accumulates the timeout count;
+ *       '\r' is always skipped; only '\n' or a timeout ends the line.
  */
 int AtUartRecvLine(char *line, size_t size, int timeoutMs)
 {
@@ -163,11 +181,12 @@ int AtUartRecvLine(char *line, size_t size, int timeoutMs)
     }
     line[0] = '\0';
 
-    /* 已写入 line 的字符数，不含结尾 '\0'。 */
+    /* Characters written into line, excluding the final '\0'. */
     size_t used = 0;
-    /* 已累计的空轮询等待时间，单位 ms；每收到一个字节即清零。 */
+    /* Accumulated idle wait in ms; reset on every received byte. */
     int waited = 0;
-    /* 置 1 表示本行已溢出，后续字符全部丢弃直到遇到 '\n'。 */
+    /* Set to 1 once the line overflows; further bytes are dropped
+     * until '\n' arrives. */
     int overflow = 0;
     for (;;) {
         uint8_t ch = 0;
@@ -186,7 +205,7 @@ int AtUartRecvLine(char *line, size_t size, int timeoutMs)
             if (used + 1 < size && !overflow) {
                 line[used++] = (char)ch;
             } else {
-                overflow = 1; /* 溢出：丢弃本行剩余字符，直到遇到 '\n' */
+                overflow = 1; /* overflow: drop the rest of the line until '\n' */
             }
             continue;
         }

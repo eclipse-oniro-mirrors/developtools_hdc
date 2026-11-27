@@ -15,16 +15,20 @@
 
 /**
  * @file at_log.h
- * @brief hdc_lite 的日志接口，沿用 hdc 的日志约定。
+ * @brief hdc_lite logging interface, following the hdc conventions.
  *
- * 接口与 developtools/hdc（base.h / log.h）对齐：AT_LOG_FATAL/ERROR/WARN/INFO/DEBUG
- * 对应 HDC_LOG_*，级别序与 HdcLogLevel 相同（OFF=0 ... DEBUG=5），运行期闸门
- * AtLogIsLoggable 对应 Base::IsLoggable，默认级别为 INFO。
+ * The interface aligns with developtools/hdc (base.h / log.h):
+ * AT_LOG_FATAL/ERROR/WARN/INFO/DEBUG correspond to HDC_LOG_*, the level
+ * order matches HdcLogLevel (OFF=0 ... DEBUG=5), the runtime gate
+ * AtLogIsLoggable corresponds to Base::IsLoggable, and the default
+ * level is INFO.
  *
- * 输出后端随平台不同：
- * - liteos_m 设备：AT_LOG_* 宏直接 printf 到控制台串口（L0 的 hilog_lite 模块表
- *   固定为内置模块，无法注册自建模块），与 SDK 启动日志共用同一路串口。
- * - POSIX 主机：按 hdc 主机风格输出到 stdout，格式为 "[LEVEL][file:line] message"。
+ * The output backend depends on the platform:
+ * - liteos_m device: the AT_LOG_* macros printf straight to the console
+ *   UART (the L0 hilog_lite module table is fixed to builtin modules,
+ *   custom ones cannot register), shared with the SDK boot log.
+ * - POSIX host: prints to stdout in hdc host style, formatted as
+ *   "[LEVEL][file:line] message".
  */
 
 #ifndef AT_LOG_H
@@ -38,71 +42,80 @@
 extern "C" {
 #endif // __cplusplus
 
-/** 日志级别，顺序与 developtools/hdc 的 HdcLogLevel 一致（数值越大越详细）。 */
+/** Log level, ordered like HdcLogLevel in developtools/hdc (larger is more verbose). */
 typedef enum {
-    AT_LOG_OFF = 0,   /**< 关闭日志输出 */
-    AT_LOG_FATAL = 1, /**< 致命错误 */
-    AT_LOG_ERROR = 2, /**< 错误 */
-    AT_LOG_WARN = 3,  /**< 警告 */
-    AT_LOG_INFO = 4,  /**< 一般信息（默认级别） */
-    AT_LOG_DEBUG = 5, /**< 调试跟踪（收发/执行） */
-    AT_LOG_ALL = 6,   /**< 全部输出 */
+    AT_LOG_OFF = 0,   /**< Logging off */
+    AT_LOG_FATAL = 1, /**< Fatal error */
+    AT_LOG_ERROR = 2, /**< Error */
+    AT_LOG_WARN = 3,  /**< Warning */
+    AT_LOG_INFO = 4,  /**< Normal information (default level) */
+    AT_LOG_DEBUG = 5, /**< Debug trace (traffic/execution) */
+    AT_LOG_ALL = 6,   /**< Everything */
 } AtLogLevel;
 
 /**
- * @brief 初始化日志后端。
+ * @brief Initialize the log backend.
  *
- * @return 无返回值。
- * @note 由 AtTaskInit() 调用，可重复调用。设备侧与主机侧均为空实现：设备侧的
- *       AT_LOG_* 宏直接 printf 到控制台，主机侧直接使用 printf，均无需注册后端。
+ * @return No return value.
+ * @note Called by AtTaskInit(), safe to call repeatedly. Empty on both
+ *       device and host: the device AT_LOG_* macros printf straight to
+ *       the console, the host uses printf directly; no backend to
+ *       register on either side.
  */
 void AtLogInit(void);
 
 /**
- * @brief 运行期日志级别闸门，对应 hdc 的 Base::IsLoggable。
+ * @brief Runtime log level gate, hdc's Base::IsLoggable equivalent.
  *
- * @param level 待判断的级别。
- * @return 1 表示该级别日志应输出，0 表示应丢弃。
- * @note 被 AT_LOG_* 宏在每次打印前调用；只读全局 g_logLevel，无锁。
+ * @param level Level to test.
+ * @return 1 when a log of this level should be emitted, 0 to drop.
+ * @note Called by the AT_LOG_* macros before each print; reads the
+ *       global g_logLevel only, no lock.
  */
 int AtLogIsLoggable(AtLogLevel level);
 
 /**
- * @brief 设置运行期日志级别。
+ * @brief Set the runtime log level.
  *
- * @param level 目标级别，取值 AT_LOG_OFF(0)~AT_LOG_ALL(6)；默认值来自 at_cfg.h。
- * @return 无返回值。
- * @note 只改写全局 g_logLevel，影响此后的日志输出；无锁，应在初始化阶段调用。
+ * @param level Target level, AT_LOG_OFF(0)..AT_LOG_ALL(6); the default
+ *              comes from at_cfg.h.
+ * @return No return value.
+ * @note Only writes the global g_logLevel and affects later output; no
+ *       lock, call during initialization.
  */
 void AtLogSetLevel(AtLogLevel level);
 
 /**
- * @brief 获取当前运行期日志级别。
+ * @brief Get the current runtime log level.
  *
- * @return 当前级别，取值 AT_LOG_OFF~AT_LOG_ALL。
- * @note 直接读取全局 g_logLevel，无锁。
+ * @return Current level, AT_LOG_OFF..AT_LOG_ALL.
+ * @note Reads the global g_logLevel directly, no lock.
  */
 AtLogLevel AtLogGetLevel(void);
 
 /**
- * @brief 取日志级别的名称，用于输出前缀。
+ * @brief Name of a log level, used for the output prefix.
  *
- * @param level 日志级别。
- * @return 指向静态字符串常量的指针，不会为 NULL；未知级别返回 "LOG"。
- * @note 返回值无需释放，但不可修改。
+ * @param level Log level.
+ * @return Pointer to a static string constant, never NULL; unknown
+ *         levels return "LOG".
+ * @note The return value needs no release but must not be modified.
  */
 const char *AtLogGetLevelName(AtLogLevel level);
 
 /**
- * @brief 输出一行主机风格的日志；设备构建不编译本函数。
+ * @brief Emit one host-style log line; not compiled in device builds.
  *
- * @param file  源文件名（通常为 __FILE__），只取最后一个 '/' 之后的部分。
- * @param line  源码行号。
- * @param level 日志级别，用于生成前缀名称。
- * @param fmt   格式串，语义同 printf。
- * @return 无返回值。
- * @note 仅 POSIX 主机侧提供实现（见 at_log.c 的条件编译）；输出到 stdout 并立即
- *       fflush，格式为 "[LEVEL][file:line] message"。设备侧由 AT_LOG_EMIT 宏直接输出。
+ * @param file  Source file name (usually __FILE__); only the part after
+ *              the last '/' is kept.
+ * @param line  Source line number.
+ * @param level Log level, names the prefix.
+ * @param fmt   Format string, printf semantics.
+ * @return No return value.
+ * @note Implemented on the POSIX host only (conditional in at_log.c);
+ *       prints to stdout with an immediate fflush, formatted as
+ *       "[LEVEL][file:line] message". The device side outputs through
+ *       the AT_LOG_EMIT macro directly.
  */
 void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, ...);
 
@@ -110,19 +123,22 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
 
 
 /*
- * L0 上 hilog_lite(mini) 的模块表只有 0~4 这几个内置模块，OEM 组件无法注册
- * 自己的模块（注册必然失败、打印被静默丢弃），因此设备侧日志直接走控制台，
- * 与 SDK 自身的启动日志共用同一路串口。
+ * On L0, hilog_lite(mini) has only builtin modules 0..4 in its module
+ * table; OEM components cannot register their own module (registration
+ * fails and prints are silently dropped), so device logs go straight to
+ * the console shared with the SDK's own boot log.
  */
-/* 设备侧日志公共输出宏：打印 "[hdc_lite][X]" 前缀并补 CRLF，X 为调用方传入的级别字符。
- * 仅在 liteos_m 设备编译；直接走 printf，与 SDK 启动日志共用控制台串口。 */
+/* Common device-side output macro: prints the "[hdc_lite][X]" prefix plus
+ * CRLF, X being the level character supplied by the caller. Compiled on
+ * liteos_m only; uses printf directly on the console UART shared with the
+ * SDK boot log. */
 #define AT_LOG_EMIT(levelChar, ...)                                                  \
     do {                                                                             \
         (void)printf("[hdc_lite][" levelChar "] " __VA_ARGS__);                      \
         (void)printf("\r\n");                                                        \
     } while (0)
 
-/* 致命错误日志（设备侧）：级别允许时经 AT_LOG_EMIT 输出，前缀标识为 "F"。 */
+/* Fatal log (device): emitted via AT_LOG_EMIT when the level allows, prefix "F". */
 #define AT_LOG_FATAL(...)                                                            \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_FATAL)) {                                         \
@@ -130,7 +146,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 错误日志（设备侧）：级别允许时经 AT_LOG_EMIT 输出，前缀标识为 "E"。 */
+/* Error log (device): emitted via AT_LOG_EMIT when the level allows, prefix "E". */
 #define AT_LOG_ERROR(...)                                                            \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_ERROR)) {                                         \
@@ -138,7 +154,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 警告日志（设备侧）：级别允许时经 AT_LOG_EMIT 输出，前缀标识为 "W"。 */
+/* Warning log (device): emitted via AT_LOG_EMIT when the level allows, prefix "W". */
 #define AT_LOG_WARN(...)                                                             \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_WARN)) {                                          \
@@ -146,7 +162,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 一般信息日志（设备侧）：级别允许时经 AT_LOG_EMIT 输出，前缀标识为 "I"。 */
+/* Info log (device): emitted via AT_LOG_EMIT when the level allows, prefix "I". */
 #define AT_LOG_INFO(...)                                                             \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_INFO)) {                                          \
@@ -154,7 +170,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 调试跟踪日志（设备侧）：级别允许时经 AT_LOG_EMIT 输出，前缀标识为 "D"。 */
+/* Debug trace log (device): emitted via AT_LOG_EMIT when the level allows, prefix "D". */
 #define AT_LOG_DEBUG(...)                                                            \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_DEBUG)) {                                         \
@@ -162,9 +178,9 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-#else /* POSIX 主机 */
+#else /* POSIX host */
 
-/* 致命错误日志（主机侧）：级别允许时调用 AtLogPrint() 输出到 stdout。 */
+/* Fatal log (host): printed via AtLogPrint() to stdout when the level allows. */
 #define AT_LOG_FATAL(...)                                                            \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_FATAL)) {                                         \
@@ -172,7 +188,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 错误日志（主机侧）：级别允许时调用 AtLogPrint() 输出到 stdout。 */
+/* Error log (host): printed via AtLogPrint() to stdout when the level allows. */
 #define AT_LOG_ERROR(...)                                                            \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_ERROR)) {                                         \
@@ -180,7 +196,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 警告日志（主机侧）：级别允许时调用 AtLogPrint() 输出到 stdout。 */
+/* Warning log (host): printed via AtLogPrint() to stdout when the level allows. */
 #define AT_LOG_WARN(...)                                                             \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_WARN)) {                                          \
@@ -188,7 +204,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 一般信息日志（主机侧）：级别允许时调用 AtLogPrint() 输出到 stdout。 */
+/* Info log (host): printed via AtLogPrint() to stdout when the level allows. */
 #define AT_LOG_INFO(...)                                                             \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_INFO)) {                                          \
@@ -196,7 +212,7 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-/* 调试跟踪日志（主机侧）：级别允许时调用 AtLogPrint() 输出到 stdout。 */
+/* Debug trace log (host): printed via AtLogPrint() to stdout when the level allows. */
 #define AT_LOG_DEBUG(...)                                                            \
     do {                                                                             \
         if (AtLogIsLoggable(AT_LOG_DEBUG)) {                                         \
@@ -204,10 +220,10 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
         }                                                                            \
     } while (0)
 
-#endif /* AT_CFG_TARGET_LITEOS_M 条件编译分支结束 */
+#endif /* AT_CFG_TARGET_LITEOS_M */
 
 #ifdef __cplusplus
 }
 #endif // __cplusplus
 
-#endif // 头文件保护 AT_LOG_H 结束
+#endif // AT_LOG_H

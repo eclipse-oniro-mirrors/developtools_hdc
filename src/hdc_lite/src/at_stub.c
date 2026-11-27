@@ -16,21 +16,24 @@
 
 /**
  * @file at_stub.c
- * @brief hdc_lite 的 AT 特性关闭时的占位编译单元。
+ * @brief Placeholder translation unit used when the AT feature is off.
  *
- * 背景：GN 参数 hdc_lite_feature_at 为 false 时，本组件不编译任何 AT 命令
- * 代码；但如果 libat_core.a 完全不产出，SDK 侧目录中上一次构建残留的旧库
- * 仍可能被链接进镜像（增量构建时出现“关了特性但命令还在”的现象）。
+ * Background: when the GN argument hdc_lite_feature_at is false the
+ * component compiles no AT command code at all; but if libat_core.a were
+ * not produced, a stale archive left in the SDK directory by a previous
+ * build could still be linked into the image (incremental builds would
+ * then show "feature off but commands still alive").
  *
- * 因此关闭特性时改为编译本文件，让 libat_core.a 每次构建都被重新生成，
- * 其中不含任何命令实现。该库被 SDK 以 --whole-archive 方式链接，所以这里
- * 只保留一个空函数作为占位，代码体积可忽略。
+ * Compiling this file instead keeps libat_core.a regenerated on every
+ * build while containing no command implementation. The archive is linked
+ * by the SDK with --whole-archive, so a single empty function is kept as
+ * the placeholder and the code size is negligible.
  */
 
-/** @brief 占位符号，仅用于保证静态库非空，无任何实际功能。 */
+/** @brief Placeholder symbol that only keeps the static archive non-empty. */
 void AtCoreStubAnchor(void);
 
-/** @brief 占位函数实现，函数体为空。 */
+/** @brief Placeholder implementation with an empty body. */
 void AtCoreStubAnchor(void)
 {
 }

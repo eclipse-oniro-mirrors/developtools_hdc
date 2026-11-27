@@ -22,14 +22,16 @@
  * and return AtCmdRegisterTable(...). Nothing else needs to change;
  * commands registered here show up in AT HELP automatically.
  *
- * 目录分工：本文件只放"厂商自定义命令"；板级适配（UART 参数映射、内核
- * 调测数据源）在 vendor/hi3863/ 的 at_port_hi3863.c / at_debug_hi3863.c，
- * 两类扩展互不干扰。
+ * Directory layout: this file holds vendor custom commands only; board
+ * adaptation (UART parameter mapping, kernel debug data sources) lives
+ * in vendor/hi3863/ (at_port_hi3863.c / at_debug_hi3863.c). The two
+ * kinds of extension do not interfere with each other.
  */
 
 #include "at_command_lite.h"
 
-/* HELLO 调用计数：演示厂商命令可以持有自身状态并经查询形式观察。 */
+/* HELLO call counter: shows that a vendor command can keep its own state
+ * and expose it through the query form. */
 static uint32_t g_helloCount = 0;
 
 static int CmdHello(const AtCmdCtx *ctx)

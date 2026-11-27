@@ -15,10 +15,11 @@
 
 /**
  * @file at_cfg.h
- * @brief hdc_lite AT 命令模块的编译期配置。
+ * @brief Compile-time configuration of the hdc_lite AT command module.
  *
- * 缓冲区、AT 任务与板级 UART 均在此调整。取值必须控制在目标板 RAM 预算内
- * （L0 设备的堆内存仅有数十 KiB）。
+ * Buffers, the AT task and board-level UART settings are tuned here.
+ * Values must stay within the RAM budget of the target board (an L0
+ * device has only tens of KiB of heap).
  */
 
 #ifndef AT_CFG_H
@@ -30,79 +31,83 @@
 extern "C" {
 #endif // __cplusplus
 
-/** 单条 AT 命令行最大长度（字符），不含 '\r\n'；超长行被丢弃并返回 AT_ERR_OVERFLOW。 */
+/** Max length of one AT command line in characters, excluding '\r\n'; longer lines are dropped with AT_ERR_OVERFLOW. */
 #define AT_CFG_LINE_MAX 256
-/** 单个命令名最大长度（字符），不含 "AT " 前缀；名字达到该长度时解析报语法错。 */
+/** Max command name length in characters, excluding the "AT " prefix; names reaching this length fail parsing as syntax errors. */
 #define AT_CFG_CMD_NAME_MAX 32
-/** 命令表最大条目数（内置命令 + 厂商命令），注册满后返回 AT_ERR_FULL。 */
+/** Max entries of the command table (builtin + vendor); registering beyond it returns AT_ERR_FULL. */
 #define AT_CFG_CMD_MAX 32
-/** 单个格式化输出缓冲区的字节数（响应行含 CRLF、日志行），超出部分被截断。 */
+/** Size in bytes of one formatted output buffer (response lines with CRLF, log lines); excess is truncated. */
 #define AT_CFG_TEXT_MAX 192
-/** 一次任务/CPU 列表最多上报的条目数；同时决定命令处理函数在 AT 任务栈上的数组大小。 */
+/** Max entries reported for a task/CPU list; also sizes the arrays a command handler places on the AT task stack. */
 #define AT_CFG_TASK_LIST_MAX 32
 
-/** RX 中断环形缓冲区大小（字节），需为 2 的幂；设备侧作为静态数组占用 RAM，越大越能抗突发。 */
+/** RX interrupt ring buffer size in bytes, must be a power of two; a static array on the device side, larger survives bursts better. */
 #define AT_CFG_RX_RING_SIZE 512
-/** RX 回调注册时传入的触发长度（字节），决定驱动的“数据充足”门限；越小中断越频繁。 */
+/** Trigger length in bytes passed when registering the RX callback; the driver's "enough data" threshold, smaller means more interrupts. */
 #define AT_CFG_RX_CHUNK 16
 
-/** AT 通道任务名，出现在内核任务列表中，长度受内核任务名上限约束。 */
+/** AT channel task name shown in the kernel task list; length is bounded by the kernel task-name limit. */
 #define AT_CFG_TASK_NAME "at_cmd"
-/** AT 通道任务栈大小，单位字节（此处为 4 KiB）；需容纳行缓冲与格式化调用，过小会栈溢出。 */
+/** AT channel task stack size in bytes (4 KiB here); must hold the line buffer and formatting calls, too small overflows. */
 #define AT_CFG_TASK_STACK_SIZE 4096
-/** AT 通道任务优先级：对应 osPriorityNormal（24），低于关键实时任务；CMSIS-RTOS 中数值越大优先级越高。 */
+/** AT channel task priority: osPriorityNormal (24), below critical real-time tasks; higher number means higher priority in CMSIS-RTOS. */
 #define AT_CFG_TASK_PRIORITY 24
 
-/** 串口空轮询时的空闲等待，单位 ms；决定无数据时的 CPU 占用与命令响应延迟。 */
+/** Idle wait when the UART polls with no data, in ms; controls CPU usage and command response latency. */
 #define AT_CFG_RECV_IDLE_MS 10
-/** 接收超时，单位 ms；-1 表示一直等到完整一行（设备模式默认）。 */
+/** Receive timeout in ms; -1 means wait indefinitely for a complete line (device default). */
 #define AT_CFG_RECV_TIMEOUT_MS (-1)
 
 /**
- * 通信方式编号（编译期选择，由 GN 参数 developtools_hdc_lite_feature_transport 映射，见 src/BUILD.gn）。
- * 取值写入 AT_CFG_TRANSPORT 宏，代码中用 #if 区分不同通道实现。
+ * Transport ids (selected at compile time, mapped from the GN argument
+ * developtools_hdc_lite_feature_transport, see src/BUILD.gn).
+ * The value goes into the AT_CFG_TRANSPORT macro; code separates channel
+ * implementations with #if.
  */
-/** 板级 UART 串口通道（当前唯一实现）。 */
+/** Board UART serial channel (the only implementation today). */
 #define AT_CFG_TRANSPORT_UART 1
-/** 网络 TCP 通道（预留编号，尚未实现）。 */
+/** Network TCP channel (reserved id, not implemented yet). */
 #define AT_CFG_TRANSPORT_TCP 2
 #ifndef AT_CFG_TRANSPORT
 #define AT_CFG_TRANSPORT AT_CFG_TRANSPORT_UART
 #endif
 
 /**
- * UART 参数默认值（厂商按板型差异在此调整，无需改动代码）。
- * 不同厂商/板型的 UART 口配置存在差异，主要参数：端口号、波特率、
- * 数据位、停位、校验位，均通过 AT_CFG_UART_* 提供配置化能力。
- * 亦可在编译命令行/GN defines 中直接覆盖（如 -DAT_CFG_UART_PORT=3）。
- * ws63 参考：UART_BUS_0 = SDK AT 通道，UART_BUS_1 = 日志输出，
- * UART_BUS_2 = 空闲（本模块默认使用，避免冲突）。
+ * UART parameter defaults (vendors adjust per board here, no code change).
+ * Vendors/boards differ in UART wiring; the main parameters — port,
+ * baud rate, data bits, stop bits, parity — are all configurable via
+ * AT_CFG_UART_*. They can also be overridden on the compiler command
+ * line / GN defines (e.g. -DAT_CFG_UART_PORT=3).
+ * ws63 reference: UART_BUS_0 = SDK AT channel, UART_BUS_1 = log output,
+ * UART_BUS_2 = free (used by this module by default to avoid conflicts).
  */
-/** UART 端口号（ws63 上 2 为备用口）；取值由芯片 UART 总线编号决定。 */
+/** UART port number (2 is the spare port on ws63); valid values follow the chip's UART bus numbering. */
 #ifndef AT_CFG_UART_PORT
 #define AT_CFG_UART_PORT 2
 #endif
-/** 波特率，单位 bit/s；须与上位机一致，默认 115200。 */
+/** Baud rate in bit/s; must match the host tool, 115200 by default. */
 #ifndef AT_CFG_UART_BAUD
 #define AT_CFG_UART_BAUD 115200
 #endif
-/** 数据位，取值 5~8；默认 8。 */
+/** Data bits, 5..8; 8 by default. */
 #ifndef AT_CFG_UART_DATA_BITS
 #define AT_CFG_UART_DATA_BITS 8
 #endif
-/** 停止位，取值 1 或 2；默认 1。 */
+/** Stop bits, 1 or 2; 1 by default. */
 #ifndef AT_CFG_UART_STOP_BITS
 #define AT_CFG_UART_STOP_BITS 1
 #endif
-/** 校验方式，取值见 AtUartParity；默认无校验。 */
+/** Parity, values from AtUartParity; none by default. */
 #ifndef AT_CFG_UART_PARITY
 #define AT_CFG_UART_PARITY AT_UART_PARITY_NONE
 #endif
 
 /**
- * UART 参数默认值汇总为 AtUartConfig 初始化器。
- * 按 AtUartConfig 字段顺序（port、baudRate、dataBits、stopBits、parity）做聚合初始化，
- * 供 at_uart.c 的 g_uartConfig 定义使用；调整默认值请改上面的 AT_CFG_UART_*。
+ * UART defaults aggregated as an AtUartConfig initializer.
+ * Aggregate-initializes in AtUartConfig field order (port, baudRate,
+ * dataBits, stopBits, parity) for the g_uartConfig definition in
+ * at_uart.c; change the AT_CFG_UART_* macros above to adjust defaults.
  */
 #define AT_CFG_UART_DEFAULT_CONFIG        \
     {                                     \
@@ -114,12 +119,14 @@ extern "C" {
     }
 
 /**
- * 日志配置：复用 hdc 日志约定（级别序与 HdcLogLevel 一致，OFF=0..DEBUG=5，
- * 接口见 at_log.h）。设备侧 AT_LOG_* 经 printf 输出到控制台串口（L0 的
- * hilog_lite 模块表固定，无法注册自建模块）；主机侧按 hdc 风格打印到 stdout。
- * 默认级别 INFO（DEBUG 级收发跟踪默认关闭）。
+ * Log configuration: follows the hdc logging conventions (level order
+ * matches HdcLogLevel, OFF=0..DEBUG=5, interface in at_log.h). On the
+ * device, AT_LOG_* output goes to the console UART via printf (the L0
+ * hilog_lite module table is fixed, custom modules cannot register);
+ * on the host it prints to stdout in hdc style. Default level INFO
+ * (DEBUG-level trace of traffic is off by default).
  */
-/** 默认日志级别，取值 AtLogLevel（0~6），数值越大输出越详细；可用 -D 覆盖。 */
+/** Default log level, an AtLogLevel value (0..6); larger is more verbose; override with -D. */
 #ifndef AT_CFG_LOG_LEVEL
 #define AT_CFG_LOG_LEVEL AT_LOG_INFO
 #endif
@@ -128,4 +135,4 @@ extern "C" {
 }
 #endif // __cplusplus
 
-#endif // 头文件保护 AT_CFG_H 结束
+#endif // AT_CFG_H

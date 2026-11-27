@@ -15,7 +15,7 @@
 
 /**
  * @file at_log.c
- * @brief hdc_lite 的日志实现（接口契约见 at_log.h）。
+ * @brief hdc_lite logging implementation (interface contract in at_log.h).
  */
 
 #include "at_log.h"
@@ -24,18 +24,21 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 运行期日志级别闸门，语义与 hdc 中 Base::IsLoggable 一致：级别数值越大越详细。
- * 由 AtLogSetLevel() 写、AtLogIsLoggable()/AtLogGetLevel() 读；初值取 AT_CFG_LOG_LEVEL。 */
+/* Runtime log level gate, same semantics as Base::IsLoggable in hdc:
+ * a larger level value means more verbose output. Written by
+ * AtLogSetLevel(), read by AtLogIsLoggable()/AtLogGetLevel();
+ * initialized from AT_CFG_LOG_LEVEL. */
 static AtLogLevel g_logLevel = AT_CFG_LOG_LEVEL;
 
 /**
- * @brief 设置运行期日志级别。
+ * @brief Set the runtime log level.
  *
- * @param level 目标级别，取值 AT_LOG_OFF(0)~AT_LOG_ALL(6)；超出范围的取值会
- *              使 AtLogIsLoggable() 的判断结果异常。
- * @return 无返回值。
- * @note 仅改写全局 g_logLevel，无锁；影响此后所有日志的输出与否，不改变已输出内容。
- *       由 AtTaskMain() 在初始化后按 AT_CFG_LOG_LEVEL 设置一次。
+ * @param level Target level, AT_LOG_OFF(0)..AT_LOG_ALL(6); out-of-range
+ *              values make AtLogIsLoggable() behave unexpectedly.
+ * @return No return value.
+ * @note Only writes the global g_logLevel, no lock; affects whether
+ *       subsequent logs are emitted, never already-emitted content.
+ *       Set once by AtTaskMain() from AT_CFG_LOG_LEVEL after init.
  */
 void AtLogSetLevel(AtLogLevel level)
 {
@@ -43,10 +46,10 @@ void AtLogSetLevel(AtLogLevel level)
 }
 
 /**
- * @brief 获取当前运行期日志级别。
+ * @brief Get the current runtime log level.
  *
- * @return 当前级别，取值 AT_LOG_OFF~AT_LOG_ALL。
- * @note 直接读取全局 g_logLevel，无锁。
+ * @return Current level, AT_LOG_OFF..AT_LOG_ALL.
+ * @note Reads the global g_logLevel directly, no lock.
  */
 AtLogLevel AtLogGetLevel(void)
 {
@@ -54,12 +57,13 @@ AtLogLevel AtLogGetLevel(void)
 }
 
 /**
- * @brief 判断指定级别的日志当前是否应输出。
+ * @brief Tell whether a log of the given level should be emitted now.
  *
- * @param level 待判断的级别。
- * @return 1 表示应输出（level 在 AT_LOG_FATAL~g_logLevel 之间）；0 表示应丢弃
- *         （level 为 AT_LOG_OFF 或高于当前级别）。
- * @note 被 at_log.h 中的 AT_LOG_* 宏在每次打印前调用，决定是否走输出通道。
+ * @param level Level to test.
+ * @return 1 to emit (level within AT_LOG_FATAL..g_logLevel); 0 to drop
+ *         (level is AT_LOG_OFF or above the current level).
+ * @note Called by the AT_LOG_* macros in at_log.h before each print to
+ *       decide whether to reach the output channel.
  */
 int AtLogIsLoggable(AtLogLevel level)
 {
@@ -67,11 +71,12 @@ int AtLogIsLoggable(AtLogLevel level)
 }
 
 /**
- * @brief 取日志级别的名称，用于输出前缀。
+ * @brief Name of a log level, used for the output prefix.
  *
- * @param level 日志级别。
- * @return 指向静态常量字符串的指针，不会为 NULL；未知级别返回 "LOG"。
- * @note 返回值无需释放，但不可修改。
+ * @param level Log level.
+ * @return Pointer to a static constant string, never NULL; unknown
+ *         levels return "LOG".
+ * @note The return value needs no release but must not be modified.
  */
 const char *AtLogGetLevelName(AtLogLevel level)
 {
@@ -94,46 +99,53 @@ const char *AtLogGetLevelName(AtLogLevel level)
 #if defined(AT_CFG_TARGET_LITEOS_M)
 
 /**
- * @brief 初始化设备侧日志后端。
+ * @brief Initialize the device-side log backend.
  *
- * @return 无返回值。
- * @note 设备侧无需初始化：AT_LOG_* 宏直接 printf 到控制台串口，与 SDK 启动日志
- *       共用同一路串口。L0 上 hilog_lite(mini) 的模块名只允许字母、模块号有效区间
- *       为 0~4，无法注册自建的 "HDC_LITE" 模块，因此不走 hilog。可重复调用。
+ * @return No return value.
+ * @note Nothing to initialize on the device: the AT_LOG_* macros printf
+ *       straight to the console UART shared with SDK boot logs. On L0,
+ *       hilog_lite(mini) module names are letters-only with module ids
+ *       limited to 0..4, so a custom "HDC_LITE" module cannot register
+ *       and hilog is not used. Safe to call repeatedly.
  */
 void AtLogInit(void)
 {
-    /* 空实现：保留统一调用点，设备侧日志不依赖任何后端注册。 */
+    /* Empty on purpose: keeps a unified call site; device logging
+     * depends on no backend registration. */
 }
 
-#else /* POSIX 主机 */
+#else /* POSIX host */
 
 /**
- * @brief 初始化主机侧日志后端。
+ * @brief Initialize the host-side log backend.
  *
- * @return 无返回值。
- * @note 主机侧直接使用 printf，没有需要注册的后端，故为空实现；保留本函数以统一
- *       AtTaskInit() 的调用路径，可重复调用。
+ * @return No return value.
+ * @note The host uses printf directly with no backend to register, hence
+ *       the empty body; the function is kept so AtTaskInit() has a single
+ *       call path. Safe to call repeatedly.
  */
 void AtLogInit(void)
 {
 }
 
 /**
- * @brief 输出一行主机风格的日志，设备构建不使用本函数。
+ * @brief Emit one host-style log line; not used in device builds.
  *
- * @param file  源文件名（通常为 __FILE__），仅取最后一个 '/' 之后的部分。
- * @param line  源码行号。
- * @param level 日志级别，用于生成方括号中的前缀名称。
- * @param fmt   格式串，语义同 printf。
- * @return 无返回值。
- * @note 仅在 POSIX 主机侧编译；格式化结果超过 AT_CFG_TEXT_MAX - 1 字节时被截断。
- *       vsnprintf 返回负值（编码错误）时直接返回、不输出。输出后立即
- *       fflush(stdout)，保证日志及时可见；与 hdc 的 EchoLog 行为一致。
+ * @param file  Source file name (usually __FILE__); only the part after
+ *              the last '/' is kept.
+ * @param line  Source line number.
+ * @param level Log level, names the bracketed prefix.
+ * @param fmt   Format string, printf semantics.
+ * @return No return value.
+ * @note Compiled on the POSIX host only; output is truncated at
+ *       AT_CFG_TEXT_MAX - 1 bytes. A negative vsnprintf result (encoding
+ *       error) returns without printing. stdout is flushed right after
+ *       the line so logs appear promptly, matching hdc's EchoLog.
  */
 void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, ...)
 {
-    /* 格式化缓冲区，容量 AT_CFG_TEXT_MAX 字节，超长内容由 vsnprintf 截断。 */
+    /* Formatting buffer of AT_CFG_TEXT_MAX bytes; longer content is
+     * truncated by vsnprintf. */
     char buf[AT_CFG_TEXT_MAX];
     va_list args;
 
@@ -143,11 +155,12 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
     if (n < 0) {
         return;
     }
-    /* 只保留文件名：取最后一个 '/' 之后的部分，与 hdc 的 GetFileNameAny 行为一致。 */
+    /* Keep the basename only: everything after the last '/', matching
+     * hdc's GetFileNameAny behavior. */
     const char *base = strrchr(file, '/');
     base = (base != NULL) ? (base + 1) : file;
     (void)printf("[%s][%s:%d] %s\n", AtLogGetLevelName(level), base, line, buf);
-    (void)fflush(stdout); /* 与 hdc EchoLog 一致：立即刷新，保证日志行及时输出 */
+    (void)fflush(stdout); /* Same as hdc EchoLog: flush immediately so the line shows up promptly */
 }
 
-#endif /* AT_CFG_TARGET_LITEOS_M 条件编译分支结束 */
+#endif /* AT_CFG_TARGET_LITEOS_M */
