@@ -712,13 +712,13 @@ static AtSdkRet (*const g_vendorReadFns[])(void) = {
  *       can copy parse results.
  *
  * Flow: ensure the in-house registry is initialized first (the order
- * between AtTaskEntry and this hook is not guaranteed; an empty table
- * is registered here. Both registration paths gate on
- * AtCmdCount() == 0 — first arrival registers, the other skips;
- * registration has no blocking call and cannot be preempted on a
- * single core), then merge the 9 builtin commands with the registry
- * entries not covered by the manual table (i.e. vendor commands) and
- * register the merged table once.
+ * between AtTaskEntry and this hook is not guaranteed; both sides
+ * check and register inside the same scheduling-blocking critical
+ * section because AtCmdRegister() fills a slot and bumps the count in
+ * two steps — first arrival registers, the other skips), then merge
+ * the 9 builtin commands with the registry entries not covered by the
+ * manual table (i.e. vendor commands) and register the merged table
+ * once.
  */
 void at_custom_cmd_register(void)
 {
@@ -731,10 +731,12 @@ void at_custom_cmd_register(void)
     size_t total = 0;
     int32_t ret;
 
+    AtPortEnterCritical();
     if (AtCmdCount() == 0) {
         (void)AtCmdRegisterBuiltins();
         (void)AtVendorCmdRegister();
     }
+    AtPortExitCritical();
 
     /* Step one: copy the builtin commands verbatim into the merged table. */
     (void)memcpy(g_registerTable, g_hdcLiteTable, sizeof(g_hdcLiteTable));

@@ -33,9 +33,14 @@
 static AtUartConfig g_uartConfig = AT_CFG_UART_DEFAULT_CONFIG;
 
 /* Response output redirection target: NULL means write to this port.
- * Written by AtUartSetSink(), read by AtUartSend(); passing NULL restores
- * direct UART output. */
+ * The sink is bound to the task that installed it (g_sinkOwner): only
+ * output from that task is redirected, so a command running on the
+ * board AT framework task never diverts responses of the self-built
+ * UART channel task (and vice versa). Written by AtUartSetSink(), read
+ * by AtUartSend(); passing NULL clears the redirection. */
 static AtUartSink g_atUartSink = NULL;
+/* Task id of the sink installer, from AtPortTaskId(); 0 = no sink. */
+static uintptr_t g_sinkOwner = 0;
 
 /**
  * @brief Override UART parameters before AtUartInit().
@@ -123,15 +128,21 @@ int AtUartSendData(const uint8_t *data, size_t len)
  * @brief Set or clear the response output redirection.
  *
  * @param sink Output callback; when non-NULL, AtUartSend() calls it
- *             instead; NULL clears the redirection and restores direct
- *             UART output.
+ *             instead — but only for output issued by the task that
+ *             called this function; NULL clears the redirection and
+ *             restores direct UART output for everyone.
  * @return No return value.
- * @note Only writes the global g_atUartSink with no lock; call before
- *       the AT task starts or mutually excluded with sends.
+ * @note Binds the sink to the calling task (AtPortTaskId()): a command
+ *       bridged onto the board AT framework redirects only its own
+ *       output, while the self-built UART channel keeps answering on
+ *       its own port even while the bridge is active. Not thread safe
+ *       against a concurrent SetSink from the same task; call
+ *       serialized with the command execution as SdkRun() does.
  */
 void AtUartSetSink(AtUartSink sink)
 {
     g_atUartSink = sink;
+    g_sinkOwner = (sink != NULL) ? AtPortTaskId() : 0;
 }
 
 /**
@@ -140,17 +151,17 @@ void AtUartSetSink(AtUartSink sink)
  * @param text Text to send, must not be NULL.
  * @return AT_OK when handed to the sink or fully written; AT_ERROR when
  *         text is NULL or the port write fails.
- * @note With a sink set, the sink is invoked and AT_OK returned without
- *       touching the UART; otherwise AtUartSendData() is called with the
- *       strlen length. CRLF is the caller's business (AtRespPrintf()
- *       appends "\r\n").
+ * @note With a sink set by the calling task, the sink is invoked and
+ *       AT_OK returned without touching the UART; output of any other
+ *       task (and the no-sink case) goes through AtUartSendData().
+ *       CRLF is the caller's business (AtRespPrintf() appends "\r\n").
  */
 int AtUartSend(const char *text)
 {
     if (text == NULL) {
         return AT_ERROR;
     }
-    if (g_atUartSink != NULL) {
+    if (g_atUartSink != NULL && g_sinkOwner == AtPortTaskId()) {
         g_atUartSink(text);
         return AT_OK;
     }

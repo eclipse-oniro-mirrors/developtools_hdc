@@ -59,4 +59,4 @@
 ## 4. 已知特性与限制
 
 同 README「已知特性与限制」：逐条交互、单字节轮询读、水位线依赖 `LOSCFG_MEM_TASK_STAT`、
-SETLOGPAUSE 作用于 hilog_lite、模块自身日志由 `AT_CFG_ENABLE_LOG` 控制（默认关闭）。
+SETLOGPAUSE 作用于 hilog_lite、模块自身日志由 `AT_CFG_LOG_LEVEL` 控制（默认 INFO，即默认输出）。

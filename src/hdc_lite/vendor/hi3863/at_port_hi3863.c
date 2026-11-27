@@ -28,8 +28,10 @@
  *   idle.
  * - UART parameters come from AtUartConfig (defaults in at_cfg.h); on
  *   ws63 the free UART_BUS_2 is used by default (UART0 is the SDK AT
- *   channel, UART1 the log output). Porting to another board only
- *   requires adjusting the AT_CFG_UART_* values, no code change.
+ *   channel, UART1 the log output). Another ws63-based board only
+ *   needs adjusted AT_CFG_UART_* values; a different SoC requires a
+ *   new port layer under vendor/ (selected by the hdc_lite_vendor GN
+ *   argument, see src/BUILD.gn).
  * - liteos_m is a single-address-space kernel with no process model:
  *   the UART is initialized through the IoT UART HAL and the channel
  *   runs as a single kernel task (osThreadNew) started by
@@ -327,4 +329,39 @@ int AtTaskSpawn(AtTaskBody body)
         return AT_ERROR;
     }
     return AT_OK;
+}
+
+/**
+ * @brief Block task scheduling for a short critical section.
+ * @return No return value.
+ * @note Implemented with LOS_TaskLock: on liteos_m a tick interrupt may
+ *       still fire but no task switch happens, so the check-and-register
+ *       sequence against the command table cannot interleave. The
+ *       section must stay short and contain no blocking call; nesting
+ *       is not supported.
+ */
+void AtPortEnterCritical(void)
+{
+    (void)LOS_TaskLock();
+}
+
+/**
+ * @brief Restore task scheduling after AtPortEnterCritical().
+ * @return No return value.
+ */
+void AtPortExitCritical(void)
+{
+    (void)LOS_TaskUnlock();
+}
+
+/**
+ * @brief Identity of the calling task for sink binding.
+ * @return The CMSIS-RTOS2 thread id of the caller.
+ * @note osThreadGetId() is callable from task context (including the
+ *       SDK AT task); the value distinguishes the AT-related tasks so
+ *       each channel's responses stay on its own port.
+ */
+uintptr_t AtPortTaskId(void)
+{
+    return (uintptr_t)osThreadGetId();
 }

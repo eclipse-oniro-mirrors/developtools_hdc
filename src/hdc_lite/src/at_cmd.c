@@ -683,20 +683,28 @@ int AtTaskInit(void)
     AtLogInit();
     /* Registration gate: the startup order between the board-level SDK
      * AT hook (at_custom_cmd_register in at_sdk_at_hi3863.c) and this
-     * task is not guaranteed, so both sides register only on an empty
-     * table (registration is not idempotent, duplicates fail). Whoever
-     * arrives first registers, the other skips; registration has no
-     * blocking call and cannot be preempted on a single core. */
+     * task is not guaranteed. AtCmdRegister() fills a slot and bumps
+     * the count in two steps, so the empty-check alone cannot stop the
+     * two tasks from interleaving (a tick interrupt may switch tasks
+     * between the check and the last registration on liteos_m). Both
+     * sides therefore check and register inside the same critical
+     * section, which blocks scheduling: whoever arrives first
+     * registers, the other observes a non-empty table and skips. The
+     * section contains no blocking call. */
+    AtPortEnterCritical();
     if (AtCmdCount() == 0) {
         if (AtCmdRegisterBuiltins() != AT_OK) {
+            AtPortExitCritical();
             AT_LOG_ERROR("register builtin commands failed");
             return AT_ERROR;
         }
         if (AtVendorCmdRegister() != AT_OK) {
+            AtPortExitCritical();
             AT_LOG_ERROR("register vendor commands failed");
             return AT_ERROR;
         }
     }
+    AtPortExitCritical();
 #if AT_CFG_TRANSPORT == AT_CFG_TRANSPORT_UART
     if (AtUartInit() != AT_OK) {
         AT_LOG_ERROR("uart init failed");

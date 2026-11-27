@@ -525,6 +525,34 @@ int AtTaskSpawn(AtTaskBody body)
 }
 
 /**
+ * @brief Host stub of the critical section: the host build is single
+ *        threaded, nothing to protect.
+ * @return No return value.
+ */
+void AtPortEnterCritical(void)
+{
+}
+
+/**
+ * @brief Host stub of the critical section exit.
+ * @return No return value.
+ */
+void AtPortExitCritical(void)
+{
+}
+
+/**
+ * @brief Host stub of the task identity: always 0.
+ * @return Constant 0; the single-threaded host has one implicit task,
+ *         which also makes a sink installed by the host itself stay
+ *         effective.
+ */
+uintptr_t AtPortTaskId(void)
+{
+    return 0;
+}
+
+/**
  * @brief Print the host program usage to stderr.
  *
  * @param prog Program name (argv[0]) shown in the usage text.

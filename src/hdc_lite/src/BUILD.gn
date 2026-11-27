@@ -23,6 +23,12 @@ import("//build/lite/config/component/lite_component.gni")
 declare_args() {
   hdc_lite_feature_at = false
 
+  # Vendor board adaptation to compile when the feature is on. The
+  # current implementation ships hi3863 (ws63) only; other boards fail
+  # the assert below with a clear message instead of obscure header
+  # errors from the ws63 SDK.
+  hdc_lite_vendor = "hi3863"
+
   # Transport type (selected at compile time, fixed afterwards):
   #   uart = board UART channel (the only implementation today)
   #   tcp  = reserved, network channel not implemented yet; the build
@@ -94,6 +100,9 @@ if (hdc_lite_feature_at) {
     "//developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c",
   ]
   if (ohos_kernel_type == "liteos_m") {
+    assert(hdc_lite_vendor == "hi3863",
+           "hdc_lite_vendor currently supports \"hi3863\" only, " +
+           "port the UART/debug adaptation under vendor/ first")
     _at_sources += [
       "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_port_hi3863.c",
       "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_debug_hi3863.c",

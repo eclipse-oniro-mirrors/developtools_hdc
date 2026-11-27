@@ -309,12 +309,38 @@ typedef void (*AtTaskBody)(void *arg);
  * finishes.
  *
  * @param body Task main function, must not be NULL.
- * @return AT_OK or AT_ERROR (task creation failure).
+ * @return AT_OK on creation; AT_ERROR when AtTaskSpawn() fails.
  * @note Task name / stack size / priority come from at_cfg.h
  *       (AT_CFG_TASK_NAME / AT_CFG_TASK_STACK_SIZE /
  *       AT_CFG_TASK_PRIORITY).
  */
 int AtTaskSpawn(AtTaskBody body);
+/**
+ * @brief Enter a short critical section that blocks task scheduling.
+ * @return No return value.
+ * @note Used to serialize the command-table registration between the
+ *       AT task and the board AT framework hook, which run in
+ *       different tasks with no guaranteed order (AtCmdRegister()
+ *       writes a slot and bumps the count in two steps, an interleave
+ *       would leave a NULL-name entry). Device side: LOS_TaskLock;
+ *       host side: empty (single threaded). Must not be nested and
+ *       the section must contain no blocking call.
+ */
+void AtPortEnterCritical(void);
+/**
+ * @brief Leave the critical section entered by AtPortEnterCritical().
+ * @return No return value.
+ */
+void AtPortExitCritical(void);
+/**
+ * @brief Identity of the calling task, used to bind the response
+ *        redirection sink to the task that installed it.
+ * @return A non-zero task id on the device; always 0 on the host.
+ * @note Device side: osThreadGetId; host side: constant 0 (single
+ *       threaded build). The value only needs to be unique among the
+ *       concurrently running AT-related tasks.
+ */
+uintptr_t AtPortTaskId(void);
 
 /**
  * @brief Register builtin commands (HELP..HIDUMPER).
