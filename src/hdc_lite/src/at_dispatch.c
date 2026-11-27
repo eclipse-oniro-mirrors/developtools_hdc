@@ -126,7 +126,12 @@ int AtRespPrintf(const char *fmt, ...)
     if (n < 0) {
         return AT_ERROR;
     }
-    size_t len = (n >= (int)sizeof(line)) ? sizeof(line) - 1 : (size_t)n;
+    /* Reserve two bytes for CRLF: cap the content at sizeof(line) - 3 so
+     * that even a truncated payload keeps a complete "\r\n" terminator.
+     * Without the reservation a payload of exactly sizeof(line) - 2 or
+     * longer would emit a partial ("\r" only) or missing terminator, and
+     * the following "OK" would glue onto the payload line. */
+    size_t len = (n >= (int)sizeof(line) - 2) ? sizeof(line) - 3 : (size_t)n;
     line[len] = '\0';
     (void)strncat(line, "\r\n", sizeof(line) - len - 1);
     return AtUartSend(line);
