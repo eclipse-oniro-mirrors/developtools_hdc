@@ -610,9 +610,10 @@ static const AtSdkCmdEntry g_hdcLiteTable[] = {
 /** Max vendor argument length in bytes; wider than the builtin shared 8 to fit PING-style echo arguments. */
 #define AT_SDK_VENDOR_OPT_MAX_LEN 32U
 
-/** Slot record: keeps only the in-house handler; names and the rest
- *  are referenced from the merged table via the registry's own values.
-  */
+/**
+ * Slot record: keeps only the in-house handler; names and the rest
+ * are referenced from the merged table via the registry's own values.
+ */
 typedef struct {
     AtCmdHandler handler; /**< The in-house command handler for this slot. */
 } AtSdkVendorSlot;

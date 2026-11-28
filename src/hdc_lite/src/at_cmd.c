@@ -61,6 +61,8 @@
 #define AT_MS_PER_HOUR       3600000U
 /* Time conversion: milliseconds per day, for splitting uptime into days. */
 #define AT_MS_PER_DAY        86400000U
+/* Wait time after "OK" before reboot, so the UART can drain the reply. */
+#define AT_REBOOT_DRAIN_MS   100U
 
 /* Unified notice when a data interface is unavailable. */
 /* Text echoed when AtDebugGetMemInfo fails. */
@@ -792,7 +794,7 @@ static void AtTaskMain(void *arg)
              * Wait for the "OK" marker to leave the UART before
              * rebooting, so the reply is not cut in half.
               */
-            AtUartPortIdle(100);
+            AtUartPortIdle(AT_REBOOT_DRAIN_MS);
             g_rebootPending = 0;
             if (AtDebugReboot() != AT_OK) {
                 AT_LOG_ERROR("reboot not supported");

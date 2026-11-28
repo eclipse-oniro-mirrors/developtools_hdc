@@ -362,8 +362,7 @@ int AtDebugGetSystemCpuUsage(uint32_t *percentX100)
     if (percentX100 == NULL) {
         return AT_ERROR;
     }
-    *percentX100 = 2345; /* fixed 2345, i.e. 23.45%
-     */
+    *percentX100 = 2345; /* fixed 2345, i.e. 23.45% */
     return AT_OK;
 }
 
