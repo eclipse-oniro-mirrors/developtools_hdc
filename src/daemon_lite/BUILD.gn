@@ -10,11 +10,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# daemon_lite: lightweight hdcd for L1 (small) devices, trimmed from the
-# L2 daemon. Trim scope, feature switches and the OS adapter layout are
-# documented in README.md.
+# daemon_lite: lightweight hdcd for small-system devices; see README.md.
 import("//build/ohos.gni")
-# lite unified build (is_small_system): syscap_codec-style dual import
 import("//build/lite/config/component/lite_component.gni")
 import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
 
@@ -33,7 +30,6 @@ hdcd_lite_sources = [
   "$HDC_LITE_DIR/daemon_unity.cpp",
   "$HDC_LITE_DIR/main.cpp",
   "$HDC_LITE_DIR/shell.cpp",
-  # lite common library (port from src/common)
   "$HDC_LITE_DIR/utils_lite/async_cmd.cpp",
   "$HDC_LITE_DIR/utils_lite/auth.cpp",
   "$HDC_LITE_DIR/utils_lite/base.cpp",
@@ -55,7 +51,6 @@ hdcd_lite_sources = [
   "$HDC_LITE_DIR/utils_lite/transfer.cpp",
   "$HDC_LITE_DIR/utils_lite/usb.cpp",
   "$HDC_LITE_DIR/utils_lite/uv_status.cpp",
-  # OS adapter implementation (selected by hdc_lite_os)
   "$HDC_LITE_OS_DIR/hdc_property_$hdc_lite_os.cpp",
   "$HDC_LITE_OS_DIR/hdc_log_$hdc_lite_os.cpp",
   "$HDC_LITE_OS_DIR/hdc_memory_$hdc_lite_os.cpp",
@@ -75,10 +70,6 @@ config("hdcd_lite_config") {
   cflags_cc = [ "-std=c++17" ]
 }
 
-# Protocol fingerprint (HDC_MSG_HASH): hash of the wire-protocol struct headers.
-# Inputs stay the L2 files on purpose — daemon_lite's utils_lite copies are
-# kept byte-identical for host compatibility. Self-contained here so the L2
-# root BUILD.gn (rust targets, no rust parts on L1) is never pulled into the graph.
 action("hdc_hash_gen") {
   script = "//developtools/hdc/scripts/hdc_hash_gen.py"
   sources = [
@@ -109,15 +100,12 @@ ohos_executable("hdcd_lite") {
     "SIZE_THREAD_POOL=$hdc_lite_uv_thread_size",
     "MEMORY_POOL_ENABLE",
   ]
-  # HiLog backend is opt-in: HILOG_IMPL only exists in the L2 hilog component,
-  # L1 products ship hilog_lite (no HILOG_IMPL) — default is the printf/file
-  # fallback in utils_lite/base.cpp. See MBEDTLS_MIGRATION.md / README.md.
+
   if (hdc_lite_hilog) {
     defines += [ "HDC_HILOG" ]
   }
   defines += [ "HDC_LITE_OS_SMALL" ]
 
-  # ---- feature switches: USB always on, TCP/UART default off ----
   if (hdc_lite_support_tcp) {
     defines += [ "HDC_SUPPORT_TCP" ]
     sources += [
@@ -134,9 +122,6 @@ ohos_executable("hdcd_lite") {
   }
   if (hdc_lite_support_uart) {
     defines += [ "HDC_SUPPORT_UART" ]
-    # board wiring (adapter/small reads these; fallback = L2 defaults):
-    # node defaults to hispark_taurus ttyAMA1 (ttyAMA0 is console + getty),
-    # baud 115200 until on-target verification of higher rates (base_baud=0).
     defines += [
       "HDC_LITE_UART_NODE=\"$hdc_lite_uart_node\"",
       "HDC_LITE_UART_BAUDRATE=$hdc_lite_uart_baudrate",
@@ -148,14 +133,6 @@ ohos_executable("hdcd_lite") {
   }
 
   deps = [ ":hdc_hash_gen" ]
-
-  # libuv removed: event loop / io run on utils_lite/posix_io (see LIBUV_POSIX_REPLACEMENT.md)
-  # OpenSSL/mbedtls removed: crypto/TLS run on third_party/openhitls (see
-  # OPENHITLS_MIGRATION.md). libs must be external_deps (part:module), not path
-  # deps: the compile-standard check (check_build_target.py) hard-fails on
-  # third_party path deps whose part is not in
-  # build/third_party_allow_list.json (lz4 isn't). neural_network_runtime /
-  # kv_store in the same tree use the same external_deps form.
   external_deps = [
     "bounds_checking_function:libsec_shared",
     "lz4:liblz4_static",
@@ -166,9 +143,6 @@ ohos_executable("hdcd_lite") {
   if (hdc_lite_hilog) {
     external_deps += [ "hilog_lite:hilog_shared" ]
   }
-  # HDC_SUPPORT_ENCRYPT_TCP requires the OpenHiTLS TLS1.3 feature; the
-  # cross-component check lives in utils_lite/hdc_ssl.h, which reports #error
-  # when HITLS_TLS_PROTO_TLS13 is not defined. See OPENHITLS_MIGRATION.md.
 
   public_configs = [ ":hdcd_lite_config" ]
   part_name = "hdc"
@@ -177,30 +151,11 @@ ohos_executable("hdcd_lite") {
   install_enable = true
 }
 
-# Preset property store for the daemon (task3 2.x, follow-up of P0 #69/#64):
-# /etc/hdc_lite/param.cfg must exist from first boot — with the fail-safe
-# PropertyGet semantics (missing key = deny/authenticate) an unprovisioned
-# device would refuse every connection with no way to authorize (L1 ships no
-# hdcd_user_permit dialog). Template defaults: secure=1 (production-safe,
-# set 0 on the device for no-auth verification) and mode=usb (conservative;
-# tcp/uart open only when their compile macros are on).
-# copy -> $root_out_dir/etc/hdc_lite/ lands in the rootfs top-level /etc
-# (dsoftbus softbus_*_permission.json uses the same pattern). ohos_prebuilt_etc
-# was tried first but maps to system/etc/... and is not collected by the
-# rootfs image step on the small unified build (module_info collect=false).
 copy("hdcd_lite_param") {
   sources = [ "$HDC_LITE_DIR/etc/param.cfg" ]
   outputs = [ "$root_out_dir/etc/hdc_lite/param.cfg" ]
 }
 
-# init job config (auth follow-up of P0 #69, gap G1): lite init (beget) scans
-# /system/etc/init/*.cfg AFTER the main /etc/init.cfg, merging same-named jobs.
-# This creates the known-hosts directory the daemon and the whitelist
-# provisioning write into — without it UpdateKnownHosts()/provisioning must
-# mkdir by hand, and ofstream silently fails on a missing parent directory.
-# (The L2 equivalent is the mkdir line in src/daemon/etc/hdcd.cfg.)
-# NOTE: pre-init runs before the "init" job that starts hdcd in the device
-# cfg, and before any hdc connection can arrive.
 copy("hdcd_lite_cfg") {
   sources = [ "$HDC_LITE_DIR/etc/hdcd_lite.cfg" ]
   outputs = [ "$root_out_dir/system/etc/init/hdcd_lite.cfg" ]
