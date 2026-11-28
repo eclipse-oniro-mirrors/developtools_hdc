@@ -26,11 +26,6 @@
 #include <sys/file.h>
 #include <sys/mount.h>
 
-// daemon_lite board wiring: product build args hdc_lite_uart_node /
-// hdc_lite_uart_baudrate (BUILD.gn defines, hdc_lite.gni defaults); fallbacks
-// keep the L2 defaults. hispark_taurus: ttyAMA0 is kernel console + getty,
-// default node is ttyAMA1 and 115200 is the safe bring-up rate (the board DT
-// binds only apb_pclk, dmesg reports base_baud=0 — see round-7/8 reports).
 #ifndef HDC_LITE_UART_NODE
 #define HDC_LITE_UART_NODE UART_HDC_NODE
 #endif
@@ -39,9 +34,6 @@
 #endif
 
 namespace {
-// daemon_lite: HDC_LITE_TRIM — c_utils (file_ex/string_ex) is not an L1 product
-// part, so the console-node probe reads the sysfs file with std::ifstream and
-// trims with Base::Trim (replaces OHOS::LoadStringFromFile/TrimStr).
 bool LoadFileContent(const std::string &path, std::string &content)
 {
     std::ifstream file(path, std::ios::in);
@@ -247,8 +239,6 @@ HSession HdcDaemonUART::PrepareNewSession(uint32_t sessionId)
         return nullptr;
     }
     if (currentSessionId != 0) {
-        // reset old session
-        // The Host side is restarted, but the cable is still connected
         WRITE_LOG(LOG_WARN, "New session coming, restart old sessionId:%s",
             Hdc::MaskSessionIdToString(currentSessionId).c_str());
         daemon.PushAsyncMessage(currentSessionId, ASYNC_FREE_SESSION, nullptr, 0);
@@ -384,8 +374,6 @@ void HdcDaemonUART::Stop()
         stopped = true;
         std::lock_guard<std::mutex> lock(workThreadProcessingData);
 
-        // maybe some data response not back to host
-        // like smode need response.
         ResponseUartTrans(currentSessionId, 0, PKG_OPTION_FREE);
         EnsureAllPkgsSent();
         isAlive = false;
@@ -423,9 +411,6 @@ bool UartServInitial(UartServHandle serv)
     if (serv == nullptr) {
         return false;
     }
-    // Honor the hdc_uart.h contract ("false on failure"): Initial() reports
-    // node-missing / console-conflict / timer failures as nonzero. A missing
-    // node simply means the UART module is not wired on this board.
     return reinterpret_cast<HdcDaemonUART *>(serv)->Initial(HDC_LITE_UART_NODE) == 0;
 }
 

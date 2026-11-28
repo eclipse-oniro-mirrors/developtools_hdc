@@ -43,9 +43,6 @@ HdcDaemonUSB::HdcDaemonUSB(const bool serverOrDaemonIn, void *ptrMainBase)
     usbHandle.isBulkOutClosing = false;
     usbHandle.bulkIn = -1;
     usbHandle.isBulkInClosing = false;
-    // Initial() may bail out before HdcTimerInit (no usb-ffs on the board);
-    // Stop() guards on this sentinel — same pattern as HdcDaemonUART's
-    // checkSerialPort, whose constructor also nulls its .data
     checkEP.data = nullptr;
 }
 
@@ -61,12 +58,7 @@ HdcDaemonUSB::~HdcDaemonUSB()
 
 void HdcDaemonUSB::Stop()
 {
-    // Here only clean up the IO-related resources, session related resources clear reason to clean up the session
-    // module
     modRunning = false;
-    // only close a timer Initial() actually armed: on boards without usb-ffs the
-    // checkEP handle was never HdcTimerInit'd and closing it dereferences
-    // indeterminate loop/state pointers (host ASAN: SEGV in HdcIsClosing)
     if (checkEP.data != nullptr) {
         Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&checkEP));
     }
@@ -110,8 +102,6 @@ int HdcDaemonUSB::GetMaxPacketSize()
 
 int HdcDaemonUSB::Initial()
 {
-    // after Linux-3.8，kernel switch to the USB Function FS
-    // Implement USB hdc function in user space
     WRITE_LOG(LOG_INFO, "HdcDaemonUSB init");
     basePath = GetDevPath(USB_FFS_BASE);
     if (access((basePath + "/ep0").c_str(), F_OK) != 0) {
@@ -159,17 +149,11 @@ void HdcDaemonUSB::FillUsbV2Head(UsbFunctionfsDescV2 &descUsbFfs)
     descUsbFfs.osPropValues = g_osPropValues;
 }
 
-// open ep0 and, until the FFS descriptors are accepted, (re)send them + the
-// strings/values blob, then publish the usb-ffs-ready properties. Idempotent
-// when controlEp is already open (only the bulk endpoints remain to set up).
 bool HdcDaemonUSB::InitControlEp(const struct UsbFunctionfsDescV2 &descUsbFfs)
 {
     if (controlEp > 0) {
         return true;
     }
-    // After the control port sends the instruction, the device is initialized by the device to the HOST host,
-    // which can be found for USB devices. Do not send initialization to the EP0 control port, the USB
-    // device will not be initialized by Host
     WRITE_LOG(LOG_INFO, "Begin send to control(EP0) for usb descriptor init");
     string ep0Path = basePath + "/ep0";
     if ((controlEp = open(ep0Path.c_str(), O_RDWR)) < 0) {
@@ -179,12 +163,6 @@ bool HdcDaemonUSB::InitControlEp(const struct UsbFunctionfsDescV2 &descUsbFfs)
     if (!descSent) {
         if (write(controlEp, &descUsbFfs, sizeof(descUsbFfs)) < 0) {
             WRITE_LOG(LOG_WARN, "%s: write ffs configs failed: errno=%d", ep0Path.c_str(), errno);
-            // The instance is already FFS_ACTIVE (e.g. this daemon was
-            // (re)started against a consumed instance, or an earlier
-            // pass sent the descriptors before a session drop): the
-            // writes are rejected forever. Treat the descriptors as
-            // consumed and go straight for the endpoints instead of
-            // failing the watchdog retry loop permanently.
             if (errno == EINVAL || errno == EBUSY) {
                 descSent = true;
             } else {
@@ -210,8 +188,6 @@ int HdcDaemonUSB::ConnectEPPoint(HUSB hUSB)
     int ret = ERR_GENERIC;
     struct UsbFunctionfsDescV2 descUsbFfs = {};
     FillUsbV2Head(descUsbFfs);
-    // linear init sequence with error exits; do-while(false) instead of a
-    // never-iterating while(true) whose trailing break is unconditional (G.OTH.01)
     do {
         if (!InitControlEp(descUsbFfs)) {
             break;
@@ -472,11 +448,6 @@ HSession HdcDaemonUSB::PrepareNewSession(uint32_t sessionId)
         currentSessionId = 0;
         return nullptr;
     }
-    // wait for thread up, bounded: this runs on the main loop thread, an
-    // unbounded spin here (thread creation lost) stalls USB/TCP/UART and the
-    // watchdog — the whole daemon hangs. libuv's queue_work never failed, the
-    // posix_io replacement genuinely can. usleep(250) is ~250us, so count
-    // loops: 20000 x 250us >= 5s wall clock.
     constexpr int threadUpMaxLoops = 20000;
     int loops = 0;
     while (hChildSession->childLoop.activeHandles == 0) {
@@ -525,8 +496,6 @@ void HdcDaemonUSB::UvWriteCallback(HdcWriteRequest *req, int status)
     delete req;
 }
 
-// Shared buffer release for the USB write path (extracted: G.FUD.05 size rule;
-// also removes the ifdef-duplicated cleanup blocks).
 void HdcDaemonUSB::FreeUsbStreamBuf(const uint8_t *buf)
 {
 #ifndef CONFIG_USE_JEMALLOC_DFX_INIF
@@ -555,9 +524,6 @@ int HdcDaemonUSB::UsbToStream(HdcStream *stream, const uint8_t *buf, const int s
     return SubmitUsbStreamWrite(stream, buf, size, reqWrite, uvData);
 }
 
-// Tail of UsbToStream (extracted: G.FUD.05 function-size rule). Owns reqWrite
-// and uvData from here on; every failure path releases both and returns the
-// buffer to the pool, exactly like the original inline error exits.
 int HdcDaemonUSB::SubmitUsbStreamWrite(HdcStream *stream, const uint8_t *buf, const int size,
                                        HdcWriteRequest *reqWrite, UvData *uvData)
 {
@@ -665,20 +631,12 @@ bool HdcDaemonUSB::JumpAntiquePacket(const uint8_t &buf, ssize_t bytes) const
     return false;
 }
 
-// Negative-read branch of OnUSBRead (extracted: size/depth rules). Returns
-// true when the read cycle may continue (EINTR), false when it must stop.
 bool HdcDaemonUSB::HandleUsbReadError(HdcDaemonUSB *thisClass, ssize_t bytesIOBytes)
 {
     if (bytesIOBytes == -EINTR) {
         WRITE_LOG(LOG_ALL, "OnUSBRead signal EINTR");
         return true;
     }
-    // logic alive and EINTER is gdb attach
-    //
-    // [about gdb attach known issue]
-    // When GDB debugging is loaded, the number of USB read interrupts of libuv will increase. Multiple
-    // interrupts will increase the correctness of USB data reading. Setting GDB to asynchronous mode or using
-    // log debugging can avoid this problem
     HdcDaemon *daemon = reinterpret_cast<HdcDaemon *>(thisClass->clsMainBase);
     daemon->AdminUsbSession();
     constexpr int bufSize = 1024;
@@ -688,9 +646,6 @@ bool HdcDaemonUSB::HandleUsbReadError(HdcDaemonUSB *thisClass, ssize_t bytesIOBy
     return false;
 }
 
-// Packet classification part of OnUSBRead (extracted: size/depth/nesting
-// rules). Classifies one non-empty payload and updates sessionId/childRet the
-// same way the original inline else-branch did.
 HdcDaemonUSB::UsbPayloadState HdcDaemonUSB::HandleUsbPayload(HdcDaemonUSB *thisClass, uint8_t *bufPtr,
                                                              ssize_t bytesIOBytes, uint32_t &sessionId,
                                                              int &childRet)
@@ -736,11 +691,6 @@ void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
     if (bytesIOBytes > hUSB->wMaxPacketSizeSend && bytesIOBytes != thisClass->saveNextReadSize) {
         WRITE_LOG(LOG_WARN, "Not full packet, wanted:%d really:%d", thisClass->saveNextReadSize, bytesIOBytes);
     }
-    // One-shot read cycle. Was a `while (isAlive)` whose every path ended in an
-    // unconditional `break` (G.OTH.01); now a do/while(false) block: the entry
-    // aliveness check keeps its meaning as an explicit guard, the packet
-    // classification lives in HandleUsbPayload and the negative-read handling
-    // in HandleUsbReadError (size/depth/nesting rules).
     do {
         if (!thisClass->isAlive) {
             break;
@@ -870,8 +820,6 @@ bool UsbServInitial(UsbServHandle serv)
     if (serv == nullptr) {
         return false;
     }
-    // Honor the hdc_usb.h contract ("false on failure"): Initial() reports
-    // ep0-missing / buffer-allocation failures as nonzero.
     return reinterpret_cast<HdcDaemonUSB *>(serv)->Initial() == 0;
 }
 

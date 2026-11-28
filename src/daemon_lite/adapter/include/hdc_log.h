@@ -14,16 +14,11 @@
  */
 #ifndef HDC_ADAPTER_LOG_H
 #define HDC_ADAPTER_LOG_H
-// Log output abstraction. Pure interface: no OS headers.
-// The business layer (utils_lite/base.cpp PrintLogEx) keeps level filtering,
-// privacy masking and file rotation, and calls LogOutput for the final
-// system-log emission. adapter/small forwards to HiLog (when the HDC_HILOG
-// backend is enabled) or the printf/file fallback.
 
 namespace Hdc {
 namespace Adapter {
 // level follows the business LogLevel (LOG_DEBUG..LOG_FATAL).
 void LogOutput(int level, const char *file, int line, const char *msg);
-}  // namespace Adapter
-}  // namespace Hdc
+}
+}
 #endif  // HDC_ADAPTER_LOG_H

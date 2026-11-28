@@ -80,11 +80,6 @@ private:
     HdcTimer checkEP;             // server-use
     mutex mutexUsbFfs;
     bool isAlive = false;
-    // The functionfs instance is single-shot: once ep0 accepted the
-    // descriptors it stays FFS_ACTIVE forever, so the descriptor writes must
-    // only ever be issued once per instance (per daemon lifetime, the init
-    // script rebuilds the instance before each daemon start). Retries after
-    // a controlEp close must skip them or they fail with EINVAL forever.
     bool descSent = false;
     int controlEp = 0;  // EP0
     CtxUvFileCommonIo ctxRecv = {};

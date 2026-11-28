@@ -22,15 +22,8 @@
 namespace Hdc {
 namespace Adapter {
 namespace {
-// G.MEM.01: every allocation below passes this gate first — empty requests and
-// sizes that can only come from a broken length computation are rejected.
-// Business blocks are KB-scale, so the cap is a last-resort guard.
 constexpr size_t MEM_ALLOC_MAX_SIZE = 64 * 1024 * 1024; // 64MB sanity cap
 
-// G.FUU.09: realloc() is banned (divergent behaviors, easy to misuse), so
-// grow/shrink is emulated: malloc a fresh block, copy min(old usable size,
-// newSize), release the old block. On failure the original block is left
-// untouched, exactly like realloc.
 void *MemGrowCopy(void *ptr, size_t newSize)
 {
     if (newSize == 0 || newSize > MEM_ALLOC_MAX_SIZE) {

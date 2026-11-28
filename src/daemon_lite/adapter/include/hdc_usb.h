@@ -14,18 +14,12 @@
  */
 #ifndef HDC_ADAPTER_USB_H
 #define HDC_ADAPTER_USB_H
-// USB transport abstraction. Pure interface: no OS headers, no OS types.
-// adapter/small implements it over Linux USB FunctionFS (the ported
-// HdcDaemonUSB); adapter/mini returns nullptr until the LiteOS HDF/USBDDK
-// port lands.
 #include <cstdint>
 
 namespace Hdc {
 namespace Adapter {
 // Opaque handle of the daemon-side USB transport service.
 using UsbServHandle = void *;
-// owner is the HdcDaemon instance (kept opaque so this header needs no
-// business types). Returns nullptr when USB is not supported on this OS.
 UsbServHandle UsbServCreate(void *owner);
 void UsbServDestroy(UsbServHandle serv);
 // Bind endpoints / publish descriptors; false on failure.

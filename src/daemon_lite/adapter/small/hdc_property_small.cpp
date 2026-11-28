@@ -12,14 +12,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// Linux (small system) implementation of the property adapter.
-// Round 9: the parameter service is still unbound on the L1 image (no param
-// client tool is packaged either), so reads/writes are backed by a plain
-// key=value file /etc/hdc_lite/param.cfg — board operators switch hdcd modes
-// (persist.hdc.mode=uart|usb|all) with one echo + service restart. When the
-// parameter service binding lands, plug GetParameter/SetParameter in here —
-// business callers stay unchanged; with no file present reads return only the
-// predefined default (round-1 behavior).
 #include "hdc_property.h"
 
 #include <fstream>
@@ -79,10 +71,6 @@ bool PropertyGet(const char *key, std::string &out, const char *preDefine)
         return true;
     }
     out = (preDefine != nullptr) ? preDefine : "";
-    // Missing key reports failure, mirroring the L2 SystemDepend::GetDevItem
-    // contract (GetParameter <= 0 -> false). Security-sensitive callers such as
-    // GetAuthByPassValue treat "missing" as "require authentication"; returning
-    // true here silently downgraded the daemon to auth-disabled (fail-open).
     return false;
 }
 

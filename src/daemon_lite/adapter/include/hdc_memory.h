@@ -14,10 +14,6 @@
  */
 #ifndef HDC_ADAPTER_MEMORY_H
 #define HDC_ADAPTER_MEMORY_H
-// Memory management abstraction. Pure interface: no OS headers.
-// Business allocators (utils_lite/memory_pool.cpp) route through these hooks
-// so each kernel can bind its own heap. adapter/small maps to the C heap;
-// adapter/mini keeps the C heap until the LOS heap (uos mem) binding lands.
 #include <cstddef>
 
 namespace Hdc {

@@ -12,10 +12,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// Linux (small system) implementation of the log adapter.
-// With the HDC_HILOG backend enabled the business layer funnels the final
-// emission here (HiLog); otherwise the business printf/file fallback path in
-// utils_lite/base.cpp already produced the output and LogOutput is unused.
 #include "hdc_log.h"
 
 #include <cstdio>
@@ -27,8 +23,6 @@
 namespace Hdc {
 namespace Adapter {
 #ifdef HDC_HILOG
-// LOG_DOMAIN / LOG_TAG are provided by utils_lite/base.h at the call site;
-// redefine the same identity here so the emission is equivalent.
 namespace {
 constexpr unsigned int HDC_LOG_DOMAIN = 0xD002D13;
 constexpr const char *HDC_LOG_TAG = "HDC_LOG";

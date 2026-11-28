@@ -12,10 +12,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// Linux (small system) implementation of the shell adapter.
-// Spawn machinery is ported from shell.cpp (CreateSubProcessPTY / ThreadFork /
-// ShellFork / ChildForkDo / SetSelinuxLabel) so the business HdcShell session
-// only consumes the master fd.
 #include "hdc_shell.h"
 
 #include <mutex>
@@ -47,13 +43,8 @@ struct ShellParams {
     string workDirParam;
 };
 
-// Serializes pty allocation between concurrent shell spawns (moved from
-// HdcShell::mutexPty together with the spawn machinery).
 std::mutex g_mutexPty;
 
-// G.CNS.02: ShellSpawnPty error codes, negative by contract (hdc_shell.h:
-// returns the master fd on success). -2 = pty/pts setup failed, -3 = fork or
-// spawn-thread failed (ShellFork reports -3 through SpawnThread).
 constexpr int ERR_SHELL_PTY_SETUP = -2;
 constexpr int ERR_SHELL_SPAWN_FAILED = -3;
 

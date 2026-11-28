@@ -14,18 +14,12 @@
  */
 #ifndef HDC_ADAPTER_UART_H
 #define HDC_ADAPTER_UART_H
-// UART transport abstraction. Pure interface: no OS headers (no termios),
-// no OS types. adapter/small implements it over the Linux tty layer (the
-// ported HdcDaemonUART); adapter/mini returns nullptr until the LiteOS
-// serial-driver port lands.
 #include <cstdint>
 
 namespace Hdc {
 namespace Adapter {
 // Opaque handle of the daemon-side UART transport service.
 using UartServHandle = void *;
-// owner is the HdcDaemon instance (kept opaque). Returns nullptr when UART
-// is not supported on this OS.
 UartServHandle UartServCreate(void *owner);
 void UartServDestroy(UartServHandle serv);
 // Open and configure the UART device node; false on failure.

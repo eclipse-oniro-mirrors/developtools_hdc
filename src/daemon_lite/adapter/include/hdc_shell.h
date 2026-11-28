@@ -14,19 +14,9 @@
  */
 #ifndef HDC_ADAPTER_SHELL_H
 #define HDC_ADAPTER_SHELL_H
-// Shell process abstraction. Pure interface: no OS headers (no termios/pty
-// types). The business layer (HdcShell session) reads/writes the returned
-// master fd; process creation details belong to the adapters.
-// adapter/small implements fork + /dev/ptmx + exec (the ported machinery,
-// including SELinux relabel and oom-score handling).
 
 namespace Hdc {
 namespace Adapter {
-// Spawn an interactive shell child attached to a pseudo terminal.
-// cmd  : shell binary path; arg0/arg1 : argv[0]/argv[1] (arg1 may be nullptr)
-// workDir : working directory for the child (may be nullptr)
-// Returns the master fd (>= 0) on success and stores the child pid in outPid;
-// returns a negative value when spawning is not supported or failed.
 int ShellSpawnPty(const char *cmd, const char *arg0, const char *arg1,
                   const char *workDir, int *outPid);
 }  // namespace Adapter
