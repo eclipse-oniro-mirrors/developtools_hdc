@@ -30,8 +30,10 @@
 
 #include "at_command_lite.h"
 
-/* HELLO call counter: shows that a vendor command can keep its own state
- * and expose it through the query form. */
+/*
+ * HELLO call counter: shows that a vendor command can keep its own state
+ * and expose it through the query form.
+  */
 static uint32_t g_helloCount = 0;
 
 static int CmdHello(const AtCmdCtx *ctx)

@@ -81,8 +81,10 @@ int AtDebugGetMemInfo(AtMemInfo *info)
     info->maxFreeNode = status.uwMaxFreeNodeSize;
     info->usedNodeNum = status.uwUsedNodeNum;
     info->freeNodeNum = status.uwFreeNodeNum;
-    /* uwUsageWaterLine exists only when LOSCFG_MEM_TASK_STAT is defined;
-     * report 0 per the AtMemInfo contract otherwise. */
+    /*
+     * uwUsageWaterLine exists only when LOSCFG_MEM_TASK_STAT is defined;
+     * report 0 per the AtMemInfo contract otherwise.
+      */
 #ifdef LOSCFG_MEM_TASK_STAT
     info->waterLine = status.uwUsageWaterLine;
 #endif
@@ -184,8 +186,10 @@ int AtDebugGetSystemCpuUsage(uint32_t *percentX100)
     if (AtDebugReadTaskCpuRows(infos) != AT_OK) {
         return AT_ERROR;
     }
-    /* Whole-machine usage = sum over non-Idle tasks (including Idle the
-     * total is ~1000 permille). */
+    /*
+     * Whole-machine usage = sum over non-Idle tasks (including Idle the
+     * total is ~1000 permille).
+      */
     for (UINT32 id = 0; id < AT_DEBUG_TASK_ID_MAX; id++) {
         TSK_INFO_S info; /* kernel snapshot of one task */
         (void)memset(&info, 0, sizeof(info));
@@ -261,8 +265,10 @@ int AtDebugGetPlatformInfo(char *buf, size_t size)
     if (buf == NULL || size == 0) {
         return AT_ERROR;
     }
-    /* n is the formatted length: positive on success, zero or negative
-     * on an encoding failure. */
+    /*
+     * n is the formatted length: positive on success, zero or negative
+     * on an encoding failure.
+      */
     int n = snprintf(buf, size, "Hi3863(ws63v100) LiteOS %s",
         HW_LITEOS_KERNEL_VERSION_STRING);
     return (n > 0) ? AT_OK : AT_ERROR;

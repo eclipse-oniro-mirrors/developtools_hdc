@@ -128,10 +128,12 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
  * fails and prints are silently dropped), so device logs go straight to
  * the console shared with the SDK's own boot log.
  */
-/* Common device-side output macro: prints the "[hdc_lite][X]" prefix plus
+/*
+ * Common device-side output macro: prints the "[hdc_lite][X]" prefix plus
  * CRLF, X being the level character supplied by the caller. Compiled on
  * liteos_m only; uses printf directly on the console UART shared with the
- * SDK boot log. */
+ * SDK boot log.
+  */
 #define AT_LOG_EMIT(levelChar, ...)                                                  \
     do {                                                                             \
         (void)printf("[hdc_lite][" levelChar "] " __VA_ARGS__);                      \

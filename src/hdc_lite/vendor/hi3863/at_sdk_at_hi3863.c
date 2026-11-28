@@ -50,15 +50,15 @@
  * pick them up automatically.
  */
 
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
-
-#include "cmsis_os2.h"
-
 #include "at_command_lite.h"
 #include "at_log.h"
 #include "at_uart.h"
+
+#include "cmsis_os2.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 /*
  * Minimal ABI declarations needed to talk to the SDK AT framework.
@@ -74,8 +74,10 @@
 /* SDK AT callback return type: 0 = success, -1 = failure. */
 typedef int32_t AtSdkRet;
 
-/* One syntax element: describes the type, attributes and parse
- * destination of the Nth parameter of a command. */
+/*
+ * One syntax element: describes the type, attributes and parse
+ * destination of the Nth parameter of a command.
+  */
 typedef struct {
     uint32_t type : 4;       /**< Syntax element type: 1 = string (AT_SDK_SYNTAX_TYPE_STRING); 4 bits */
     uint32_t last : 1;       /**< Whether this is the last syntax entry: 1 = end; 1 bit */
@@ -92,8 +94,10 @@ typedef struct {
     } entry;                  /**< Value description selected by type; string uses .string */
 } AtSdkSyntax;
 
-/* One command table entry: name, id, argument syntax and the four
- * operation callbacks of an AT command. */
+/*
+ * One command table entry: name, id, argument syntax and the four
+ * operation callbacks of an AT command.
+  */
 typedef struct {
     const char *name;                  /**< Command name without the "AT+"/"AT^" prefix */
     const uint16_t cmdId;              /**< Command id, identification only, see AT_SDK_CMD_ID_* */
@@ -162,8 +166,10 @@ void uapi_at_report(const char *str);
 #define AT_SDK_REBOOT_TASK_NAME "at_reboot"
 #define AT_SDK_REBOOT_TASK_STACK 2048U
 
-/* Max length of the single string argument in bytes; must hold
- * "-dc"/"-dm"/"-dt", the task id digits and "0"/"1". */
+/*
+ * Max length of the single string argument in bytes; must hold
+ * "-dc"/"-dm"/"-dt", the task id digits and "0"/"1".
+  */
 #define AT_SDK_OPTION_MAX_LEN 8U
 
 /*
@@ -448,8 +454,10 @@ static AtSdkRet SdkReboot(void)
     (void)memset(&attr, 0, sizeof(attr));
     attr.name = AT_SDK_REBOOT_TASK_NAME;
     attr.stack_size = AT_SDK_REBOOT_TASK_STACK;
-    /* The SDK's osThreadNew accepts [osPriorityLow3, osPriorityHigh]
-     * only; osPriorityLow is out of range. */
+    /*
+     * The SDK's osThreadNew accepts [osPriorityLow3, osPriorityHigh]
+     * only; osPriorityLow is out of range.
+      */
     attr.priority = osPriorityLow3;
     if (osThreadNew(SdkRebootTask, NULL, &attr) == NULL) {
         AT_LOG_ERROR("reboot task create failed");
@@ -476,8 +484,10 @@ static AtSdkRet SdkReboot(void)
  * handler applies the default semantics (TASKALLOC lists all tasks).
  */
 static const AtSdkCmdEntry g_hdcLiteTable[] = {
-    /* AT^HELP: list all commands; cmd and read point at the same
-     * function, so the "?" form works too. */
+    /*
+     * AT^HELP: list all commands; cmd and read point at the same
+     * function, so the "?" form works too.
+      */
     {
         "HELP",
         AT_SDK_CMD_ID_HELP,
@@ -565,8 +575,10 @@ static const AtSdkCmdEntry g_hdcLiteTable[] = {
         NULL,
         NULL,
     },
-    /* AT+HIDUMPER / =<-dc|-dm|-dt> / ?: whole-machine CPU, memory and
-     * task info. */
+    /*
+     * AT+HIDUMPER / =<-dc|-dm|-dt> / ?: whole-machine CPU, memory and
+     * task info.
+      */
     {
         "HIDUMPER",
         AT_SDK_CMD_ID_HIDUMPER,
@@ -599,7 +611,8 @@ static const AtSdkCmdEntry g_hdcLiteTable[] = {
 #define AT_SDK_VENDOR_OPT_MAX_LEN 32U
 
 /** Slot record: keeps only the in-house handler; names and the rest
- *  are referenced from the merged table via the registry's own values. */
+ *  are referenced from the merged table via the registry's own values.
+  */
 typedef struct {
     AtCmdHandler handler; /**< The in-house command handler for this slot. */
 } AtSdkVendorSlot;
@@ -625,15 +638,19 @@ typedef struct {
     AtSdkRet (*test)(void);            /**< Test callback, same as AtSdkCmdEntry.test. */
 } AtSdkCmdEntryWritable;
 
-/* Merged registration table (9 builtin + dynamic vendor appends):
+/*
+ * Merged registration table (9 builtin + dynamic vendor appends):
  * filled at runtime, occupying RAM; the builtin part is copied from
- * g_hdcLiteTable, the vendor part generated in at_custom_cmd_register. */
+ * g_hdcLiteTable, the vendor part generated in at_custom_cmd_register.
+  */
 static AtSdkCmdEntryWritable g_registerTable[sizeof(g_hdcLiteTable) / sizeof(g_hdcLiteTable[0]) +
                                              AT_SDK_VENDOR_SLOT_MAX];
 
-/* Vendor argument syntax: isomorphic to g_optionSyntax (optional,
+/*
+ * Vendor argument syntax: isomorphic to g_optionSyntax (optional,
  * case-preserving string) with only maxLength relaxed to 32 bytes;
- * does not affect g_optionSyntax used by the builtin commands. */
+ * does not affect g_optionSyntax used by the builtin commands.
+  */
 static const AtSdkSyntax g_vendorOptSyntax[] = {
     {
         .type = AT_SDK_SYNTAX_TYPE_STRING,
@@ -662,8 +679,10 @@ static AtSdkRet SdkVendorRun(uint32_t slot, char op, const char *params)
     return SdkRun(g_vendorSlots[slot].handler, op, params);
 }
 
-/* Three wrappers per slot, binding the context-less SDK callbacks to
- * fixed slot numbers. */
+/*
+ * Three wrappers per slot, binding the context-less SDK callbacks to
+ * fixed slot numbers.
+  */
 #define AT_SDK_VENDOR_WRAPPER(n)                             \
     static AtSdkRet SdkVendorCmd##n(void)                    \
     {                                                        \
@@ -686,8 +705,10 @@ AT_SDK_VENDOR_WRAPPER(5)
 AT_SDK_VENDOR_WRAPPER(6)
 AT_SDK_VENDOR_WRAPPER(7)
 
-/* Wrapper pointer tables: indexed by slot while building the merged
- * table; element count matches the slot cap. */
+/*
+ * Wrapper pointer tables: indexed by slot while building the merged
+ * table; element count matches the slot cap.
+  */
 static AtSdkRet (*const g_vendorCmdFns[])(void) = {
     SdkVendorCmd0, SdkVendorCmd1, SdkVendorCmd2, SdkVendorCmd3,
     SdkVendorCmd4, SdkVendorCmd5, SdkVendorCmd6, SdkVendorCmd7,
@@ -722,8 +743,10 @@ static AtSdkRet (*const g_vendorReadFns[])(void) = {
  */
 void at_custom_cmd_register(void)
 {
-    /* Number of builtin commands: the static length of g_hdcLiteTable
-     * (currently 9). */
+    /*
+     * Number of builtin commands: the static length of g_hdcLiteTable
+     * (currently 9).
+      */
     size_t builtinCount = sizeof(g_hdcLiteTable) / sizeof(g_hdcLiteTable[0]);
     /* Vendor commands appended so far. */
     uint32_t vendorCount = 0;
@@ -741,8 +764,10 @@ void at_custom_cmd_register(void)
     /* Step one: copy the builtin commands verbatim into the merged table. */
     (void)memcpy(g_registerTable, g_hdcLiteTable, sizeof(g_hdcLiteTable));
 
-    /* Step two: append vendor commands (skipping names already in the
-     * manual table to avoid double registration). */
+    /*
+     * Step two: append vendor commands (skipping names already in the
+     * manual table to avoid double registration).
+      */
     total = AtCmdCount();
     for (size_t i = 0; i < total && vendorCount < AT_SDK_VENDOR_SLOT_MAX; i++) {
         /* Registry entry to add. */
@@ -764,8 +789,10 @@ void at_custom_cmd_register(void)
         }
         g_vendorSlots[vendorCount].handler = entry->handler;
 
-        /* Merged entry: name reuses the registry string, cmdId is
-         * assigned per slot, all three forms registered. */
+        /*
+         * Merged entry: name reuses the registry string, cmdId is
+         * assigned per slot, all three forms registered.
+          */
         AtSdkCmdEntryWritable *v = &g_registerTable[builtinCount + vendorCount];
         (void)memset(v, 0, sizeof(*v));
         v->name = entry->name;

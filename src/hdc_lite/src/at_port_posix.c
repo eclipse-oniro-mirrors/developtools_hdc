@@ -47,11 +47,15 @@
 /** Reserved idle polling interval in ms; unreferenced in this file, kept as a config placeholder. */
 #define AT_PORTIX_IDLE_MS 100
 
-/* Host-side serial file descriptor: -1 means not open.
- * Written by AtUartPortInit(), read by AtUartPortReadByte/Write/Deinit(); not thread safe. */
+/*
+ * Host-side serial file descriptor: -1 means not open.
+ * Written by AtUartPortInit(), read by AtUartPortReadByte/Write/Deinit(); not thread safe.
+  */
 static int g_portFd = -1;
-/* Host-side serial device node buffer: initialized to AT_PORTIX_DEV_DEFAULT.
- * Written by AtUartPortSetDevice(), read by AtUartPortInit(); fixed 128 bytes. */
+/*
+ * Host-side serial device node buffer: initialized to AT_PORTIX_DEV_DEFAULT.
+ * Written by AtUartPortSetDevice(), read by AtUartPortInit(); fixed 128 bytes.
+  */
 static char g_portDev[128] = AT_PORTIX_DEV_DEFAULT;
 
 /**
@@ -123,8 +127,10 @@ int AtUartPortInit(const AtUartConfig *config)
     if (config == NULL) {
         return AT_ERROR;
     }
-    /* The host owns a single port; the device path comes from the -d
-     * option (see g_portDev). */
+    /*
+     * The host owns a single port; the device path comes from the -d
+     * option (see g_portDev).
+      */
     if (g_portFd >= 0) {
         (void)close(g_portFd);
         g_portFd = -1;
@@ -356,7 +362,8 @@ int AtDebugGetSystemCpuUsage(uint32_t *percentX100)
     if (percentX100 == NULL) {
         return AT_ERROR;
     }
-    *percentX100 = 2345; /* fixed 2345, i.e. 23.45% */
+    *percentX100 = 2345; /* fixed 2345, i.e. 23.45%
+     */
     return AT_OK;
 }
 
@@ -377,8 +384,10 @@ int AtDebugGetTaskCpuUsage(AtTaskCpuUsage *usages, size_t max, size_t *count)
     if (usages == NULL || count == NULL) {
         return AT_ERROR;
     }
-    /* The 4 fixed simulated task names; perTask has 5 values, names
-     * wrap around past the end. */
+    /*
+     * The 4 fixed simulated task names; perTask has 5 values, names
+     * wrap around past the end.
+      */
     static const char *names[] = {"at_cmd", "idle", "hilog_svc", "app_main"};
     /* Per-task CPU usage (unit 0.01%), simulated. */
     static const uint32_t perTask[] = {2345, 1200, 35, 120, 432};
@@ -472,9 +481,11 @@ int AtDebugReboot(void)
     return AT_OK;
 }
 
-/* Log pause flag (host stub): records the state only, does not really
+/*
+ * Log pause flag (host stub): records the state only, does not really
  * stop log output. Written by AtDebugSetLogPaused(), read by
- * AtDebugGetLogPaused(); initial 0 means not paused. */
+ * AtDebugGetLogPaused(); initial 0 means not paused.
+  */
 static int g_logPaused = 0;
 
 /**

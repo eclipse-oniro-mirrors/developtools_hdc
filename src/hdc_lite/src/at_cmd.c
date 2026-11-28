@@ -37,12 +37,12 @@
  * interfaces in at_command_lite.h); this file is kernel independent.
  */
 
-#include <stdlib.h>
-#include <string.h>
-
 #include "at_command_lite.h"
 #include "at_log.h"
 #include "at_uart.h"
+
+#include <stdlib.h>
+#include <string.h>
 
 #if defined(AT_CFG_TARGET_LITEOS_M)
 #include "ohos_init.h"
@@ -70,21 +70,27 @@
 /* Text echoed when AtDebugGetTaskList fails. */
 #define AT_MSG_TASK_UNSUPPORTED "task info not supported"
 
-/* Reboot pending flag: AtCmdReboot() sets 1 to request a reboot and
+/*
+ * Reboot pending flag: AtCmdReboot() sets 1 to request a reboot and
  * AtTaskMain() calls AtDebugReboot() about 100 ms after "OK" is out,
- * then clears it. Only these two functions touch it, initial 0. */
+ * then clears it. Only these two functions touch it, initial 0.
+  */
 static int g_rebootPending = 0;
 
-/* HIDUMPER command name: shared by the command table entry and the
- * AT^HELP subcommand expansion, avoiding duplicated literals. */
+/*
+ * HIDUMPER command name: shared by the command table entry and the
+ * AT^HELP subcommand expansion, avoiding duplicated literals.
+  */
 #define AT_CMD_NAME_HIDUMPER "HIDUMPER"
 
-/* Builtin command table: all nine implementations are exported from
+/*
+ * Builtin command table: all nine implementations are exported from
  * at_command_lite.h and reused directly by the board-level AT
  * framework adapter (vendor/hi3863/at_sdk_at_hi3863.c).
  * Each entry is: command name (without the "AT^"/"AT+" prefix),
  * handler function, one-line description for AT^HELP.
- * Read-only constant, registered as a whole by AtCmdRegisterBuiltins(). */
+ * Read-only constant, registered as a whole by AtCmdRegisterBuiltins().
+  */
 static const AtCmdEntry g_builtinCmds[] = {
     {"HELP", AtCmdHelp, "list all AT commands"},
     {"VERSION", AtCmdVersion, "query device software version"},
@@ -99,8 +105,10 @@ static const AtCmdEntry g_builtinCmds[] = {
 
 /* ---------------- dump helpers: shared by single commands and HIDUMPER ---------------- */
 
-/* Section titles kept consistent with L1 hidumper_lite's DumpAllInfo(),
- * shared by the full dump and per-section dumps. */
+/*
+ * Section titles kept consistent with L1 hidumper_lite's DumpAllInfo(),
+ * shared by the full dump and per-section dumps.
+  */
 /* sys info section title: SDK version / hdc_lite version / build time. */
 #define AT_SYS_INFO_HEADER  "*********** sys info ***********"
 /* cpu usage section title: whole-machine and per-task CPU usage. */
@@ -110,16 +118,20 @@ static const AtCmdEntry g_builtinCmds[] = {
 /* task info section title: the task table. */
 #define AT_TASK_INFO_HEADER "*********** task info ***********"
 
-/* Task table header and row format follow L1 hidumper_adapter_impl.c,
+/*
+ * Task table header and row format follow L1 hidumper_adapter_impl.c,
  * keeping only the columns WS63's TSK_INFO_S can provide.
  * Column names keep the upstream spelling (Satck*); output maps
- * one-to-one onto the AT_TASK_ROW_FMT placeholders. */
+ * one-to-one onto the AT_TASK_ROW_FMT placeholders.
+  */
 /* Header: TID / status / priority / stack size / current use / peak / overflow / task name. */
 #define AT_TASK_COLUMNS \
     "TID  Status  Prio   StackSize  SatckCurrUsed   SatckPeakUsed   SatckOverFlow   taskName"
-/* Row format: %3d=TID, %6d=status, %4d=priority, 0x%08x=stack size in bytes,
+/*
+ * Row format: %3d=TID, %6d=status, %4d=priority, 0x%08x=stack size in bytes,
  * 0x%08x=current stack use in bytes, 0x%08x=peak stack use in bytes,
- * %7d=overflow flag (0/1), %s=task name. */
+ * %7d=overflow flag (0/1), %s=task name.
+  */
 #define AT_TASK_ROW_FMT \
     "%3d  %6d  %4d  0x%08x   0x%08x       0x%08x      %7d        %s"
 
@@ -361,8 +373,10 @@ int AtCmdHelp(const AtCmdCtx *ctx)
     for (size_t i = 0; i < count; i++) {
         const AtCmdEntry *entry = AtCmdGetEntry(i);
         (void)AtRespPrintf("AT^%-11s %s", entry->name, entry->help);
-        /* The three HIDUMPER argument forms are not separate entries;
-         * expand them here so HELP covers the requirement list. */
+        /*
+         * The three HIDUMPER argument forms are not separate entries;
+         * expand them here so HELP covers the requirement list.
+          */
         if (strcmp(entry->name, AT_CMD_NAME_HIDUMPER) == 0) {
             (void)AtRespPrintf("AT+HIDUMPER?      dump all: sys info, cpu, mem, task");
             (void)AtRespPrintf("AT+HIDUMPER=-dc   whole-machine CPU usage");
@@ -402,8 +416,10 @@ int AtCmdMemInfo(const AtCmdCtx *ctx)
 {
     /* Memory snapshot; field units per AtMemInfo. */
     AtMemInfo info;
-    /* The three totals in hundredths of an MB, from MemToMbX100(),
-     * used by the MB section only. */
+    /*
+     * The three totals in hundredths of an MB, from MemToMbX100(),
+     * used by the MB section only.
+      */
     uint32_t totalMbX100;
     uint32_t usedMbX100;
     uint32_t freeMbX100;
@@ -620,8 +636,10 @@ int AtCmdHidumper(const AtCmdCtx *ctx)
     int ret;
 
     if (sub == NULL || sub[0] == '\0' || ctx->op == '?') {
-        /* Consistent with L1 DumpAllInfo(): sys info -> cpu usage ->
-         * mem usage -> task info. */
+        /*
+         * Consistent with L1 DumpAllInfo(): sys info -> cpu usage ->
+         * mem usage -> task info.
+          */
         (void)AtRespPrintf(AT_SYS_INFO_HEADER);
         DumpSysInfo();
         (void)AtRespPrintf(AT_CPU_USAGE_HEADER);
@@ -681,7 +699,8 @@ int AtCmdRegisterBuiltins(void)
 int AtTaskInit(void)
 {
     AtLogInit();
-    /* Registration gate: the startup order between the board-level SDK
+    /*
+     * Registration gate: the startup order between the board-level SDK
      * AT hook (at_custom_cmd_register in at_sdk_at_hi3863.c) and this
      * task is not guaranteed. AtCmdRegister() fills a slot and bumps
      * the count in two steps, so the empty-check alone cannot stop the
@@ -690,7 +709,8 @@ int AtTaskInit(void)
      * sides therefore check and register inside the same critical
      * section, which blocks scheduling: whoever arrives first
      * registers, the other observes a non-empty table and skips. The
-     * section contains no blocking call. */
+     * section contains no blocking call.
+      */
     AtPortEnterCritical();
     if (AtCmdCount() == 0) {
         if (AtCmdRegisterBuiltins() != AT_OK) {
@@ -734,13 +754,17 @@ int AtTaskInit(void)
  */
 static void AtTaskMain(void *arg)
 {
-    /* Line receive buffer holding one command without '\r', up to
-     * AT_CFG_LINE_MAX (256) bytes. */
+    /*
+     * Line receive buffer holding one command without '\r', up to
+     * AT_CFG_LINE_MAX (256) bytes.
+      */
     char line[AT_CFG_LINE_MAX];
     (void)arg;
-    /* Log backend and session init happen inside the task: the
+    /*
+     * Log backend and session init happen inside the task: the
      * scheduler is already running so nothing gets lost. AtLogInit()
-     * is called by AtTaskInit(); only the level is set here. */
+     * is called by AtTaskInit(); only the level is set here.
+      */
     AtLogSetLevel(AT_CFG_LOG_LEVEL);
     if (AtTaskInit() != AT_OK) {
         AT_LOG_ERROR("hdc_lite: init failed, AT unavailable");
@@ -764,8 +788,10 @@ static void AtTaskMain(void *arg)
         AT_LOG_DEBUG("recv: %s", line);
         (void)AtCmdExecute(line);
         if (g_rebootPending) {
-            /* Wait for the "OK" marker to leave the UART before
-             * rebooting, so the reply is not cut in half. */
+            /*
+             * Wait for the "OK" marker to leave the UART before
+             * rebooting, so the reply is not cut in half.
+              */
             AtUartPortIdle(100);
             g_rebootPending = 0;
             if (AtDebugReboot() != AT_OK) {
@@ -784,8 +810,10 @@ static void AtTaskMain(void *arg)
  */
 int AtTaskStartup(void)
 {
-    /* Spawning only: init runs inside AtTaskMain under the scheduler,
-     * so failure logs are visible. */
+    /*
+     * Spawning only: init runs inside AtTaskMain under the scheduler,
+     * so failure logs are visible.
+      */
     if (AtTaskSpawn(AtTaskMain) != AT_OK) {
         AT_LOG_ERROR("spawn AT task failed");
         return AT_ERROR;

@@ -216,8 +216,10 @@ int AtUartPortInit(const AtUartConfig *config)
     if (IoTUartInit(g_portId, &attr) != IOT_SUCCESS) {
         return AT_ERROR;
     }
-    /* Register the RX interrupt callback: once the driver has set up its
-     * receive buffer, the interrupt fills g_rxRing. */
+    /*
+     * Register the RX interrupt callback: once the driver has set up its
+     * receive buffer, the interrupt fills g_rxRing.
+      */
     if (uapi_uart_register_rx_callback(g_portId,
         AT_SDK_UART_RX_CONDITION_FULL_OR_SUFFICIENT_DATA_OR_IDLE,
         AT_CFG_RX_CHUNK, AtUartRxCallback) != AT_SDK_UART_ERRCODE_SUCC) {

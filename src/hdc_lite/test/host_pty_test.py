@@ -23,6 +23,11 @@ DEFAULT_BIN = "/tmp/at_core"
 BAUD = "115200"
 COMMANDS = ["AT", "AT VERSION", "AT MEMINFO", "AT CPUINFO", "AT TASKALLOC",
             "AT TIME", "AT HIDUMPER?", "AT PING=ok", "AT+HELP", "AT+XXX"]
+# CRLF-boundary echo cases: payload sizes right around AT_CFG_TEXT_MAX(192)
+# minus the "+PING: " prefix (7) — 183/184/248 exercise content lengths of
+# 190/191/255 to confirm every reply line keeps a complete CRLF terminator
+# and the trailing OK never glues onto the payload line.
+BOUNDARY_ECHO_SIZES = [190 - 7, 191 - 7, 255 - 7]
 REPLY_TIMEOUT = 2.0
 
 
@@ -43,7 +48,7 @@ def read_reply(master_fd, timeout=REPLY_TIMEOUT):
         if not chunk:
             break
         buf += chunk
-    return buf.decode("utf-8", errors="replace").strip()
+    return buf
 
 
 def main():
@@ -65,13 +70,30 @@ def main():
     print("[test] at_core running, pid=%d" % proc.pid)
 
     results = {}
+    boundary_ok = True
     try:
         for cmd in COMMANDS:
             os.write(master_fd, (cmd + "\r\n").encode())
-            reply = read_reply(master_fd)
+            reply = read_reply(master_fd).decode("utf-8", errors="replace").strip()
             results[cmd] = reply
             print("\n>>> %s" % cmd)
             print(reply if reply else "[test] NO REPLY")
+        # CRLF boundary cases: reply must contain "+PING: ...\r\nOK\r\n"
+        # with OK on its own line (no glued "payloadOK"). The 255-byte
+        # case exceeds the line buffer (AT_CFG_LINE_MAX=256 chars for the
+        # whole line) and must be dropped with a standalone ERROR.
+        for size in BOUNDARY_ECHO_SIZES:
+            cmd = "AT PING=" + "y" * size
+            os.write(master_fd, (cmd + "\r\n").encode())
+            raw = read_reply(master_fd)
+            glued = b"yOK" in raw or b"y\rOK" in raw
+            if size >= 255 - 7:
+                ok = (not glued) and raw.strip() == b"ERROR"
+            else:
+                ok = (not glued) and b"\r\nOK" in raw
+            boundary_ok = boundary_ok and ok
+            print("\n>>> %s (payload %d bytes)" % (cmd[:20], size))
+            print("[test] crlf=%s glued=%s tail=%r" % (ok, glued, raw[-14:]))
     finally:
         proc.send_signal(signal.SIGTERM)
         try:
@@ -81,7 +103,7 @@ def main():
         os.close(master_fd)
         os.close(slave_fd)
 
-    ok = all(results.get(c) for c in COMMANDS)
+    ok = all(results.get(c) for c in COMMANDS) and boundary_ok
     print("\n[test] %s" % ("ALL COMMANDS REPLIED" if ok else "SOME COMMANDS GOT NO REPLY"))
     return 0 if ok else 1
 

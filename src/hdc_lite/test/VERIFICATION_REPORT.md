@@ -60,3 +60,26 @@
 
 同 README「已知特性与限制」：逐条交互、单字节轮询读、水位线依赖 `LOSCFG_MEM_TASK_STAT`、
 SETLOGPAUSE 作用于 hilog_lite、模块自身日志由 `AT_CFG_LOG_LEVEL` 控制（默认 INFO，即默认输出）。
+
+## 评审修复回归验证（2026-11-27）
+
+针对社区评审意见完成的修复与回归记录：
+
+1. 注册竞态（AtTaskInit 与 at_custom_cmd_register 两侧）：检查+注册
+   整体进入 AtPortEnterCritical/ExitCritical 临界区（设备侧
+   LOS_TaskLock），开机注册日志 `9 builtin + 3 vendor` 正常出现。
+2. 响应 sink 串道：sink 绑定到安装任务（AtPortTaskId），双通道
+   并发时各通道应答不再串道。
+3. AtRespPrintf CRLF 边界：内容上限改为 sizeof(line)-3，任何长度
+   均保证完整 "\r\n" 行结束符；host_pty_test.py 新增 190/191/255
+   字节回显用例（190/191 输出 payload\r\nOK\r\n，255 整行超限
+   回 ERROR），全部通过。
+4. vendor 板级选择（hdc_lite_vendor GN 参数）、at_stub.c 版权头
+   统一、at_dispatch.c 重复 include 清理、include 顺序对齐编码
+   规范、bundle.json 末尾补换行、全仓多行块注释统一为仓内基线
+   格式（首行 `/*`、末行 ` */` 独立成行）。
+
+验证环境：nearlink_dk_3863 全量构建通过，固件 AT 符号齐全；
+主机侧 gcc -Wall -Wextra -pedantic 零告警，pty 冒烟与边界用例
+全部通过。
+

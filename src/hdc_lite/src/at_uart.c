@@ -27,17 +27,21 @@
 
 #include <string.h>
 
-/* UART parameters: initialized from the at_cfg.h defaults, overridable via
+/*
+ * UART parameters: initialized from the at_cfg.h defaults, overridable via
  * AtUartOverride() before init. Written by AtUartOverride() only, read by
- * AtUartInit() and passed down to the port layer; not thread safe. */
+ * AtUartInit() and passed down to the port layer; not thread safe.
+  */
 static AtUartConfig g_uartConfig = AT_CFG_UART_DEFAULT_CONFIG;
 
-/* Response output redirection target: NULL means write to this port.
+/*
+ * Response output redirection target: NULL means write to this port.
  * The sink is bound to the task that installed it (g_sinkOwner): only
  * output from that task is redirected, so a command running on the
  * board AT framework task never diverts responses of the self-built
  * UART channel task (and vice versa). Written by AtUartSetSink(), read
- * by AtUartSend(); passing NULL clears the redirection. */
+ * by AtUartSend(); passing NULL clears the redirection.
+  */
 static AtUartSink g_atUartSink = NULL;
 /* Task id of the sink installer, from AtPortTaskId(); 0 = no sink. */
 static uintptr_t g_sinkOwner = 0;
@@ -196,8 +200,10 @@ int AtUartRecvLine(char *line, size_t size, int timeoutMs)
     size_t used = 0;
     /* Accumulated idle wait in ms; reset on every received byte. */
     int waited = 0;
-    /* Set to 1 once the line overflows; further bytes are dropped
-     * until '\n' arrives. */
+    /*
+     * Set to 1 once the line overflows; further bytes are dropped
+     * until '\n' arrives.
+      */
     int overflow = 0;
     for (;;) {
         uint8_t ch = 0;

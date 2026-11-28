@@ -24,10 +24,12 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Runtime log level gate, same semantics as Base::IsLoggable in hdc:
+/*
+ * Runtime log level gate, same semantics as Base::IsLoggable in hdc:
  * a larger level value means more verbose output. Written by
  * AtLogSetLevel(), read by AtLogIsLoggable()/AtLogGetLevel();
- * initialized from AT_CFG_LOG_LEVEL. */
+ * initialized from AT_CFG_LOG_LEVEL.
+  */
 static AtLogLevel g_logLevel = AT_CFG_LOG_LEVEL;
 
 /**
@@ -110,8 +112,10 @@ const char *AtLogGetLevelName(AtLogLevel level)
  */
 void AtLogInit(void)
 {
-    /* Empty on purpose: keeps a unified call site; device logging
-     * depends on no backend registration. */
+    /*
+     * Empty on purpose: keeps a unified call site; device logging
+     * depends on no backend registration.
+      */
 }
 
 #else /* POSIX host */
@@ -144,8 +148,10 @@ void AtLogInit(void)
  */
 void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, ...)
 {
-    /* Formatting buffer of AT_CFG_TEXT_MAX bytes; longer content is
-     * truncated by vsnprintf. */
+    /*
+     * Formatting buffer of AT_CFG_TEXT_MAX bytes; longer content is
+     * truncated by vsnprintf.
+      */
     char buf[AT_CFG_TEXT_MAX];
     va_list args;
 
@@ -155,8 +161,10 @@ void AtLogPrint(const char *file, int line, AtLogLevel level, const char *fmt, .
     if (n < 0) {
         return;
     }
-    /* Keep the basename only: everything after the last '/', matching
-     * hdc's GetFileNameAny behavior. */
+    /*
+     * Keep the basename only: everything after the last '/', matching
+     * hdc's GetFileNameAny behavior.
+      */
     const char *base = strrchr(file, '/');
     base = (base != NULL) ? (base + 1) : file;
     (void)printf("[%s][%s:%d] %s\n", AtLogGetLevelName(level), base, line, buf);
