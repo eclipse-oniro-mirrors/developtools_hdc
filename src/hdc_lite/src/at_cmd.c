@@ -637,6 +637,22 @@ int AtCmdHidumper(const AtCmdCtx *ctx)
     /* Each section's result. */
     int ret;
 
+    /*
+     * Native-style aliases (hidumper on small and standard systems):
+     * -p == -dt (task info), --cpuusage == -dc, --mem == -dm. Mapped
+     * before matching so both channels (board AT framework and
+     * self-built UART) accept them.
+     */
+    if (sub != NULL) {
+        if (strcmp(sub, "-p") == 0) {
+            sub = "-dt";
+        } else if (strcmp(sub, "--cpuusage") == 0) {
+            sub = "-dc";
+        } else if (strcmp(sub, "--mem") == 0) {
+            sub = "-dm";
+        }
+    }
+
     if (sub == NULL || sub[0] == '\0' || ctx->op == '?') {
         /*
          * Consistent with L1 DumpAllInfo(): sys info -> cpu usage ->
@@ -670,7 +686,7 @@ int AtCmdHidumper(const AtCmdCtx *ctx)
         (void)AtRespPrintf(AT_TASK_INFO_HEADER);
         return AtDumpTaskDetail();
     }
-    (void)AtRespPrintf("usage: AT+HIDUMPER[?|=-dc|-dm|-dt]");
+    (void)AtRespPrintf("usage: AT+HIDUMPER[?|=-dc|-dm|-dt|-p|--cpuusage|--mem]");
     return AT_ERROR;
 }
 

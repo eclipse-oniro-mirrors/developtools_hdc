@@ -278,6 +278,18 @@ developtools/hdc/src/hdc_lite/
 的 count/任务行是 `-dt` 的子集。差异仅两点：AT 侧响应行带 `+命令名:` 前缀与 `OK`/`ERROR`
 帧尾（机器解析友好）；命令名大小写不敏感（hidumper_lite 的 strcmp 区分大小写，AT 侧更宽松）。
 
+#### HIDUMPER 参数别名（原生 hidumper 风格）
+
+`AT^HIDUMPER` 额外接受 hidumper 工具（小型/标准系统组件）的原生风格
+参数别名，与缩写形式等价（两条通道——SDK AT 口 UART0 与自研 UART
+通道——均支持）：
+
+| 命令 | 等价缩写 | 功能 |
+|---|---|---|
+| `AT^HIDUMPER=-p` | `AT^HIDUMPER=-dt` | 所有 task 信息 |
+| `AT^HIDUMPER=--cpuusage` | `AT^HIDUMPER=-dc` | 整机 CPU 占用 |
+| `AT^HIDUMPER=--mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
+
 #### AT HELLO — 厂商测试命令（扩展接口示例）
 
 ```text

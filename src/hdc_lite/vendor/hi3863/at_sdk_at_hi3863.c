@@ -168,9 +168,10 @@ void uapi_at_report(const char *str);
 
 /*
  * Max length of the single string argument in bytes; must hold
- * "-dc"/"-dm"/"-dt", the task id digits and "0"/"1".
-  */
-#define AT_SDK_OPTION_MAX_LEN 8U
+ * "-dc"/"-dm"/"-dt", the native-style HIDUMPER aliases ("--cpuusage"
+ * is the longest at 10) plus the task id digits and "0"/"1".
+ */
+#define AT_SDK_OPTION_MAX_LEN 16U
 
 /*
  * The SDK parser fills this struct: the first field is the parameter
