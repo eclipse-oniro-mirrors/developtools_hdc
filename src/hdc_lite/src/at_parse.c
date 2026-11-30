@@ -22,7 +22,6 @@
 
 #include "at_command_lite.h"
 
-#include <stdio.h>
 #include <string.h>
 
 static char AtToLower(char c)
@@ -48,63 +47,6 @@ static char *AtTrimHead(char *p)
     return p;
 }
 
-/*
- * Bare-command aliases accepted on the self-built UART channel (no "AT"
- * prefix): hidumper with its native option style, mirroring the L1/L2
- * hidumper tool. Each maps onto the existing HIDUMPER AT command so the
- * execution layer stays untouched. The SDK AT port (UART0) keeps its
- * AT-prefix-only rule — these forms never reach it.
- */
-static const struct {
-    const char *arg;    /* native option typed by the user          */
-    const char *mapped; /* equivalent HIDUMPER sub-parameter        */
-} g_hidumperAliases[] = {
-    { "-p",        "-dt" },
-    { "--cpuusage", "-dc" },
-    { "--mem",      "-dm" },
-};
-
-/*
- * Recognize "hidumper [option]" (case-insensitive) and rewrite the line
- * in place into "HIDUMPER=<mapped>" so the regular parser and dispatcher
- * handle it as a plain AT command. Returns 1 when the line was rewritten.
- */
-static int AtParseHidumperAlias(char *line)
-{
-    static const char name[] = "hidumper";
-    char *p = AtTrimHead(line);
-
-    for (size_t i = 0; i < sizeof(name) - 1; i++) {
-        if (AtToLower(p[i]) != name[i]) {
-            return 0;
-        }
-    }
-    char *rest = p + sizeof(name) - 1;
-    if (*rest != '\0' && !AtIsBlank(*rest)) {
-        return 0; /* e.g. "hidumperx" is not the alias */
-    }
-    rest = AtTrimHead(rest);
-
-    const char *mapped = "";
-    if (*rest != '\0') {
-        size_t i;
-        for (i = 0; i < sizeof(g_hidumperAliases) / sizeof(g_hidumperAliases[0]); i++) {
-            size_t len = strlen(g_hidumperAliases[i].arg);
-            if (strlen(rest) == len && AtToLower(rest[0]) == g_hidumperAliases[i].arg[0] &&
-                strncmp(rest, g_hidumperAliases[i].arg, len) == 0) {
-                mapped = g_hidumperAliases[i].mapped;
-                break;
-            }
-        }
-        if (i == sizeof(g_hidumperAliases) / sizeof(g_hidumperAliases[0])) {
-            mapped = rest; /* unknown option: let HIDUMPER's usage path answer */
-        }
-    }
-    /* Rewrite in place; the buffer is AT_CFG_LINE_MAX so this always fits. */
-    (void)snprintf(line, AT_CFG_LINE_MAX, "AT HIDUMPER=%s", mapped);
-    return 1;
-}
-
 static void AtTrimTail(char *p)
 {
     char *end = p + strlen(p);
@@ -119,11 +61,6 @@ int AtParseLine(char *line, AtParseResult *out)
     if (line == NULL || out == NULL) {
         return AT_ERROR;
     }
-
-    /* Bare "hidumper [option]" lines on the self-built channel are
-     * rewritten into the equivalent "AT HIDUMPER=<sub>" first; anything
-     * else falls through to the regular AT grammar. */
-    (void)AtParseHidumperAlias(line);
 
     char *p = AtTrimHead(line);
     AtTrimTail(p);
