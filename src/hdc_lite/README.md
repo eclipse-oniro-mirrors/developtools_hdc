@@ -290,6 +290,19 @@ developtools/hdc/src/hdc_lite/
 | `AT^HIDUMPER=--cpuusage` | `AT^HIDUMPER=-dc` | 整机 CPU 占用 |
 | `AT^HIDUMPER=--mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
 
+自研 UART 通道还接受 hidumper_lite 同款 shell 风格裸命令（不带 AT 前缀，
+选项的 `-`/`--`/多减号前缀均剥除后匹配，大小写不敏感；SDK AT 口 UART0
+仍只认 AT 前缀）：
+
+| 裸命令 | 等价形式 | 功能 |
+|---|---|---|
+| `hidumper -p` | `AT^HIDUMPER=-dt` | 所有 task 信息 |
+| `hidumper --cpuusage` | `AT^HIDUMPER=-dc` | 整机 CPU 占用 |
+| `hidumper --mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
+| `hidumper`（无参） | `AT^HIDUMPER?` | cpu→mem→task 三段汇总 |
+| `hidumper -h` / `--help` | `AT^HIDUMPER=-h` | 使用说明 |
+| 未知选项（如 `-123`） | — | Usage + ERROR |
+
 #### AT HELLO — 厂商测试命令（扩展接口示例）
 
 ```text

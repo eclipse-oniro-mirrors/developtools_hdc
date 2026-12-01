@@ -111,6 +111,14 @@ static void AtDebugFillTaskBrief(AtTaskBrief *brief, const TSK_INFO_S *info)
     brief->stackSize = info->uwStackSize;
     brief->stackUsed = info->uwCurrUsed;
     brief->stackPeak = info->uwPeakUsed;
+#ifdef KERNEL_TSK_LIMIT
+    /* Extended fields exist only with KERNEL_TSK_LIMIT; otherwise the
+     * memset above leaves them 0 per the AtTaskBrief contract. */
+    brief->stackPtr = (uint32_t)info->uwSP;
+    brief->topOfStack = (uint32_t)info->uwTopOfStack;
+    brief->eventMask = info->uwEventMask;
+    brief->semPtr = (uint32_t)(UINTPTR)info->pTaskSem;
+#endif
     brief->overflow = (info->bOvf != FALSE) ? 1 : 0;
 }
 
@@ -245,6 +253,62 @@ int AtDebugGetTaskCpuUsage(AtTaskCpuUsage *usages, size_t max, size_t *count)
         (void)memset(&usages[*count], 0, sizeof(usages[*count]));
         usages[*count].taskId = id;
         usages[*count].percentX100 = infos[id].uwUsage * 10U;
+        (void)strncpy(usages[*count].name, info.acName, AT_TASK_NAME_MAX - 1);
+        (*count)++;
+    }
+    return AT_OK;
+}
+
+/**
+ * @brief Whole-machine CPU usage over three history windows.
+ * @param usageAll Output since boot, permille 0..1000; must not be NULL.
+ * @param usage10s Output over the last 10 seconds, permille; must not be NULL.
+ * @param usage1s Output over the last 1 second, permille; must not be NULL.
+ * @return AT_OK on success; AT_ERROR on NULL pointers.
+ * @note One call per window of LOS_HistorySysCpuUsage, mirroring the
+ *       hidumper_lite native-style output. Reads kernel statistics only.
+ */
+int AtDebugGetSystemCpuHistory(uint32_t *usageAll, uint32_t *usage10s, uint32_t *usage1s)
+{
+    if (usageAll == NULL || usage10s == NULL || usage1s == NULL) {
+        return AT_ERROR;
+    }
+    *usageAll = LOS_HistorySysCpuUsage(CPUP_ALL_TIME);
+    *usage10s = LOS_HistorySysCpuUsage(CPUP_LAST_MULIT_RECORD);
+    *usage1s = LOS_HistorySysCpuUsage(CPUP_LAST_ONE_RECORD);
+    return AT_OK;
+}
+
+/**
+ * @brief Per-task CPU usage over three history windows.
+ * @param usages Output array with capacity max; must not be NULL.
+ * @param max Capacity of usages in elements.
+ * @param count Output of the actual entries written; must not be NULL.
+ * @return AT_OK on success; AT_ERROR on NULL pointers.
+ * @note Probes ids exactly like AtDebugGetTaskList() (same order, same
+ *       skips), so callers may merge the two arrays by index or task id.
+ *       Values are raw permille from LOS_HistoryTaskCpuUsage.
+ */
+int AtDebugGetTaskCpuUsageX3(AtTaskCpuUsageX3 *usages, size_t max, size_t *count)
+{
+    size_t limit;
+
+    if (usages == NULL || count == NULL) {
+        return AT_ERROR;
+    }
+    limit = (max < AT_CFG_TASK_LIST_MAX) ? max : AT_CFG_TASK_LIST_MAX;
+    *count = 0;
+    for (UINT32 id = 0; id < AT_DEBUG_TASK_ID_MAX && *count < limit; id++) {
+        TSK_INFO_S info; /* kernel snapshot of one task */
+        (void)memset(&info, 0, sizeof(info));
+        if (LOS_TaskInfoGet(id, &info) != LOS_OK) {
+            continue;
+        }
+        (void)memset(&usages[*count], 0, sizeof(usages[*count]));
+        usages[*count].taskId = id;
+        usages[*count].usageAll = LOS_HistoryTaskCpuUsage(id, CPUP_ALL_TIME);
+        usages[*count].usage10s = LOS_HistoryTaskCpuUsage(id, CPUP_LAST_MULIT_RECORD);
+        usages[*count].usage1s = LOS_HistoryTaskCpuUsage(id, CPUP_LAST_ONE_RECORD);
         (void)strncpy(usages[*count].name, info.acName, AT_TASK_NAME_MAX - 1);
         (*count)++;
     }

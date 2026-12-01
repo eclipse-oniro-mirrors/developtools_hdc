@@ -344,6 +344,10 @@ int AtDebugGetTaskList(AtTaskBrief *tasks, size_t max, size_t *count)
         brief->stackSize = 4096;
         brief->stackUsed = 256 * (uint32_t)(i + 1);
         brief->stackPeak = 512 * (uint32_t)(i + 1);
+        brief->stackPtr = 0xa30b20U + (uint32_t)i * 0x40U;
+        brief->topOfStack = 0xa30490U + (uint32_t)i * 0x40U;
+        brief->eventMask = (uint32_t)i;
+        brief->semPtr = (i == 1) ? 0xa143f4U : 0;
         brief->overflow = 0;
         (*count)++;
     }
@@ -397,6 +401,58 @@ int AtDebugGetTaskCpuUsage(AtTaskCpuUsage *usages, size_t max, size_t *count)
             AT_TASK_NAME_MAX - 1);
         usages[*count].name[AT_TASK_NAME_MAX - 1] = '\0';
         usages[*count].percentX100 = perTask[i];
+        (*count)++;
+    }
+    return AT_OK;
+}
+
+/**
+ * @brief Whole-machine CPU usage over three windows (host stub).
+ *
+ * @param usageAll Output since boot, permille; must not be NULL.
+ * @param usage10s Output over the last 10 seconds, permille; must not be NULL.
+ * @param usage1s Output over the last 1 second, permille; must not be NULL.
+ * @return AT_OK on success; AT_ERROR on NULL arguments.
+ * @note Fixed simulated permille values for host bring-up.
+ */
+int AtDebugGetSystemCpuHistory(uint32_t *usageAll, uint32_t *usage10s, uint32_t *usage1s)
+{
+    if (usageAll == NULL || usage10s == NULL || usage1s == NULL) {
+        return AT_ERROR;
+    }
+    *usageAll = 40;
+    *usage10s = 87;
+    *usage1s = 520;
+    return AT_OK;
+}
+
+/**
+ * @brief Per-task CPU usage over three windows (host stub).
+ *
+ * @param usages Output array, must not be NULL.
+ * @param max    Maximum entries writable.
+ * @param count  Output of the actual count; must not be NULL.
+ * @return AT_OK on success; AT_ERROR on NULL arguments.
+ * @note Fixed simulated permille triples, host bring-up only.
+ */
+int AtDebugGetTaskCpuUsageX3(AtTaskCpuUsageX3 *usages, size_t max, size_t *count)
+{
+    if (usages == NULL || count == NULL) {
+        return AT_ERROR;
+    }
+    static const char *names[] = {"at_cmd", "idle", "hilog_svc", "app_main"};
+    /* Per-task permille over (all, 10s, 1s), simulated. */
+    static const uint32_t perTask[4][3] = {
+        {40, 87, 520}, {996, 1000, 1000}, {30, 10, 0}, {120, 90, 60},
+    };
+    *count = 0;
+    for (size_t i = 0; i < sizeof(perTask) / sizeof(perTask[0]) && *count < max; i++) {
+        usages[*count].taskId = (uint32_t)i;
+        (void)strncpy(usages[*count].name, names[i], AT_TASK_NAME_MAX - 1);
+        usages[*count].name[AT_TASK_NAME_MAX - 1] = '\0';
+        usages[*count].usageAll = perTask[i][0];
+        usages[*count].usage10s = perTask[i][1];
+        usages[*count].usage1s = perTask[i][2];
         (*count)++;
     }
     return AT_OK;

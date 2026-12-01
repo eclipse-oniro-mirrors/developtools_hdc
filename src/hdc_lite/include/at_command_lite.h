@@ -186,6 +186,11 @@ typedef struct {
     uint32_t stackSize;           /**< Total stack in bytes. */
     uint32_t stackUsed;           /**< Current stack usage in bytes. */
     uint32_t stackPeak;           /**< Peak stack usage in bytes. */
+    uint32_t stackPtr;            /**< Current SP of the task; 0 when the kernel
+                                       does not expose it (needs KERNEL_TSK_LIMIT). */
+    uint32_t topOfStack;          /**< Stack top address; 0 when not exposed. */
+    uint32_t eventMask;           /**< Event mask of the task; 0 when not exposed. */
+    uint32_t semPtr;              /**< Semaphore the task waits on; 0 when none. */
     uint8_t overflow;             /**< Stack overflow detected: 1 yes, 0 no. */
 } AtTaskBrief;
 
@@ -197,6 +202,18 @@ typedef struct {
     char name[AT_TASK_NAME_MAX];  /**< Task name, null-terminated. */
     uint32_t percentX100;         /**< Usage in hundredths of a percent, 0..10000. */
 } AtTaskCpuUsage;
+
+/**
+ * @brief CPU usage of one task over three history windows, aligned with
+ *        the hidumper_lite native-style output (permille from the kernel).
+ */
+typedef struct {
+    uint32_t taskId;              /**< Task id, filled from kernel task info. */
+    char name[AT_TASK_NAME_MAX];  /**< Task name, null-terminated. */
+    uint32_t usageAll;            /**< Since boot, permille 0..1000. */
+    uint32_t usage10s;            /**< Last 10 seconds, permille 0..1000. */
+    uint32_t usage1s;             /**< Last 1 second, permille 0..1000. */
+} AtTaskCpuUsageX3;
 
 /**
  * @brief Device clock date and time, reported by AT^TIME.
@@ -249,6 +266,29 @@ int AtDebugGetSystemCpuUsage(uint32_t *percentX100);
  * @note Each percentX100 is in hundredths of a percent (0..10000).
  */
 int AtDebugGetTaskCpuUsage(AtTaskCpuUsage *usages, size_t max, size_t *count);
+/**
+ * @brief Whole-machine CPU usage over three history windows, aligned with
+ *        the hidumper_lite native-style output.
+ * @param usageAll Output usage since boot, permille 0..1000; must not be NULL.
+ * @param usage10s Output usage over the last 10 seconds, permille; must not be NULL.
+ * @param usage1s Output usage over the last 1 second, permille; must not be NULL.
+ * @return AT_OK or AT_ERROR (NULL pointer or kernel read failure).
+ * @note Device side based on LOS_HistorySysCpuUsage with modes
+ *       CPUP_ALL_TIME / CPUP_LAST_MULIT_RECORD / CPUP_LAST_ONE_RECORD.
+ */
+int AtDebugGetSystemCpuHistory(uint32_t *usageAll, uint32_t *usage10s, uint32_t *usage1s);
+/**
+ * @brief Per-task CPU usage over the same three history windows.
+ * @param usages Output array, must not be NULL.
+ * @param max Capacity of usages, internally also capped by
+ *            AT_CFG_TASK_LIST_MAX.
+ * @param count Output of the actual count, must not be NULL.
+ * @return AT_OK or AT_ERROR (NULL pointer or kernel read failure).
+ * @note Each window is permille 0..1000; entries are ordered by task id,
+ *       skipping ids the kernel does not report, so the array can be
+ *       merged with AtDebugGetTaskList() output by task id.
+ */
+int AtDebugGetTaskCpuUsageX3(AtTaskCpuUsageX3 *usages, size_t max, size_t *count);
 /**
  * @brief Platform/SDK version string.
  * @param buf Output buffer, must not be NULL.
