@@ -41,7 +41,9 @@
 #include "at_parse.h"
 #include "at_log.h"
 #include "at_uart.h"
+#include "hidumper.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -104,6 +106,7 @@ static const AtCmdEntry g_builtinCmds[] = {
     {"TIME", AtCmdTime, "show date and time"},
     {"REBOOT", AtCmdReboot, "reboot the device"},
     {AT_CMD_NAME_HIDUMPER, AtCmdHidumper, "dump cpu/mem/task (?|-dc|-dm|-dt)"},
+    {"RAMSTAT", AtCmdRamStat, "toggle per-command RAM delta line (=1|0, ? query)"},
 };
 
 /* ---------------- dump helpers: shared by single commands and HIDUMPER ---------------- */
@@ -127,12 +130,6 @@ static const AtCmdEntry g_builtinCmds[] = {
  * windows (since boot / last 10s / last 1s), a 7-field memory table and
  * a wide task table with the extended kernel columns.
  */
-/* cpu section title of the native-style output. */
-#define AT_CPU_INFO_HEADER "********************* cpu info *********************"
-/* mem section title of the native-style output. */
-#define AT_MEM_INFO_HEADER "********************* mem info *********************"
-/* Full permille: 1000 means one busy core; above that prints N/A. */
-#define AT_HD_FULL_PERMILLE 1000U
 
 /*
  * Task table header and row format follow L1 hidumper_adapter_impl.c,
@@ -631,224 +628,110 @@ int AtCmdReboot(const AtCmdCtx *ctx)
     return AT_OK;
 }
 
-/* ---------------- native-style HIDUMPER sections (hidumper_lite aligned) ------ */
-
-/**
- * @brief One "label : x.y" CPU usage line of the native-style output.
- * @param item Fixed-width label ending right before " : ".
- * @param usage Permille from the kernel, 0..1000.
- * @return No return value.
- * @note Above AT_HD_FULL_PERMILLE prints "N/A" instead of a number,
- *       matching hidumper_lite's HidumperPrintCpup.
+/*
+ * HIDUMPER command: delegates to the hiviewdfx_hidumper_lite mini
+ * component (OH_Hidumper_StartCmd). The component printf()s its native
+ * format straight to the console, which after the UART0 takeover is the
+ * AT port itself, so the output style is identical to the hidumper_lite
+ * effect baseline. Our dispatcher only appends the trailing OK/ERROR.
+ *
+ * Subparameter translation (both spellings accepted):
+ *   (none) / ?            -> full dump (cpu -> mem -> task)
+ *   -dt / -p              -> all task information
+ *   -dc / --cpuusage      -> CPU usage over three windows
+ *   -dm / --mem           -> memory table
+ *   -h / --help           -> usage text (returns OK)
+ *   anything else         -> passthrough; hidumper_lite prints its usage
+ *                            and returns non-zero (we answer ERROR)
  */
-static void DumpHidumperCpupLine(const char *item, uint32_t usage)
-{
-    if (usage > AT_HD_FULL_PERMILLE) {
-        (void)AtRespPrintf("%s: N/A", item);
-    } else {
-        (void)AtRespPrintf("%s: %u.%u", item, usage / 10U, usage % 10U);
-    }
-}
+#define AT_HIDUMPER_ARGC_MAX 2
 
 /**
- * @brief Native-style CPU section: three whole-machine windows plus the
- *        per-task table over the same windows.
- * @return AT_OK on success; AT_ERROR when a data source fails (a notice
- *         line is printed first).
- * @note Output aligned with hidumper_lite: values are permille shown as
- *       one decimal digit.
- */
-static int DumpHidumperCpuInfo(void)
-{
-    /* Whole-machine permille over the three windows. */
-    uint32_t all;
-    uint32_t s10;
-    uint32_t s1;
-    /* Per-task usage table, ordered by task id. */
-    AtTaskCpuUsageX3 usages[AT_CFG_TASK_LIST_MAX];
-    size_t count = 0;
-
-    if (AtDebugGetSystemCpuHistory(&all, &s10, &s1) != AT_OK) {
-        (void)AtRespPrintf(AT_MSG_CPU_UNSUPPORTED);
-        return AT_ERROR;
-    }
-    (void)AtRespPrintf(AT_CPU_INFO_HEADER);
-    DumpHidumperCpupLine("system cpu usage since boot     ", all);
-    DumpHidumperCpupLine("system cpu usage since last 10s ", s10);
-    DumpHidumperCpupLine("system cpu usage since last 1s  ", s1);
-    if (AtDebugGetTaskCpuUsageX3(usages, AT_CFG_TASK_LIST_MAX, &count) != AT_OK) {
-        (void)AtRespPrintf(AT_MSG_CPU_UNSUPPORTED);
-        return AT_ERROR;
-    }
-    (void)AtRespPrintf(" TID  usage(all)  usage(10s)  usage(1s)  name");
-    for (size_t i = 0; i < count; i++) {
-        (void)AtRespPrintf("%4u  %6u.%u  %6u.%u  %6u.%u  %s",
-            (unsigned)usages[i].taskId,
-            usages[i].usageAll / 10U, usages[i].usageAll % 10U,
-            usages[i].usage10s / 10U, usages[i].usage10s % 10U,
-            usages[i].usage1s / 10U, usages[i].usage1s % 10U,
-            usages[i].name);
-    }
-    return AT_OK;
-}
-
-/**
- * @brief Native-style memory section: 7-field table of the system pool.
- * @return AT_OK on success; AT_ERROR when AtDebugGetMemInfo() fails.
- * @note Column layout copied from hidumper_lite; waterLine comes from
- *       LOSCFG_MEM_TASK_STAT as before.
- */
-static int DumpHidumperMemInfo(void)
-{
-    AtMemInfo info;
-
-    if (AtDebugGetMemInfo(&info) != AT_OK) {
-        (void)AtRespPrintf(AT_MSG_MEM_UNSUPPORTED);
-        return AT_ERROR;
-    }
-    (void)AtRespPrintf(AT_MEM_INFO_HEADER);
-    (void)AtRespPrintf("pool size  used size  free size  max free node  used node  free node  water line");
-    (void)AtRespPrintf("%-9u  %-9u  %-9u  %-13u  %-9u  %-9u  %-9u",
-        (unsigned)info.totalSize, (unsigned)info.usedSize,
-        (unsigned)info.freeSize, (unsigned)info.maxFreeNode,
-        (unsigned)info.usedNodeNum, (unsigned)info.freeNodeNum,
-        (unsigned)info.waterLine);
-    return AT_OK;
-}
-
-/**
- * @brief Native-style task section: wide table with SP / stack top /
- *        event mask / semaphore and per-window CPU columns.
- * @return AT_OK on success; AT_ERROR when a data source fails.
- * @note The task list and the CPU table are probed with the same id
- *       order, so cpu[i].taskId matches tasks[i].taskId; a defensive
- *       lookup keeps the row correct even if that ever drifts.
- */
-static int DumpHidumperTaskInfo(void)
-{
-    AtTaskBrief tasks[AT_CFG_TASK_LIST_MAX];
-    AtTaskCpuUsageX3 cpus[AT_CFG_TASK_LIST_MAX];
-    size_t taskCount = 0;
-    size_t cpuCount = 0;
-    /* Shared zero row for tasks without a CPU sample. */
-    static const AtTaskCpuUsageX3 zeroCpu;
-
-    if (AtDebugGetTaskList(tasks, AT_CFG_TASK_LIST_MAX, &taskCount) != AT_OK) {
-        (void)AtRespPrintf(AT_MSG_TASK_UNSUPPORTED);
-        return AT_ERROR;
-    }
-    if (AtDebugGetTaskCpuUsageX3(cpus, AT_CFG_TASK_LIST_MAX, &cpuCount) != AT_OK) {
-        (void)AtRespPrintf(AT_MSG_CPU_UNSUPPORTED);
-        return AT_ERROR;
-    }
-    (void)AtRespPrintf(AT_TASK_INFO_HEADER);
-    (void)AtRespPrintf("TID  priority status  stackSize  stackCurUsed  stackPeakUsed  SP         "
-                       "TopOfStack  eventMask  semPtr       CPUUSE(all)  CPUUSE(10s)  CPUUSE(1s)  name");
-    for (size_t i = 0; i < taskCount; i++) {
-        /* CPU columns of this task, zeroed when no matching entry. */
-        const AtTaskCpuUsageX3 *cpu = &zeroCpu;
-
-        for (size_t j = 0; j < cpuCount; j++) {
-            if (cpus[j].taskId == tasks[i].taskId) {
-                cpu = &cpus[j];
-                break;
-            }
-        }
-        (void)AtRespPrintf("%-4u %-8u 0x%-6x %-9u  %-12u  %-12u  0x%-8x  0x%-9x  0x%-8x  0x%-10x  "
-                           "%3u.%u      %3u.%u      %3u.%u    %s",
-            (unsigned)tasks[i].taskId, (unsigned)tasks[i].priority,
-            (unsigned)tasks[i].status, (unsigned)tasks[i].stackSize,
-            (unsigned)tasks[i].stackUsed, (unsigned)tasks[i].stackPeak,
-            (unsigned)tasks[i].stackPtr, (unsigned)tasks[i].topOfStack,
-            (unsigned)tasks[i].eventMask, (unsigned)tasks[i].semPtr,
-            cpu->usageAll / 10U, cpu->usageAll % 10U,
-            cpu->usage10s / 10U, cpu->usage10s % 10U,
-            cpu->usage1s / 10U, cpu->usage1s % 10U,
-            tasks[i].name);
-    }
-    return AT_OK;
-}
-
-/**
- * @brief Native-style usage text, mirroring hidumper_lite's help.
- * @return No return value.
- */
-static void DumpHidumperUsage(void)
-{
-    (void)AtRespPrintf("Usage:");
-    (void)AtRespPrintf("    AT+HIDUMPER?          dump cpu, memory and all tasks info.");
-    (void)AtRespPrintf("or:");
-    (void)AtRespPrintf("    AT+HIDUMPER=-dc       dump the cpu info.");
-    (void)AtRespPrintf("    AT+HIDUMPER=-dm       dump the memory info.");
-    (void)AtRespPrintf("    AT+HIDUMPER=-dt       dump all the tasks info.");
-    (void)AtRespPrintf("    AT+HIDUMPER=-h        help text for the tool.");
-    (void)AtRespPrintf("    hidumper -p           dump all the tasks info.");
-    (void)AtRespPrintf("    hidumper --cpuusage   dump the cpu info.");
-    (void)AtRespPrintf("    hidumper --mem        dump the memory info.");
-}
-
-/**
- * @brief Implements AT^HIDUMPER: whole-machine dump, or one section
- *        via -dc / -dm / -dt, output aligned with hidumper_lite.
- * @param ctx Command context; with op '=' and a non-empty parameter the
- *        -dc/-dm/-dt section is selected, otherwise the full dump.
- * @return AT_OK on success; AT_ERROR when a section fails or the
- *         argument is unrecognized (usage printed).
- * @note sub points at the subparameter, NULL when op is not '='; the
- *       full dump order matches hidumper_lite: cpu -> mem -> task.
+ * @brief Implements AT^HIDUMPER by delegating to hidumper_lite's
+ *        OH_Hidumper_StartCmd.
+ * @param ctx Command context; reads op and params, must not be NULL.
+ * @return AT_OK when hidumper_lite reports success; AT_ERROR for an
+ *         unknown option (usage already printed by hidumper_lite) or
+ *         when the delegation reports failure.
+ * @note Output is produced by hidumper_lite's printf() on the console
+ *       (UART0 after the takeover); this handler adds only the trailing
+ *       OK/ERROR. The first argv is the literal command name "hidumper",
+ *       which OH_Hidumper_StartCmd skips.
  */
 int AtCmdHidumper(const AtCmdCtx *ctx)
 {
-    /* Subparameter like "-dc"/"-dm"/"-dt"; NULL when op is not '='. */
-    const char *sub = (ctx->op == '=') ? ctx->params : NULL;
+    const char *args[AT_HIDUMPER_ARGC_MAX] = { "hidumper", NULL };
+    int argc = 1;
+    char token[AT_CFG_CMD_NAME_MAX];
 
-    /*
-     * Native-style aliases (hidumper on small and standard systems):
-     * -p == -dt (task info), --cpuusage == -dc, --mem == -dm. Mapped
-     * before matching so both channels (board AT framework and
-     * self-built UART) accept them.
-     */
-    if (sub != NULL) {
-        if (strcmp(sub, "-p") == 0) {
-            sub = "-dt";
-        } else if (strcmp(sub, "--cpuusage") == 0) {
-            sub = "-dc";
-        } else if (strcmp(sub, "--mem") == 0) {
-            sub = "-dm";
+    if (ctx->op == '=' && ctx->params != NULL && ctx->params[0] != '\0') {
+        /* First blank-delimited token of params is the option. */
+        size_t len = 0;
+        const char *s = ctx->params;
+        while (s[len] != '\0' && s[len] != ' ' && s[len] != '\t') {
+            len++;
         }
+        if (len >= sizeof(token)) {
+            len = sizeof(token) - 1;
+        }
+        memcpy(token, ctx->params, len);
+        token[len] = '\0';
+        args[argc++] = token;
     }
 
-    if (sub == NULL || sub[0] == '\0' || ctx->op == '?') {
-        /* Full dump, ordered like hidumper_lite: cpu -> mem -> task. */
-        int ret = DumpHidumperCpuInfo();
-        if (ret != AT_OK) {
-            return ret;
-        }
-        ret = DumpHidumperMemInfo();
-        if (ret != AT_OK) {
-            return ret;
-        }
-        return DumpHidumperTaskInfo();
-    }
-    if (strcmp(sub, "-h") == 0 || strcmp(sub, "--help") == 0) {
-        DumpHidumperUsage();
-        return AT_OK;
-    }
-    if (strcmp(sub, "-dc") == 0) {
-        return DumpHidumperCpuInfo();
-    }
-    if (strcmp(sub, "-dm") == 0) {
-        return DumpHidumperMemInfo();
-    }
-    if (strcmp(sub, "-dt") == 0) {
-        return DumpHidumperTaskInfo();
-    }
-    /* Unknown option: full usage text plus ERROR, as hidumper_lite does. */
-    DumpHidumperUsage();
-    return AT_ERROR;
+    (void)fflush(stdout);
+    int hidumperRet = OH_Hidumper_StartCmd(argc, args, NULL);
+    (void)fflush(stdout);
+    return (hidumperRet == 0) ? AT_OK : AT_ERROR;
 }
 
 /* ------------------------------- Startup entry and main loop ---------------------- */
+
+/*
+ * RAM tracking switch: 1 = emit a +RAMSTAT line after every command,
+ * letting the operator watch per-command RAM behavior. Written by the
+ * RAMSTAT handler, read by AtCmdExecute; single task, no lock. */
+static int g_ramStatEnabled = 0;
+
+/**
+ * @brief Tell whether per-command RAM sampling is enabled.
+ * @return 1 enabled, 0 disabled.
+ * @note Read by AtCmdExecute around each handler execution.
+ */
+int AtRamStatEnabled(void)
+{
+    return g_ramStatEnabled;
+}
+
+/**
+ * @brief Implements AT^RAMSTAT: toggle/query the per-command RAM delta
+ *        line.
+ * @param ctx Command context; op '=' takes "1"/"on" or "0"/"off",
+ *        '?' or plain op echoes the current state.
+ * @return AT_OK on a successful set or query; AT_ERROR on an invalid
+ *         argument.
+ * @note When enabled, AtCmdExecute samples the system pool used size
+ *       before and after every handler and emits one "+RAMSTAT:" line
+ *       before the trailing OK, so the operator can watch per-command
+ *       RAM behavior. Default off.
+ */
+int AtCmdRamStat(const AtCmdCtx *ctx)
+{
+    if (ctx->op == '=') {
+        const char *p = ctx->params;
+        if (p != NULL && (strcmp(p, "1") == 0 || strcmp(p, "on") == 0)) {
+            g_ramStatEnabled = 1;
+        } else if (p != NULL && (strcmp(p, "0") == 0 || strcmp(p, "off") == 0)) {
+            g_ramStatEnabled = 0;
+        } else {
+            (void)AtRespPrintf("usage: AT^RAMSTAT[=1|0]");
+            return AT_ERROR;
+        }
+    }
+    (void)AtRespPrintf("ram stat %s, AT^RAMSTAT[=1|0]",
+        (g_ramStatEnabled != 0) ? "enabled" : "disabled");
+    return AT_OK;
+}
 
 /**
  * @brief Register the whole builtin table g_builtinCmds into the global

@@ -489,6 +489,27 @@ int AtCmdReboot(const AtCmdCtx *ctx);
  * @note Emits payload lines and section titles.
  */
 int AtCmdHidumper(const AtCmdCtx *ctx);
+/**
+ * @brief Implements AT^RAMSTAT: toggle the per-command RAM delta line.
+ * @param ctx Command context; op '=' takes "1"/"on" or "0"/"off",
+ *            '?' or plain op echoes the current state.
+ * @return AT_OK on a successful set or query; AT_ERROR on an invalid
+ *         argument.
+ * @note When enabled, AtCmdExecute samples the system pool used size
+ *       before and after every command handler and emits one
+ *       "+RAMSTAT: used A -> B (delta D)" payload line before the
+ *       trailing OK, so the operator can watch per-command RAM
+ *       behavior. Default off (keeps responses minimal).
+ */
+int AtCmdRamStat(const AtCmdCtx *ctx);
+/**
+ * @brief Tell whether the per-command RAM delta line is enabled.
+ * @return 1 enabled (AtCmdExecute samples and emits +RAMSTAT lines),
+ *         0 disabled.
+ * @note Read by AtCmdExecute before each handler; the single writer is
+ *       the AT task itself (the RAMSTAT command), no lock needed.
+ */
+int AtRamStatEnabled(void);
 
 /*
  * Dump output functions: payload lines only (format aligned with L1

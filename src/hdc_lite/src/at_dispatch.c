@@ -166,7 +166,30 @@ int AtCmdExecute(char *line)
     ctx.name = entry->name;
     ctx.op = parsed.op;
     ctx.params = parsed.params;
+
+    /*
+     * Opt-in RAM tracking (AT^RAMSTAT=1): sample the system pool used
+     * size before and after the handler and emit one "+RAMSTAT:" line
+     * so the operator can watch per-command RAM behavior. The true
+     * intra-command peak is tracked by the kernel only with
+     * LOSCFG_MEM_TASK_STAT (the water line stays 0 on this kernel),
+     * hence the boundary sampling.
+     */
+    AtMemInfo memBefore;
+    int memSampled = 0;
+    if (AtRamStatEnabled() && AtDebugGetMemInfo(&memBefore) == AT_OK) {
+        memSampled = 1;
+    }
     ret = entry->handler(&ctx);
+    if (memSampled) {
+        AtMemInfo memAfter;
+        if (AtDebugGetMemInfo(&memAfter) == AT_OK) {
+            int delta = (int)memAfter.usedSize - (int)memBefore.usedSize;
+            (void)AtRespPrintf("+RAMSTAT: used %u -> %u (delta %+d)",
+                (unsigned)memBefore.usedSize, (unsigned)memAfter.usedSize, delta);
+        }
+    }
+
     (void)AtUartSend((ret == AT_OK) ? "OK\r\n" : "ERROR\r\n");
     return ret;
 }
