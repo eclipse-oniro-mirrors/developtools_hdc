@@ -72,10 +72,11 @@ extern "C" {
  */
 #define AT_CFG_TASK_NAME "at_cmd"
 /**
- * AT channel task stack size in bytes (4 KiB here); it must hold the
- * line buffer and formatting calls, a smaller one overflows.
+ * AT channel task stack size in bytes (6 KiB here); it must hold the
+ * line buffer and formatting calls (board-measured peak 4268 B), a
+ * smaller one overflows.
  */
-#define AT_CFG_TASK_STACK_SIZE 8192
+#define AT_CFG_TASK_STACK_SIZE 6144
 /**
  * AT channel task priority: osPriorityNormal (24), below critical
  * real-time tasks; in CMSIS-RTOS a larger number means a higher
