@@ -58,33 +58,84 @@ static void AtTrimTail(char *p)
 }
 
 /*
- * Shell-style hidumper lines (self-built UART channel only).
- *
- * Native hidumper option spellings are accepted without any AT prefix,
- * mirroring hidumper_lite's OH_Hidumper_StartCmd: the first token must
- * be "hidumper" (case-insensitive), the option token has all of its
- * leading '-' characters stripped before matching, and matched options
- * are rewritten in place into the equivalent "AT HIDUMPER=<sub>" form
- * so the regular parser, dispatcher and section dumps handle them.
- * The SDK AT port keeps its AT-prefix-only rule.
+ * Shell-style bare commands (no AT prefix), mirroring hidumper_lite's
+ * OH_Hidumper_StartCmd behavior. The first token is looked up in a
+ * registrable alias table: a hit rewrites the line in place into the
+ * registered AT line (e.g. "hidumper -p" -> "AT HIDUMPER=-dt"); the
+ * "hidumper" entry additionally accepts an option token whose leading
+ * '-' characters are stripped and matched against the same table.
+ * Vendors add their own bare commands via AtShellAliasRegister().
  */
-static const struct {
-    const char *arg;    /* option after stripping leading '-' chars */
-    const char *mapped; /* equivalent HIDUMPER subparameter        */
-} g_hidumperAliases[] = {
-    { "p",        "-dt" },
-    { "dt",       "-dt" },
-    { "cpuusage", "-dc" },
-    { "dc",       "-dc" },
-    { "mem",      "-dm" },
-    { "dm",       "-dm" },
-    { "h",        "-h"  },
-    { "help",     "-h"  },
+typedef struct {
+    const char *arg;    /* token after stripping leading '-' chars */
+    const char *atLine; /* AT line the token rewrites into         */
+} AtShellAlias;
+
+static AtShellAlias g_shellAliases[AT_CFG_SHELL_ALIAS_MAX];
+static size_t g_shellAliasCount = 0;
+
+/*
+ * Builtin hidumper aliases, registered once from AtParseInit(); the
+ * option-less "hidumper" form is handled separately (full dump).
+ */
+static const AtShellAlias g_hidumperAliases[] = {
+    { "p",        "AT HIDUMPER=-dt" },
+    { "dt",       "AT HIDUMPER=-dt" },
+    { "cpuusage", "AT HIDUMPER=-dc" },
+    { "dc",       "AT HIDUMPER=-dc" },
+    { "mem",      "AT HIDUMPER=-dm" },
+    { "dm",       "AT HIDUMPER=-dm" },
+    { "h",        "AT HIDUMPER=-h"  },
+    { "help",     "AT HIDUMPER=-h"  },
 };
 
 /*
- * Rewrite "hidumper [option]" (case-insensitive name) into
- * "AT HIDUMPER=<sub>" in place. Returns 1 when the line was rewritten.
+ * Find the AT line registered for a stripped option token, or NULL.
+ */
+static const char *AtShellAliasFind(const char *arg)
+{
+    for (size_t i = 0; i < g_shellAliasCount; i++) {
+        if (strcmp(arg, g_shellAliases[i].arg) == 0) {
+            return g_shellAliases[i].atLine;
+        }
+    }
+    return NULL;
+}
+
+int AtShellAliasRegister(const char *arg, const char *atLine)
+{
+    if (arg == NULL || atLine == NULL || arg[0] == '\0') {
+        return AT_ERROR;
+    }
+    if (strlen(arg) >= AT_CFG_CMD_NAME_MAX) {
+        return AT_ERROR;
+    }
+    AtPortEnterCritical();
+    if (AtShellAliasFind(arg) != NULL) {
+        AtPortExitCritical();
+        return AT_ERROR;
+    }
+    if (g_shellAliasCount >= AT_CFG_SHELL_ALIAS_MAX) {
+        AtPortExitCritical();
+        return AT_ERR_FULL;
+    }
+    g_shellAliases[g_shellAliasCount].arg = arg;
+    g_shellAliases[g_shellAliasCount].atLine = atLine;
+    g_shellAliasCount++;
+    AtPortExitCritical();
+    return AT_OK;
+}
+
+void AtParseInit(void)
+{
+    for (size_t i = 0; i < sizeof(g_hidumperAliases) / sizeof(g_hidumperAliases[0]); i++) {
+        (void)AtShellAliasRegister(g_hidumperAliases[i].arg, g_hidumperAliases[i].atLine);
+    }
+}
+
+/*
+ * Rewrite a bare "hidumper [option]" line (case-insensitive name) into
+ * the registered AT form in place. Returns 1 when the line was rewritten.
  */
 static int AtParseHidumperAlias(char *line)
 {
@@ -102,14 +153,24 @@ static int AtParseHidumperAlias(char *line)
          * Glued form such as "hidumper-p" or "hidumper?": hidumper_lite's
          * shell entry sees it as one unknown command and answers the
          * usage text plus ERROR. Reproduce that by feeding the whole
-         * token to HIDUMPER as an unmatched subparameter.
+         * token to HIDUMPER as an unmatched subparameter. The token
+         * lives in the same buffer being rewritten, so copy it to a
+         * local buffer first (snprintf with an aliased %s source is
+         * undefined behavior and behaves differently between host and
+         * device libc).
          */
+        char glued[AT_CFG_CMD_NAME_MAX];
         char *gluedEnd = rest;
         while (*gluedEnd != '\0' && !AtIsBlank(*gluedEnd)) {
             gluedEnd++;
         }
-        *gluedEnd = '\0';
-        (void)snprintf(line, AT_CFG_LINE_MAX, "AT HIDUMPER=%s", p);
+        size_t gluedLen = (size_t)(gluedEnd - p);
+        if (gluedLen >= sizeof(glued)) {
+            gluedLen = sizeof(glued) - 1;
+        }
+        memcpy(glued, p, gluedLen);
+        glued[gluedLen] = '\0';
+        (void)snprintf(line, AT_CFG_LINE_MAX, "AT HIDUMPER=%s", glued);
         return 1;
     }
     rest = AtTrimHead(rest);
@@ -126,25 +187,34 @@ static int AtParseHidumperAlias(char *line)
     while (*opt == '-') {
         opt++;
     }
-    const char *mapped = "";
+    const char *atLine = NULL;
+    char unknown[AT_CFG_CMD_NAME_MAX];
     if (*opt != '\0') {
-        size_t i;
-        for (i = 0; i < sizeof(g_hidumperAliases) / sizeof(g_hidumperAliases[0]); i++) {
-            if (strcmp(opt, g_hidumperAliases[i].arg) == 0) {
-                mapped = g_hidumperAliases[i].mapped;
-                break;
-            }
-        }
-        if (i == sizeof(g_hidumperAliases) / sizeof(g_hidumperAliases[0])) {
+        atLine = AtShellAliasFind(opt);
+        if (atLine == NULL) {
             /*
              * Unknown option: pass it through so HIDUMPER's usage path
-             * answers with the help text and ERROR.
+             * answers with the help text and ERROR. Copy the option to
+             * a local buffer first, same anti-aliasing reason as the
+             * glued form above.
              */
-            mapped = opt;
+            size_t optLen = strlen(opt);
+            if (optLen >= sizeof(unknown)) {
+                optLen = sizeof(unknown) - 1;
+            }
+            memcpy(unknown, opt, optLen);
+            unknown[optLen] = '\0';
+            (void)snprintf(line, AT_CFG_LINE_MAX, "AT HIDUMPER=%s", unknown);
+            return 1;
         }
     }
-    /* Rewrite in place; the buffer is AT_CFG_LINE_MAX so this fits. */
-    (void)snprintf(line, AT_CFG_LINE_MAX, "AT HIDUMPER=%s", mapped);
+    /*
+     * An empty option rewrites to the plain full dump; a known option
+     * rewrites to its registered AT line. The buffer is
+     * AT_CFG_LINE_MAX so this always fits.
+     */
+    (void)snprintf(line, AT_CFG_LINE_MAX, "%s",
+                   (atLine != NULL) ? atLine : "AT HIDUMPER=");
     return 1;
 }
 
@@ -166,12 +236,13 @@ int AtParseLine(char *line, AtParseResult *out)
         return AT_ERR_EMPTY;
     }
 
-    /* "AT" prefix: followed by end (plain AT), blanks (space form) or '+'. */
+    /* "AT" prefix: followed by end (plain AT), blanks (space form),
+     * '+' or '^' (traditional spellings). */
     if (!(AtToLower(p[0]) == 'a' && AtToLower(p[1]) == 't')) {
         return AT_ERR_SYNTAX;
     }
     p += 2;
-    if (*p == '+') {
+    if (*p == '+' || *p == '^') {
         p++;
     } else if (*p != '\0' && !AtIsBlank(*p)) {
         return AT_ERR_SYNTAX;
