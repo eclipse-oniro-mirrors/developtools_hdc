@@ -112,8 +112,10 @@ static void AtDebugFillTaskBrief(AtTaskBrief *brief, const TSK_INFO_S *info)
     brief->stackUsed = info->uwCurrUsed;
     brief->stackPeak = info->uwPeakUsed;
 #ifdef KERNEL_TSK_LIMIT
-    /* Extended fields exist only with KERNEL_TSK_LIMIT; otherwise the
-     * memset above leaves them 0 per the AtTaskBrief contract. */
+    /*
+     * Extended fields exist only with KERNEL_TSK_LIMIT; otherwise the
+     * memset above leaves them 0 per the AtTaskBrief contract.
+     */
     brief->stackPtr = (uint32_t)info->uwSP;
     brief->topOfStack = (uint32_t)info->uwTopOfStack;
     brief->eventMask = info->uwEventMask;

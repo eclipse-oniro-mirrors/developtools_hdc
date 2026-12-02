@@ -106,7 +106,6 @@ if (hdc_lite_feature_at) {
     _at_sources += [
       "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_port_hi3863.c",
       "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_debug_hi3863.c",
-      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_sdk_at_hi3863.c",
     ]
   } else {
     _at_sources += [ "at_port_posix.c" ]

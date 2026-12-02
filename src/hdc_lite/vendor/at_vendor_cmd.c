@@ -29,6 +29,7 @@
  */
 
 #include "at_command_lite.h"
+#include "at_parse.h"
 
 /*
  * HELLO call counter: shows that a vendor command can keep its own state
@@ -76,5 +77,10 @@ static const AtCmdEntry g_vendorCmds[] = {
 
 int AtVendorCmdRegister(void)
 {
+    /*
+     * Shell-style alias example: "hidumper free" reuses the memory dump.
+     * Vendors register their own bare commands the same way.
+     */
+    (void)AtShellAliasRegister("free", "AT HIDUMPER=-dm");
     return AtCmdRegisterTable(g_vendorCmds, sizeof(g_vendorCmds) / sizeof(g_vendorCmds[0]));
 }

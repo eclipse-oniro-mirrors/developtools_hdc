@@ -236,8 +236,10 @@ int AtParseLine(char *line, AtParseResult *out)
         return AT_ERR_EMPTY;
     }
 
-    /* "AT" prefix: followed by end (plain AT), blanks (space form),
-     * '+' or '^' (traditional spellings). */
+    /*
+     * "AT" prefix: followed by end (plain AT), blanks (space form),
+     * '+' or '^' (traditional spellings).
+     */
     if (!(AtToLower(p[0]) == 'a' && AtToLower(p[1]) == 't')) {
         return AT_ERR_SYNTAX;
     }

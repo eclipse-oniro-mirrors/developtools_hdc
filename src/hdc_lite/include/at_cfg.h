@@ -51,6 +51,8 @@ extern "C" {
 #define AT_CFG_TEXT_MAX 192
 /** Max entries reported for a task/CPU list. */
 #define AT_CFG_TASK_LIST_MAX 32
+/** Max registrable shell-style aliases (builtin hidumper set + vendor). */
+#define AT_CFG_SHELL_ALIAS_MAX 16
 
 /**
  * RX interrupt ring buffer size in bytes, must be a power of two; a
@@ -73,7 +75,7 @@ extern "C" {
  * AT channel task stack size in bytes (4 KiB here); it must hold the
  * line buffer and formatting calls, a smaller one overflows.
  */
-#define AT_CFG_TASK_STACK_SIZE 4096
+#define AT_CFG_TASK_STACK_SIZE 8192
 /**
  * AT channel task priority: osPriorityNormal (24), below critical
  * real-time tasks; in CMSIS-RTOS a larger number means a higher
@@ -106,12 +108,13 @@ extern "C" {
  * baud rate, data bits, stop bits, parity — are all configurable via
  * AT_CFG_UART_*. They can also be overridden on the compiler command
  * line / GN defines (e.g. -DAT_CFG_UART_PORT=3).
- * ws63 reference: UART_BUS_0 = SDK AT channel, UART_BUS_1 = log output,
- * UART_BUS_2 = free (used by this module by default to avoid conflicts).
+ * ws63 reference: UART_BUS_0 = owned by this module (the SDK AT engine is
+ * disabled by the nearlink product patch), UART_BUS_1 = log output,
+ * UART_BUS_2 = free.
  */
-/** UART port number (2 is the spare port on ws63); valid values follow the chip's UART bus numbering. */
+/** UART port number (0 is the module-owned console port on ws63); valid values follow the chip's UART bus numbering. */
 #ifndef AT_CFG_UART_PORT
-#define AT_CFG_UART_PORT 2
+#define AT_CFG_UART_PORT 0
 #endif
 /** Baud rate in bit/s; must match the host tool, 115200 by default. */
 #ifndef AT_CFG_UART_BAUD

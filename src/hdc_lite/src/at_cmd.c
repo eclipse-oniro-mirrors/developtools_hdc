@@ -38,6 +38,7 @@
  */
 
 #include "at_command_lite.h"
+#include "at_parse.h"
 #include "at_log.h"
 #include "at_uart.h"
 
@@ -874,6 +875,8 @@ int AtCmdRegisterBuiltins(void)
 int AtTaskInit(void)
 {
     AtLogInit();
+    /* Shell-style bare-command aliases (hidumper set + vendor ones). */
+    AtParseInit();
     /*
      * Registration gate: the startup order between the board-level SDK
      * AT hook (at_custom_cmd_register in at_sdk_at_hi3863.c) and this

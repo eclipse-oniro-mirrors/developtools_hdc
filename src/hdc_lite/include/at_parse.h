@@ -54,6 +54,31 @@ typedef struct {
  */
 int AtParseLine(char *line, AtParseResult *out);
 
+/**
+ * @brief Register one shell-style bare-command alias.
+ *
+ * Lines starting with "hidumper <arg>" (after '-' stripping) are
+ * rewritten into the registered AT line before regular parsing; other
+ * bare first tokens are matched against the same table by future
+ * entries. The builtin hidumper set is registered by AtParseInit().
+ *
+ * @param arg Token after stripping leading '-' characters, e.g. "p".
+ * @param atLine AT line to rewrite into, e.g. "AT HIDUMPER=-dt".
+ * @return AT_OK on success; AT_ERR_FULL when the table is full;
+ *         AT_ERROR on NULL/empty/duplicate/overlong arg.
+ * @note Thread safe via the port critical section; register before
+ *       the AT task starts receiving, alongside AtVendorCmdRegister().
+ */
+int AtShellAliasRegister(const char *arg, const char *atLine);
+
+/**
+ * @brief One-shot parser initialization: registers the builtin
+ *        hidumper shell aliases into the alias table.
+ * @return No return value.
+ * @note Idempotent-safe to call once at task startup (AtTaskInit).
+ */
+void AtParseInit(void);
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus
