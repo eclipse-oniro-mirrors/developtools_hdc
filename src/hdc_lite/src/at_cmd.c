@@ -658,6 +658,76 @@ int AtCmdReboot(const AtCmdCtx *ctx)
  *       OK/ERROR. The first argv is the literal command name "hidumper",
  *       which OH_Hidumper_StartCmd skips.
  */
+/*
+ * Max bytes per -m hex dump: 16 bytes per row, 16 rows per reply.
+ */
+#define AT_HIDUMPER_MEM_DUMP_MAX 256U
+
+/**
+ * @brief Memory hex dump of "-m,<hex addr>,<hex size>".
+ * @param sub Raw subparameter starting with "-m".
+ * @return AT_OK when the dump printed; AT_ERROR on a parse failure, an
+ *         oversize request, or an address outside the system RAM range
+ *         (wild reads would bus-fault, so they are rejected).
+ * @note Reads only RAM inside the system pool, range-checked via
+ *       AtDebugGetRamRange(); rows of 16 bytes with the row address.
+ */
+static int DumpHidumperMemHex(const char *sub)
+{
+    const char *usage = "usage: AT^HIDUMPER=-m,<hex addr>,<hex size> (RAM only, <=256 bytes)";
+
+    if (strcmp(sub, "-m") == 0) {
+        (void)AtRespPrintf("%s", usage);
+        return AT_ERROR;
+    }
+    const char *p = sub + 3; /* skip "-m," */
+    char *end = NULL;
+    unsigned long addr = strtoul(p, &end, 16);
+    if (end == p || *end != ',') {
+        (void)AtRespPrintf("%s", usage);
+        return AT_ERROR;
+    }
+    p = end + 1;
+    unsigned long size = strtoul(p, &end, 16);
+    if (end == p || *end != '\0' || size == 0U || size > AT_HIDUMPER_MEM_DUMP_MAX) {
+        (void)AtRespPrintf("%s", usage);
+        return AT_ERROR;
+    }
+
+    /* RAM range gate: reject addresses outside the system pool. */
+    uintptr_t base = 0;
+    uint32_t ramSize = 0;
+    if (AtDebugGetRamRange(&base, &ramSize) != AT_OK ||
+        addr < base || size > ramSize || (addr - base) > (ramSize - size)) {
+        (void)AtRespPrintf("address 0x%lx out of system RAM range", addr);
+        return AT_ERROR;
+    }
+
+    const uint8_t *mem = (const uint8_t *)(uintptr_t)addr;
+    for (unsigned long off = 0; off < size; off += 16U) {
+        char row[80];
+        int pos = snprintf(row, sizeof(row), "0x%08lx:", addr + off);
+        for (unsigned long j = 0; j < 16U && off + j < size; j++) {
+            pos += snprintf(row + pos, sizeof(row) - (size_t)pos, " %02x",
+                mem[off + j]);
+        }
+        (void)AtRespPrintf("%s", row);
+    }
+    return AT_OK;
+}
+
+/**
+ * @brief Implements AT^HIDUMPER by delegating to hidumper_lite's
+ *        OH_Hidumper_StartCmd.
+ * @param ctx Command context; reads op and params, must not be NULL.
+ * @return AT_OK when hidumper_lite reports success; AT_ERROR for an
+ *         unknown option (usage already printed by hidumper_lite) or
+ *         when the delegation reports failure.
+ * @note Output is produced by hidumper_lite's printf() on the console
+ *       (UART0 after the takeover); this handler adds only the trailing
+ *       OK/ERROR. The first argv is the literal command name "hidumper",
+ *       which OH_Hidumper_StartCmd skips.
+ */
 int AtCmdHidumper(const AtCmdCtx *ctx)
 {
     const char *args[AT_HIDUMPER_ARGC_MAX] = { "hidumper", NULL };
@@ -676,6 +746,21 @@ int AtCmdHidumper(const AtCmdCtx *ctx)
         }
         memcpy(token, ctx->params, len);
         token[len] = '\0';
+
+        /*
+         * Fault log dump: the blackbox platform read/save interfaces are
+         * unimplemented placeholders on this board, so there is no fault
+         * data source to dump; answer unsupported explicitly instead of
+         * delegating.
+         */
+        if (strcmp(token, "-df") == 0) {
+            (void)AtRespPrintf("fault log dump: no data source on this platform");
+            return AT_ERROR;
+        }
+        /* Memory hex dump: -m,<hex addr>,<hex size> (RAM only). */
+        if (strcmp(token, "-m") == 0 || strncmp(token, "-m,", 3) == 0) {
+            return DumpHidumperMemHex(token);
+        }
         args[argc++] = token;
     }
 

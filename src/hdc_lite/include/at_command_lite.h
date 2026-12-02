@@ -257,6 +257,15 @@ int AtDebugGetTaskList(AtTaskBrief *tasks, size_t max, size_t *count);
  */
 int AtDebugGetSystemCpuUsage(uint32_t *percentX100);
 /**
+ * @brief RAM range of the system pool, for validating raw memory dumps.
+ * @param base Output pool base address, must not be NULL.
+ * @param size Output pool size in bytes, must not be NULL.
+ * @return AT_OK on success; AT_ERROR when the range is unknown (e.g.
+ *         the host build exposes no mapped pool, raw dumps are then
+ *         rejected by the caller).
+ */
+int AtDebugGetRamRange(uintptr_t *base, uint32_t *size);
+/**
  * @brief Per-task CPU usage.
  * @param usages Output array, must not be NULL.
  * @param max Capacity of usages, internally also capped by
