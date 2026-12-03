@@ -15,12 +15,11 @@
 
 #include "subserver_manager.h"
 
-#include <algorithm>
 #include <cerrno>
+#include <cctype>
 #include <chrono>
 #include <climits>
 #include <cstdlib>
-#include <fstream>
 #include <sstream>
 #include <thread>
 
@@ -288,30 +287,37 @@ int SubserverManager::ParsePid(const std::string& str)
     return static_cast<int>(pidLong);
 }
 
-bool SubserverManager::IsHdcProcess(int pid)
+uint64_t SubserverManager::ParseStartTime(const std::string& str)
 {
-    std::string path = "/proc/" + std::to_string(pid) + "/comm";
-    std::ifstream file(path);
-    if (!file.is_open()) {
-        WRITE_LOG(LOG_DEBUG, "Cannot open %s, process may not exist", path.c_str());
+    if (str.empty()) {
+        return 0;
+    }
+    for (char c : str) {
+        if (std::isdigit(static_cast<unsigned char>(c)) == 0) {
+            return 0;
+        }
+    }
+    errno = 0;
+    char* endPtr = nullptr;
+    unsigned long long value = strtoull(str.c_str(), &endPtr, 10);
+    if (errno == ERANGE || endPtr != str.c_str() + str.size()) {
+        return 0;
+    }
+    return static_cast<uint64_t>(value);
+}
+
+bool SubserverManager::IsHdcProcess(int pid, uint64_t recordedStartTime)
+{
+    uint64_t currentStartTime = ProcessHandle::GetProcessStartTime(pid);
+    if (currentStartTime == 0) {
+        WRITE_LOG(LOG_DEBUG, "Process not running or inaccessible, pid: %d", pid);
         return false;
     }
-
-    std::string processName;
-    std::getline(file, processName);
-    file.close();
-
-    if (processName.empty()) {
-        WRITE_LOG(LOG_DEBUG, "Empty process name for pid %d", pid);
+    if (currentStartTime != recordedStartTime) {
+        WRITE_LOG(LOG_WARN, "Process start time not correct, pid: %d", pid);
         return false;
     }
-
-    std::transform(processName.begin(), processName.end(), processName.begin(), ::tolower);
-    bool isHdc = (processName.find("hdc") != std::string::npos);
-    if (!isHdc) {
-        WRITE_LOG(LOG_WARN, "PID %d is not an HDC process: %s", pid, processName.c_str());
-    }
-    return isHdc;
+    return true;
 }
 
 SubserverStatus SubserverManager::CreateSubserver(const std::string& serial, const std::string& port)
@@ -390,8 +396,16 @@ void SubserverManager::RegisterPid()
         WRITE_LOG(LOG_WARN, "GetPidFilePath failed");
         return;
     }
-    std::string content = std::to_string(ProcessHandle::GetCurrentPid()) + "\n";
-    FileLockUtil::AtomicAppend(path, content);
+    int pid = static_cast<int>(ProcessHandle::GetCurrentPid());
+    uint64_t startTime = ProcessHandle::GetProcessStartTime(pid);
+    if (startTime == 0) {
+        WRITE_LOG(LOG_WARN, "GetProcessStartTime failed, skip registering pid: %d", pid);
+        return;
+    }
+    std::string content = std::to_string(pid) + " " + std::to_string(startTime) + "\n";
+    if (!FileLockUtil::AtomicAppend(path, content)) {
+        WRITE_LOG(LOG_WARN, "register failed path:%s content:%s", path.c_str(), content.c_str());
+    }
 }
 
 void SubserverManager::UnregisterPid()
@@ -401,8 +415,50 @@ void SubserverManager::UnregisterPid()
         WRITE_LOG(LOG_WARN, "GetPidFilePath failed");
         return;
     }
-    std::string lineToRemove = std::to_string(ProcessHandle::GetCurrentPid());
+    int pid = static_cast<int>(ProcessHandle::GetCurrentPid());
+    uint64_t startTime = ProcessHandle::GetProcessStartTime(pid);
+    std::string lineToRemove = std::to_string(pid) + " " + std::to_string(startTime);
     FileLockUtil::AtomicRemoveLine(path, lineToRemove);
+}
+
+void SubserverManager::KillSubserverByRecord(const std::string& record)
+{
+    std::string line = record;
+    if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+    if (line.empty()) {
+        return;
+    }
+
+    std::istringstream lineStream(line);
+    std::string pidStr;
+    if (!(lineStream >> pidStr)) {
+        WRITE_LOG(LOG_WARN, "Malformed pid record, skip");
+        return;
+    }
+
+    int pid = ParsePid(pidStr);
+    if (pid <= 0) {
+        return;
+    }
+
+    std::string startTimeStr;
+    if (lineStream >> startTimeStr) {
+        uint64_t recordedStartTime = ParseStartTime(startTimeStr);
+        if (recordedStartTime == 0) {
+            WRITE_LOG(LOG_WARN, "Invalid start time, pid: %d", pid);
+            return;
+        }
+        if (!IsHdcProcess(pid, recordedStartTime)) {
+            return;
+        }
+    }
+
+    int rc = uv_kill(pid, SIGKILL);
+    if (rc != 0) {
+        WRITE_LOG(LOG_DEBUG, "uv_kill failed, pid: %d, rc: %d", pid, rc);
+    }
 }
 
 void SubserverManager::KillAllSubservers()
@@ -422,30 +478,7 @@ void SubserverManager::KillAllSubservers()
     std::istringstream iss(content);
     std::string line;
     while (std::getline(iss, line)) {
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        if (line.empty()) {
-            continue;
-        }
-        int pid = ParsePid(line);
-        if (pid <= 0) {
-            continue;
-        }
-
-        if (!IsHdcProcess(pid)) {
-            WRITE_LOG(LOG_WARN, "Skipping invalid process, pid: %d", pid);
-            continue;
-        }
-
-        int rc = uv_kill(pid, SIGKILL);
-        if (rc != 0) {
-#ifdef HDC_DEBUG
-            WRITE_LOG(LOG_DEBUG, "uv_kill failed, pid: %d, rc: %d", pid, rc);
-#else
-            WRITE_LOG(LOG_DEBUG, "uv_kill failed, rc: %d", rc);
-#endif
-        }
+        KillSubserverByRecord(line);
     }
 }
 } // namespace Hdc
