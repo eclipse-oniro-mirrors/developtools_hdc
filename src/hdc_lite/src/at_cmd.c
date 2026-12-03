@@ -29,7 +29,7 @@
  *   AT^SETLOGPAUSE   pause hilog printing; "=0" resumes, "?" queries
  *   AT^TIME          date and time (YYYY-MM-DD HH:MM:SS)
  *   AT^REBOOT        reboot the device
- *   AT+HIDUMPER[?|=-dc|-dm|-dt]  whole-machine dump (cpu/mem/task)
+ *   AT+HIDUMPER[=-dc|-dm|-dt]    whole-machine dump (cpu/mem/task)
  *
  * The SDK AT parser accepts both "AT^NAME" and "AT+NAME" spellings.
  *
@@ -105,7 +105,7 @@ static const AtCmdEntry g_builtinCmds[] = {
     {"SETLOGPAUSE", AtCmdSetLogPause, "pause hilog printing (=0 resumes)"},
     {"TIME", AtCmdTime, "show date and time"},
     {"REBOOT", AtCmdReboot, "reboot the device"},
-    {AT_CMD_NAME_HIDUMPER, AtCmdHidumper, "dump cpu/mem/task (?|-dc|-dm|-dt)"},
+    {AT_CMD_NAME_HIDUMPER, AtCmdHidumper, "dump cpu/mem/task (=-dc|-dm|-dt)"},
     {"RAMSTAT", AtCmdRamStat, "toggle per-command RAM delta line (=1|0, ? query)"},
 };
 
@@ -391,7 +391,7 @@ int AtCmdHelp(const AtCmdCtx *ctx)
          * expand them here so HELP covers the requirement list.
           */
         if (strcmp(entry->name, AT_CMD_NAME_HIDUMPER) == 0) {
-            (void)AtRespPrintf("AT+HIDUMPER?      dump all: sys info, cpu, mem, task");
+            (void)AtRespPrintf("AT+HIDUMPER=      dump all: sys info, cpu, mem, task");
             (void)AtRespPrintf("AT+HIDUMPER=-dc   whole-machine CPU usage");
             (void)AtRespPrintf("AT+HIDUMPER=-dm   whole-machine memory usage");
             (void)AtRespPrintf("AT+HIDUMPER=-dt   all task information");
@@ -635,8 +635,9 @@ int AtCmdReboot(const AtCmdCtx *ctx)
  * AT port itself, so the output style is identical to the hidumper_lite
  * effect baseline. Our dispatcher only appends the trailing OK/ERROR.
  *
- * Subparameter translation (both spellings accepted):
- *   (none) / ?            -> full dump (cpu -> mem -> task)
+ * Subparameter translation:
+ *   (none) / (empty "=")  -> full dump (cpu -> mem -> task); the old
+ *                            "?" spelling is withdrawn (ERROR)
  *   -dt / -p              -> all task information
  *   -dc / --cpuusage      -> CPU usage over three windows
  *   -dm / --mem           -> memory table
@@ -650,25 +651,16 @@ int AtCmdReboot(const AtCmdCtx *ctx)
  * @brief Implements AT^HIDUMPER by delegating to hidumper_lite's
  *        OH_Hidumper_StartCmd.
  * @param ctx Command context; reads op and params, must not be NULL.
- * @return AT_OK when hidumper_lite reports success; AT_ERROR for an
- *         unknown option (usage already printed by hidumper_lite) or
- *         when the delegation reports failure.
- * @note Output is produced by hidumper_lite's printf() on the console
- *       (UART0 after the takeover); this handler adds only the trailing
- *       OK/ERROR. The first argv is the literal command name "hidumper",
- *       which OH_Hidumper_StartCmd skips.
- */
-/**
- * @brief Implements AT^HIDUMPER by delegating to hidumper_lite's
- *        OH_Hidumper_StartCmd.
- * @param ctx Command context; reads op and params, must not be NULL.
- * @return AT_OK when hidumper_lite reports success; AT_ERROR for an
- *         unknown option (usage already printed by hidumper_lite) or
- *         when the delegation reports failure.
- * @note Output is produced by hidumper_lite's printf() on the console
- *       (UART0 after the takeover); this handler adds only the trailing
- *       OK/ERROR. The first argv is the literal command name "hidumper",
- *       which OH_Hidumper_StartCmd skips.
+ * @return AT_OK when hidumper_lite reports success; AT_ERROR for the
+ *         removed '?' query form, an unknown option (usage already
+ *         printed by hidumper_lite), or when the delegation reports
+ *         failure.
+ * @note "AT+HIDUMPER=" (empty params) and the plain form dump all; the
+ *       old "AT+HIDUMPER?" spelling is rejected with ERROR. Output is
+ *       produced by hidumper_lite's printf() on the console (UART0
+ *       after the takeover); this handler adds only the trailing
+ *       OK/ERROR. The first argv is the literal command name
+ *       "hidumper", which OH_Hidumper_StartCmd skips.
  */
 int AtCmdHidumper(const AtCmdCtx *ctx)
 {
@@ -676,6 +668,11 @@ int AtCmdHidumper(const AtCmdCtx *ctx)
     int argc = 1;
     char token[AT_CFG_CMD_NAME_MAX];
 
+    if (ctx->op == '?') {
+        /* Query form withdrawn: the '=' spelling replaces it. */
+        (void)AtRespPrintf("usage: AT+HIDUMPER= (dump all) or AT+HIDUMPER=-dc|-dm|-dt|-h");
+        return AT_ERROR;
+    }
     if (ctx->op == '=' && ctx->params != NULL && ctx->params[0] != '\0') {
         /* First blank-delimited token of params is the option. */
         size_t len = 0;

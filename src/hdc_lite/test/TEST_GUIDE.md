@@ -70,7 +70,7 @@ python3 developtools/hdc/src/hdc_lite/test/device_test.py -p /dev/ttyUSB0 -b 115
 | T11 | `AT SETLOGPAUSE=2` | 非法参数回 `ERROR` |
 | T12/T13 | DEVINFO / PING（厂商示例） | 正常应答，扩展接口可用 |
 | T14 | `AT HELLO=oh` + `AT HELLO?` | 回显问候；查询返回调用计数 `called=N` |
-| T15 | `AT HIDUMPER?` | cpu usage → mem usage → task info 三段 + `OK` |
+| T15 | `AT HIDUMPER=` | cpu usage → mem usage → task info 三段 + `OK` |
 | T16/T17/T18 | 未知命令 / 非 AT 输入 / 300 字节超长行 | 分别回 `ERROR`，超长后通道仍存活 |
 | T19 | 一致性核对 | CPUINFO==-dc(id=0)、MEMINFO==-dm 首行、TASKALLOC count==-dt count |
 | T20 | `AT REBOOT` | 先回 `OK`，设备重启后脚本自动重连并复测 `AT` |

@@ -54,7 +54,7 @@
     `out/.../obj/device/soc/hisilicon/ws63v100/sdk/run_sdk_build_build_ext_components.txt`
     才会重跑 SDK 构建（仅删 stamp 无效）。
 - 真机交互指引：PC 连 **UART_BUS_2**（115200-8-N-1），逐条发送 `AT` → `AT VERSION` →
-  `AT HIDUMPER?` → `AT REBOOT`，验收各命令返回真实内核数据 + `OK`，未知命令 `ERROR`。
+  `AT HIDUMPER=` → `AT REBOOT`，验收各命令返回真实内核数据 + `OK`，未知命令 `ERROR`。
 
 ## 4. 已知特性与限制
 

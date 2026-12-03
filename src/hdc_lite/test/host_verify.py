@@ -208,7 +208,7 @@ def v14(com):
 @case("V15", "hidumper: '?', -dm, -dc, -dt all reply sections + OK")
 def v15(com):
     checks = {
-        "AT HIDUMPER?": lambda r: ("+HIDUMPER: cpu usage" in r and
+        "AT HIDUMPER=": lambda r: ("+HIDUMPER: cpu usage" in r and
                                    "+HIDUMPER: mem usage" in r and
                                    "+HIDUMPER: task info" in r),
         "AT HIDUMPER=-dm": lambda r: "+HIDUMPER: mem maxFree=" in r,

@@ -95,7 +95,7 @@ developtools/hdc/src/hdc_lite/
 ### 交互规则
 
 1. **逐条交互**：发送一条 → 等待收到 `OK`/`ERROR` → 再发送下一条（无帧定界符，禁止连续突发写入）；
-2. 等待超时建议 ≥2 秒（`AT HIDUMPER?` 数据量较大）；超时后应重新同步（发 `AT` 确认 `OK`）；
+2. 等待超时建议 ≥2 秒（`AT HIDUMPER=` 数据量较大）；超时后应重新同步（发 `AT` 确认 `OK`）；
 3. `AT REBOOT` 特殊：回复 `OK` 后设备立即重启，重启期间串口无响应，需等待重新上线。
 
 ### 命令一览
@@ -110,7 +110,7 @@ developtools/hdc/src/hdc_lite/
 | `AT SETLOGPAUSE=1\|0`（或 `?`） | 暂停/恢复日志打印 | `HiLogSetLogLevel`（HILOG_LV_MAX 屏蔽全部输出） |
 | `AT TIME` | 系统运行时长 | `LOS_TickCountGet` / `g_tickPerSecond` |
 | `AT REBOOT` | 重启设备（回 OK 后重启） | `reboot_system(REBOOT_CAUSE_APPLICATION_SYSRESETREQ)` |
-| `AT HIDUMPER?` | 整机信息：CPU、内存、Task | 三类汇总 |
+| `AT HIDUMPER=` | 整机信息：CPU、内存、Task | 三类汇总 |
 | `AT HIDUMPER=-dc` | CPU 明细（整机 + 各任务占用） | `LOS_AllCpuUsage`（flag=1） |
 | `AT HIDUMPER=-dm` | 内存明细（含最大空闲块/节点数/水位线） | `LOS_MemInfoGet` / `LOS_MemPoolSizeGet` / `LOS_MemTotalUsedGet` |
 | `AT HIDUMPER=-dt` | Task 明细（状态/栈峰值/溢出标记） | `LOS_TaskInfoGet` |
@@ -235,7 +235,7 @@ developtools/hdc/src/hdc_lite/
 #### AT HIDUMPER — 整机信息与分项明细
 
 ```text
-→ AT HIDUMPER?                # 整机汇总（等价于不带 ? 直接发送）
+→ AT HIDUMPER=                # 整机汇总（"?" 旧拼写已废除，一律用 "="）
 ← +HIDUMPER: cpu usage
 ← +CPUINFO: usage=23.45%
 ← +HIDUMPER: mem usage
@@ -299,7 +299,7 @@ developtools/hdc/src/hdc_lite/
 | `hidumper -p` | `AT^HIDUMPER=-dt` | 所有 task 信息 |
 | `hidumper --cpuusage` | `AT^HIDUMPER=-dc` | 整机 CPU 占用 |
 | `hidumper --mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
-| `hidumper`（无参） | `AT^HIDUMPER?` | cpu→mem→task 三段汇总 |
+| `hidumper`（无参） | `AT^HIDUMPER=` | cpu→mem→task 三段汇总 |
 | `hidumper -h` / `--help` | `AT^HIDUMPER=-h` | 使用说明 |
 | 未知选项（如 `-123`） | — | Usage + ERROR |
 
@@ -367,10 +367,10 @@ def send_at(cmd, timeout=2.0):
 
 print(send_at("AT"))              # -> OK
 print(send_at("AT MEMINFO"))      # -> +MEMINFO: ... \r\nOK
-print(send_at("AT HIDUMPER?"))    # -> 三段整机信息 \r\nOK
+print(send_at("AT HIDUMPER="))    # -> 三段整机信息 \r\nOK
 ```
 
-典型调测流程：上电后先 `AT` 确认链路 → `AT VERSION` 核对固件 → `AT HIDUMPER?`
+典型调测流程：上电后先 `AT` 确认链路 → `AT VERSION` 核对固件 → `AT HIDUMPER=`
 获取整机快照 → `AT HIDUMPER=-dc/-dm/-dt` 定位 CPU/内存/任务异常 → `AT SETLOGPAUSE=1`
 静默日志抓取干净输出 → `AT REBOOT` 复位复测。
 
@@ -511,7 +511,7 @@ pyserial 脚本见上文 [AT 命令使用说明](#at-命令使用说明)：
 ```text
 AT           -> OK                        # 连通性
 AT VERSION   -> +VERSION: ...  \r\n OK    # 核对固件版本
-AT HIDUMPER? -> mem/cpu/task 三段信息 \r\n OK   # 整机快照
+AT HIDUMPER= -> mem/cpu/task 三段信息 \r\n OK   # 整机快照
 ```
 
 ## 主机侧验证（无需硬件）

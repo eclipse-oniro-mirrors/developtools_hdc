@@ -22,7 +22,7 @@ import time
 DEFAULT_BIN = "/tmp/at_core"
 BAUD = "115200"
 COMMANDS = ["AT", "AT VERSION", "AT MEMINFO", "AT CPUINFO", "AT TASKALLOC",
-            "AT TIME", "AT HIDUMPER?", "AT PING=ok", "AT+HELP", "AT+XXX"]
+            "AT TIME", "AT HIDUMPER=", "AT PING=ok", "AT+HELP", "AT+XXX"]
 # CRLF-boundary echo cases: payload sizes right around AT_CFG_TEXT_MAX(192)
 # minus the "+PING: " prefix (7) — 183/184/248 exercise content lengths of
 # 190/191/255 to confirm every reply line keeps a complete CRLF terminator

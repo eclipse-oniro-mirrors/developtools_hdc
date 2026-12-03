@@ -148,14 +148,24 @@ static int AtParseHidumperAlias(char *line)
         }
     }
     char *rest = p + sizeof(name) - 1;
-    if (*rest != '\0' && !AtIsBlank(*rest)) {
+    if (*rest == '=') {
+        /*
+         * "hidumper=" / "hidumper=-dc" spellings: '=' is accepted as the
+         * option separator, mirroring the AT form "AT HIDUMPER=...".
+         * Skip it and fall through to the normal option parsing, so an
+         * empty option yields the plain full dump and a known option
+         * rewrites to its registered AT line.
+         */
+        rest++;
+    } else if (*rest != '\0' && !AtIsBlank(*rest)) {
         /*
          * Glued form such as "hidumper-p" or "hidumper?": hidumper_lite's
          * shell entry sees it as one unknown command and answers the
-         * usage text plus ERROR. Reproduce that by feeding the whole
-         * token to HIDUMPER as an unmatched subparameter. The token
-         * lives in the same buffer being rewritten, so copy it to a
-         * local buffer first (snprintf with an aliased %s source is
+         * usage text plus ERROR ("hidumper?" is intentionally not a
+         * supported spelling any more). Reproduce that by feeding the
+         * whole token to HIDUMPER as an unmatched subparameter. The
+         * token lives in the same buffer being rewritten, so copy it to
+         * a local buffer first (snprintf with an aliased %s source is
          * undefined behavior and behaves differently between host and
          * device libc).
          */

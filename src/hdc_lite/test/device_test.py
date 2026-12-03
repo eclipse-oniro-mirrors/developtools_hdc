@@ -142,7 +142,7 @@ def case_hello(s):
 
 
 def case_hidumper_all(s):
-    r = s.send("AT HIDUMPER?")
+    r = s.send("AT HIDUMPER=")
     return ("+HIDUMPER: cpu usage" in r and "+HIDUMPER: mem usage" in r
             and "+HIDUMPER: task info" in r and r.endswith("OK"))
 
@@ -203,7 +203,7 @@ CASES = [
     ("T12", "vendor AT DEVINFO", case_devinfo),
     ("T13", "vendor AT PING echo", case_ping),
     ("T14", "vendor AT HELLO + call count", case_hello),
-    ("T15", "HIDUMPER? three sections", case_hidumper_all),
+    ("T15", "HIDUMPER= three sections", case_hidumper_all),
     ("T16", "unknown cmd -> ERROR", case_unknown),
     ("T17", "non-AT input -> ERROR", case_not_at),
     ("T18", "oversized line -> ERROR, alive", case_oversize),

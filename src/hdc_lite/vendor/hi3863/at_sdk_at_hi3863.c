@@ -32,7 +32,7 @@
  *   AT^SETLOGPAUSE[?|=0|=1]      pause hiview log printing (=0 resumes)
  *   AT^TIME                      date and time
  *   AT^REBOOT                    reboot the device
- *   AT+HIDUMPER?                 whole-machine CPU, memory, per-task info
+ *   AT+HIDUMPER=                 whole-machine CPU, memory, per-task info
  *   AT+HIDUMPER=-dc              whole-machine CPU usage
  *   AT+HIDUMPER=-dm              whole-machine memory usage
  *   AT+HIDUMPER=-dt              all task information
@@ -390,7 +390,7 @@ static AtSdkRet SdkSetLogPause(const void *arg)
 }
 
 /**
- * @brief Handles AT+HIDUMPER / AT+HIDUMPER?: whole-machine CPU,
+ * @brief Handles AT+HIDUMPER / AT+HIDUMPER=: whole-machine CPU,
  *        memory and task overview.
  * @return AT_SDK_RET_OK on success; AT_SDK_RET_ERR on failure.
  * @note No arguments; responses via uapi_at_report in the SDK AT task
