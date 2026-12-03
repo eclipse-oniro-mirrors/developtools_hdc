@@ -635,22 +635,6 @@ int OH_Hidumper_StartCmd(int argc, const char *args[], char **out)
 }
 
 /**
- * @brief Host stub of the system RAM range query.
- *
- * @param base Output pool base address, must not be NULL.
- * @param size Output pool size in bytes, must not be NULL.
- * @return Always AT_ERROR: the host has no mapped system pool to
- *         expose, and dereferencing arbitrary addresses from the test
- *         binary would segfault, so raw dumps are rejected.
- */
-int AtDebugGetRamRange(uintptr_t *base, uint32_t *size)
-{
-    (void)base;
-    (void)size;
-    return AT_ERROR;
-}
-
-/**
  * @brief Print the host program usage to stderr.
  *
  * @param prog Program name (argv[0]) shown in the usage text.

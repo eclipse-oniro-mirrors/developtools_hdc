@@ -220,25 +220,6 @@ int AtDebugGetSystemCpuUsage(uint32_t *percentX100)
 }
 
 /**
- * @brief Report the system memory pool range for raw memory dumps.
- * @param base Output pool base address, must not be NULL.
- * @param size Output pool size in bytes, must not be NULL.
- * @return AT_OK on success; AT_ERROR on NULL pointers.
- * @note Callers validate a requested dump range against this to avoid
- *       bus faults from wild addresses; addresses outside the pool
- *       (peripheral space and other regions) are rejected.
- */
-int AtDebugGetRamRange(uintptr_t *base, uint32_t *size)
-{
-    if (base == NULL || size == NULL) {
-        return AT_ERROR;
-    }
-    *base = (uintptr_t)OS_SYS_MEM_ADDR;
-    *size = LOS_MemPoolSizeGet(OS_SYS_MEM_ADDR);
-    return AT_OK;
-}
-
-/**
  * @brief Collect per-task (Idle included) CPU usage for AT^CPUINFO output.
  * @param usages Output array with capacity max; must not be NULL.
  * @param max Capacity of usages in elements.
