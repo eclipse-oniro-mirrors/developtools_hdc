@@ -846,7 +846,6 @@ hdc_common_regression_test_sources = [
   "unittest/common/connect_validation_ut.cpp",
   "unittest/common/credential_message_test.cpp",
   "unittest/common/decompress_ut.cpp",
-  "unittest/common/define_test.cpp",
   "unittest/common/entry_ut.cpp",
   "unittest/common/extra_auth_test.cpp",
   "unittest/ext/ext_test.cpp",
@@ -1506,6 +1505,7 @@ ohos_source_set("hdc_host_regression_tests") {
   sources = [
     "unittest/common/auth_ut.cpp",
     "unittest/common/connect_validation_ut.cpp",
+    "unittest/common/define_test.cpp",
     "unittest/common/extra_auth_test.cpp",
     "unittest/common/host_uart_test.cpp",
     "unittest/common/hdc_huks_ut.cpp",

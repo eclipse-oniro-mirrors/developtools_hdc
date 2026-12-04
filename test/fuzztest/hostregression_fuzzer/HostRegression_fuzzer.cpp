@@ -24,6 +24,7 @@ namespace {
 constexpr char TEST_FILTER[] =
     "HdcHostAppTest.*:"
     "HdcAuthTest.*:"
+    "HdcDefineTest.*:"
     "ExtraAuthTest.*:"
     "ConnectValidationTest.*:"
     "HdcPasswordTest.*:"

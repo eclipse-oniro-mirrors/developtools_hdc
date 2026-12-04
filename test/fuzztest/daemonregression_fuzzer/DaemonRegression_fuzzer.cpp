@@ -26,7 +26,6 @@ constexpr char TEST_FILTER[] =
     "BaseTest.*:"
     "HdcChannelBaseTest.*:"
     "ConnectValidationTest.*:"
-    "HdcDefineTest.*:"
     "HdcFileDescriptorTest.*:"
     "HdcFileTest.*:"
     "HdcHeaderTest.*:"
