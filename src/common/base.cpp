@@ -3006,12 +3006,7 @@ void CloseOpenFd(void)
         } else {
             return  nullptr;
         }
-        char resolvedPath[PATH_MAX] = { 0 };
-        if (realpath(fileName, resolvedPath) == nullptr) {
-            WRITE_LOG(LOG_FATAL, "realpath %s failed", Hdc::MaskString(fileName).c_str());
-            return nullptr;
-        }
-        int fd = open(resolvedPath, flags, S_IRUSR | S_IWUSR);
+        int fd = open(fileName, flags, S_IRUSR | S_IWUSR);
         if (fd < 0) {
             WRITE_LOG(LOG_FATAL, "open file %s failed", Hdc::MaskString(fileName).c_str());
             return nullptr;
