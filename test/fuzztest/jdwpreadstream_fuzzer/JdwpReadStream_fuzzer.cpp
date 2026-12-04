@@ -63,22 +63,22 @@ void DrainLoop(uv_loop_t *loop)
 ssize_t SelectReadLength(uint8_t selector, size_t size)
 {
     switch (selector % SELECTOR_CASE_COUNT) {
-    case SELECTOR_ENOBUFS:
-        return UV_ENOBUFS;
-    case SELECTOR_EOF:
-        return 0;
-    case SELECTOR_UV_EOF:
-        return UV_EOF;
-    case SELECTOR_ERROR:
-        return -1;
-    case SELECTOR_PID:
-        return PID_LENGTH;
-    case SELECTOR_SHORT_PACKET:
-        return SHORT_PACKET_LENGTH;
-    case SELECTOR_SHORT_DATA:
-        return SHORT_DATA_LENGTH;
-    default:
-        return static_cast<ssize_t>(size);
+        case SELECTOR_ENOBUFS:
+            return UV_ENOBUFS;
+        case SELECTOR_EOF:
+            return 0;
+        case SELECTOR_UV_EOF:
+            return UV_EOF;
+        case SELECTOR_ERROR:
+            return -1;
+        case SELECTOR_PID:
+            return PID_LENGTH;
+        case SELECTOR_SHORT_PACKET:
+            return SHORT_PACKET_LENGTH;
+        case SELECTOR_SHORT_DATA:
+            return SHORT_DATA_LENGTH;
+        default:
+            return static_cast<ssize_t>(size);
     }
 }
 

@@ -91,93 +91,93 @@ void RunFeatureSet(const std::string &input)
 void RunStringOperation(uint8_t operation, const std::string &input)
 {
     switch (operation) {
-    case OP_PARSE_LOG_LEVEL: {
-        uint8_t level = 0;
-        std::string oneChar(1, input.empty() ? '0' : input[0]);
-        (void)Base::ParseLogLevel(oneChar, level);
-        (void)Base::ParseLogLevel(input, level);
-        break;
-    }
-    case OP_TRIM: {
-        std::string value = input;
-        (void)Base::Trim(value);
-        break;
-    }
-    case OP_SPLIT_STRING: {
-        std::string separator = input.empty() ? std::string(",") : input.substr(0, 1);
-        std::vector<std::string> result;
-        Base::SplitString(input, separator, result);
-        break;
-    }
-    case OP_SHELL_CMD_TRIM: {
-        std::string value = input;
-        (void)Base::ShellCmdTrim(value);
-        break;
-    }
-    case OP_REPLACE_ALL: {
-        std::string from = input.empty() ? std::string("a") : input.substr(0, 1);
-        std::string to = input.size() > 1 ? input.substr(1, 1) : std::string("b");
-        (void)Base::ReplaceAll(input, from, to);
-        break;
-    }
-    default:
-        break;
+        case OP_PARSE_LOG_LEVEL: {
+            uint8_t level = 0;
+            std::string oneChar(1, input.empty() ? '0' : input[0]);
+            (void)Base::ParseLogLevel(oneChar, level);
+            (void)Base::ParseLogLevel(input, level);
+            break;
+        }
+        case OP_TRIM: {
+            std::string value = input;
+            (void)Base::Trim(value);
+            break;
+        }
+        case OP_SPLIT_STRING: {
+            std::string separator = input.empty() ? std::string(",") : input.substr(0, 1);
+            std::vector<std::string> result;
+            Base::SplitString(input, separator, result);
+            break;
+        }
+        case OP_SHELL_CMD_TRIM: {
+            std::string value = input;
+            (void)Base::ShellCmdTrim(value);
+            break;
+        }
+        case OP_REPLACE_ALL: {
+            std::string from = input.empty() ? std::string("a") : input.substr(0, 1);
+            std::string to = input.size() > 1 ? input.substr(1, 1) : std::string("b");
+            (void)Base::ReplaceAll(input, from, to);
+            break;
+        }
+        default:
+            break;
     }
 }
 
 void RunByteOperation(uint8_t operation, const std::string &input)
 {
     switch (operation) {
-    case OP_CALC_CHECKSUM:
-        (void)Base::CalcCheckSum(reinterpret_cast<const uint8_t *>(input.data()), static_cast<int>(input.size()));
-        break;
-    case OP_GET_PATH_WITHOUT_FILENAME:
-        (void)Base::GetPathWithoutFilename(input);
-        break;
-    case OP_STRING_ENDS_WITH:
-        (void)Base::StringEndsWith(input, input.empty() ? std::string() : input.substr(0, 1));
-        break;
-    case OP_BASE64:
-        RunBase64(input);
-        break;
-    case OP_REVERSE_BYTES: {
-        std::vector<uint8_t> bytes(input.begin(), input.end());
-        if (!bytes.empty()) {
-            Base::ReverseBytes(bytes.data(), static_cast<int>(bytes.size()));
+        case OP_CALC_CHECKSUM:
+            (void)Base::CalcCheckSum(reinterpret_cast<const uint8_t *>(input.data()), static_cast<int>(input.size()));
+            break;
+        case OP_GET_PATH_WITHOUT_FILENAME:
+            (void)Base::GetPathWithoutFilename(input);
+            break;
+        case OP_STRING_ENDS_WITH:
+            (void)Base::StringEndsWith(input, input.empty() ? std::string() : input.substr(0, 1));
+            break;
+        case OP_BASE64:
+            RunBase64(input);
+            break;
+        case OP_REVERSE_BYTES: {
+            std::vector<uint8_t> bytes(input.begin(), input.end());
+            if (!bytes.empty()) {
+                Base::ReverseBytes(bytes.data(), static_cast<int>(bytes.size()));
+            }
+            break;
         }
-        break;
-    }
-    case OP_CONNECT_KEY_TO_IP_PORT:
-        RunConnectKey(input);
-        break;
-    case OP_IS_VALID_IPV4:
-        (void)Base::IsValidIpv4(input);
-        break;
-    default:
-        break;
+        case OP_CONNECT_KEY_TO_IP_PORT:
+            RunConnectKey(input);
+            break;
+        case OP_IS_VALID_IPV4:
+            (void)Base::IsValidIpv4(input);
+            break;
+        default:
+            break;
     }
 }
 
 void RunConversionOperation(uint8_t operation, const std::string &input)
 {
     switch (operation) {
-    case OP_STRING_TO_LONG: {
-        long int value = 0;
-        (void)Base::StringToLong(input, value);
-        break;
-    }
-    case OP_STRING_TO_INT: {
-        int value = 0;
-        (void)Base::StringToInt(input, value);
-        break;
-    }
-    case OP_TLV:
-        RunTlv(input);
-        break;
-    case OP_FEATURE_SET:
-    default:
-        RunFeatureSet(input);
-        break;
+        case OP_STRING_TO_LONG: {
+            long int value = 0;
+            (void)Base::StringToLong(input, value);
+            break;
+        }
+        case OP_STRING_TO_INT: {
+            int value = 0;
+            (void)Base::StringToInt(input, value);
+            break;
+        }
+        case OP_TLV:
+            RunTlv(input);
+            break;
+        case OP_FEATURE_SET:
+        default:
+            RunFeatureSet(input);
+            break;
     }
 }
 

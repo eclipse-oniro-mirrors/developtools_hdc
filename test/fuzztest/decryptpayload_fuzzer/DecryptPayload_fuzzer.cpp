@@ -321,16 +321,16 @@ bool FuzzDecryptPayload(const uint8_t *data, size_t size)
     g_env->session->isDead = (in.flags & FLAG_SESSION_DEAD) != 0;
 
     switch (in.mode) {
-    case MODE_DECRYPT_DIRECT:
-        RunDecryptDirect(buf);
-        break;
-    case MODE_FETCH_IO_BUF:
-        RunFetchIoBuf(buf);
-        break;
-    case MODE_ON_READ:
-    default:
-        (void)g_env->stub->OnRead(g_env->session, buf.data(), static_cast<int>(buf.size()));
-        break;
+        case MODE_DECRYPT_DIRECT:
+            RunDecryptDirect(buf);
+            break;
+        case MODE_FETCH_IO_BUF:
+            RunFetchIoBuf(buf);
+            break;
+        case MODE_ON_READ:
+        default:
+            (void)g_env->stub->OnRead(g_env->session, buf.data(), static_cast<int>(buf.size()));
+            break;
     }
     g_env->stub->payloadEnd = nullptr;
     return true;

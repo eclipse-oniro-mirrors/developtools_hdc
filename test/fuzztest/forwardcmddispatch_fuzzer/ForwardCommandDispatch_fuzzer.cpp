@@ -144,14 +144,14 @@ uint32_t ReadU32(const uint8_t *p)
 int DecodePayloadSize(uint32_t raw)
 {
     switch (raw & SIZE_MODE_MASK) {
-    case SIZE_MODE_TINY:
-        return static_cast<int>((raw >> SHIFT_SIZE) & TINY_MASK);
-    case SIZE_MODE_SMALL:
-        return static_cast<int>((raw >> SHIFT_SIZE) & SMALL_MASK);
-    case SIZE_MODE_MEDIUM:
-        return static_cast<int>((raw >> SHIFT_SIZE) & MEDIUM_MASK);
-    default:
-        return static_cast<int>(raw % (static_cast<uint32_t>(PAYLOAD_CAPACITY) + 1));
+        case SIZE_MODE_TINY:
+            return static_cast<int>((raw >> SHIFT_SIZE) & TINY_MASK);
+        case SIZE_MODE_SMALL:
+            return static_cast<int>((raw >> SHIFT_SIZE) & SMALL_MASK);
+        case SIZE_MODE_MEDIUM:
+            return static_cast<int>((raw >> SHIFT_SIZE) & MEDIUM_MASK);
+        default:
+            return static_cast<int>(raw % (static_cast<uint32_t>(PAYLOAD_CAPACITY) + 1));
     }
 }
 
@@ -287,31 +287,31 @@ void DrainForwardLoop(int rounds)
 bool OpenCtxHandle(HdcForwardBase::HCtxForward ctx)
 {
     switch (ctx->type) {
-    case HdcForwardBase::FORWARD_TCP:
-    case HdcForwardBase::FORWARD_JDWP:
-    case HdcForwardBase::FORWARD_ARK: {
-        int fds[2] = { -1, -1 };
-        if (!OpenConnectedTcpPair(fds)) {
-            return false;
+        case HdcForwardBase::FORWARD_TCP:
+        case HdcForwardBase::FORWARD_JDWP:
+        case HdcForwardBase::FORWARD_ARK: {
+            int fds[2] = { -1, -1 };
+            if (!OpenConnectedTcpPair(fds)) {
+                return false;
+            }
+            if (uv_tcp_init(&g_env->loop, &ctx->tcp) != 0) {
+                close(fds[0]);
+                close(fds[1]);
+                return false;
+            }
+            ctx->tcp.data = ctx;
+            if (uv_tcp_open(&ctx->tcp, fds[0]) != 0) {
+                close(fds[0]);
+                close(fds[1]);
+                uv_close(reinterpret_cast<uv_handle_t *>(&ctx->tcp), nullptr);
+                DrainForwardLoop(DRAIN_RUN_MAX);
+                return false;
+            }
+            g_env->peerFds.push_back(fds[1]);
+            return true;
         }
-        if (uv_tcp_init(&g_env->loop, &ctx->tcp) != 0) {
-            close(fds[0]);
-            close(fds[1]);
-            return false;
-        }
-        ctx->tcp.data = ctx;
-        if (uv_tcp_open(&ctx->tcp, fds[0]) != 0) {
-            close(fds[0]);
-            close(fds[1]);
-            uv_close(reinterpret_cast<uv_handle_t *>(&ctx->tcp), nullptr);
-            DrainForwardLoop(DRAIN_RUN_MAX);
-            return false;
-        }
-        g_env->peerFds.push_back(fds[1]);
-        return true;
-    }
-    default:
-        break;
+        default:
+            break;
     }
     int sv[2] = { -1, -1 };
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {

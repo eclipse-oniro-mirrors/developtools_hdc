@@ -77,6 +77,8 @@ constexpr size_t HEADER_NAME_PREFIX_LENGTH = 8;
 constexpr size_t MAX_TLV_VALUE_SIZE = 32;
 constexpr size_t TLV_HEADER_WORD_COUNT = 2;
 constexpr size_t TLV_TRAILING_BYTE_SIZE = 2;
+constexpr uint32_t TLV_TEST_TAG = 2;
+constexpr uint32_t TLV_OVERSIZE_EXTRA_LENGTH = 2;
 constexpr size_t PATH_CHUNK_MAX_SIZE = 64;
 constexpr size_t ONE_FILE_MAX_COUNT = 2;
 constexpr size_t LARGE_FILE_SIZE_MULTIPLIER = 2;
@@ -250,8 +252,8 @@ void ExerciseTlvMalformed(const std::vector<uint8_t> &serialized, const std::set
     (void)TlvBuf(truncated.data(), static_cast<uint32_t>(truncated.size()));
 
     std::vector<uint8_t> invalidLength(sizeof(uint32_t) * TLV_HEADER_WORD_COUNT, 0);
-    tag = 2;
-    valueLen = TLV_VALUE_MAX_LEN + 2;
+    tag = TLV_TEST_TAG;
+    valueLen = TLV_VALUE_MAX_LEN + TLV_OVERSIZE_EXTRA_LENGTH;
     (void)memcpy_s(invalidLength.data(), invalidLength.size(), &tag, sizeof(tag));
     (void)memcpy_s(invalidLength.data() + sizeof(tag), invalidLength.size() - sizeof(tag), &valueLen, sizeof(valueLen));
     (void)TlvBuf(invalidLength.data(), static_cast<uint32_t>(invalidLength.size()));

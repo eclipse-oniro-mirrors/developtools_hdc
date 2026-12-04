@@ -452,27 +452,27 @@ bool FuzzDaemonUsb(const uint8_t *data, size_t size)
     ResetUsbState();
     uint8_t mode = size > OFFSET_MODE ? data[OFFSET_MODE] % RUN_MODE_COUNT : RUN_MODE_AVAILABLE_PACKET;
     switch (mode) {
-    case RUN_MODE_AVAILABLE_PACKET:
-        RunAvailablePacket(data, size);
-        break;
-    case RUN_MODE_SEND_IO:
-        RunSendIo(data, size);
-        break;
-    case RUN_MODE_PROTOCOL:
-        RunProtocol(data, size, (size > OFFSET_ACTION) && (data[OFFSET_ACTION] & ACTION_WRITABLE) != 0);
-        break;
-    case RUN_MODE_ON_USB_READ:
-        RunOnUsbRead(data, size);
-        break;
-    case RUN_MODE_DISPATCH:
-        RunDispatch(data, size);
-        break;
-    case RUN_MODE_WATCH_TIMER:
-        RunWatchTimer(data, size);
-        break;
-    default:
-        RunClosedEndpoint();
-        break;
+        case RUN_MODE_AVAILABLE_PACKET:
+            RunAvailablePacket(data, size);
+            break;
+        case RUN_MODE_SEND_IO:
+            RunSendIo(data, size);
+            break;
+        case RUN_MODE_PROTOCOL:
+            RunProtocol(data, size, (size > OFFSET_ACTION) && (data[OFFSET_ACTION] & ACTION_WRITABLE) != 0);
+            break;
+        case RUN_MODE_ON_USB_READ:
+            RunOnUsbRead(data, size);
+            break;
+        case RUN_MODE_DISPATCH:
+            RunDispatch(data, size);
+            break;
+        case RUN_MODE_WATCH_TIMER:
+            RunWatchTimer(data, size);
+            break;
+        default:
+            RunClosedEndpoint();
+            break;
     }
     return true;
 }

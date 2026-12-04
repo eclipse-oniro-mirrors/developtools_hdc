@@ -236,20 +236,20 @@ string BuildVersion(uint8_t sel)
 {
     enum Item : uint8_t { ZERO = 0, ONE, TWO, THREE, FOUR };
     switch (sel) {
-    case ZERO:
-        return "";
-    case ONE:
-        return "Ver: 3.0.0b";
-    case TWO:
-        return "Ver: 3.0.0a";
-    case THREE:
-        // lexicographically smaller than "Ver: 3.0.0b" but a newer release
-        return "Ver: 10.0.0a";
-    case FOUR:
-        // the value this build actually accepts at daemon.cpp:1066
-        return Base::GetVersion() + HDC_MSG_HASH;
-    default:
-        return "Ver: 0.0.0z";
+        case ZERO:
+            return "";
+        case ONE:
+            return "Ver: 3.0.0b";
+        case TWO:
+            return "Ver: 3.0.0a";
+        case THREE:
+            // lexicographically smaller than "Ver: 3.0.0b" but a newer release
+            return "Ver: 10.0.0a";
+        case FOUR:
+            // the value this build actually accepts at daemon.cpp:1066
+            return Base::GetVersion() + HDC_MSG_HASH;
+        default:
+            return "Ver: 0.0.0z";
     }
 }
 
@@ -257,20 +257,20 @@ string BuildHsBuf(uint8_t sel, const FuzzInput &in)
 {
     enum Item : uint8_t { ZERO = 0, ONE, TWO };
     switch (sel) {
-    case ZERO:
-        return "";
-    case ONE: {
-        // well formed TLV, drives GetServerCapability() and
-        // ParsePeerSupportFeatures()
-        string buf;
-        Base::TlvAppend(buf, TAG_AUTH_TYPE, std::to_string(AuthVerifyType::RSA_3072_SHA512));
-        return buf;
-    }
-    case TWO:
-        // truncated TLV header, TlvToStringMap() must reject it
-        return "ab";
-    default:
-        return string(reinterpret_cast<const char *>(in.body), in.bodySize);
+        case ZERO:
+            return "";
+        case ONE: {
+            // well formed TLV, drives GetServerCapability() and
+            // ParsePeerSupportFeatures()
+            string buf;
+            Base::TlvAppend(buf, TAG_AUTH_TYPE, std::to_string(AuthVerifyType::RSA_3072_SHA512));
+            return buf;
+        }
+        case TWO:
+            // truncated TLV header, TlvToStringMap() must reject it
+            return "ab";
+        default:
+            return string(reinterpret_cast<const char *>(in.body), in.bodySize);
     }
 }
 
