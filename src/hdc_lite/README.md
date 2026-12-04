@@ -112,7 +112,7 @@ developtools/hdc/src/hdc_lite/
 | `AT MEMINFO` | 当前系统总体 RAM（Byte/KB/MB 三段） | `LOS_MemPoolSizeGet` / `LOS_MemInfoGet` |
 | `AT CPUINFO` | 整机 CPU 占用率 + 各任务占用表 | `LOS_HistorySysCpuUsage` / `LOS_AllCpuUsage` |
 | `AT TASKALLOC` | 任务列表与栈使用（`=<id>` 单查） | `LOS_TaskInfoGet` |
-| `AT SETLOGPAUSE=1\|0`（无参数=暂停、`?`=查询） | 暂停/恢复日志打印 | `HiLogSetLogLevel`（置为 HILOG_LV_FATAL，屏蔽 FATAL 以下全部级别） |
+| `AT SETLOGPAUSE=1\|0`（无参=暂停、`?`=查询） | 暂停/恢复日志打印 | `HiLogSetLogLevel`（置为 HILOG_LV_FATAL） |
 | `AT TIME` | 当前日期与时间（不可用时降级为运行时长） | `LOS_TickCountGet` / `localtime_r` |
 | `AT REBOOT` | 重启设备（回 OK 后重启） | `reboot_system(REBOOT_CAUSE_APPLICATION_SYSRESETREQ)` |
 | `AT HIDUMPER=` | 整机信息：cpu→mem→task 三段汇总 | 委托 `hidumper_lite`（`OH_Hidumper_StartCmd`） |
@@ -498,7 +498,7 @@ typedef struct {
 
 | 参数 | at_cfg.h 默认值 | 说明 |
 |---|---|---|
-| 端口号 | `AT_CFG_UART_PORT 0` | ws63 默认（接管）：UART_BUS_0 本模块独占，SDK 原生 AT 引擎经 `enable_product_config_patch=true` 关闭 |
+| 端口号 | `AT_CFG_UART_PORT 0` | ws63 默认接管 UART_BUS_0（`patch=true` 时 SDK AT 引擎关闭） |
 | 波特率 | `AT_CFG_UART_BAUD 115200` | |
 | 数据位 | `AT_CFG_UART_DATA_BITS 8` | 5/6/7/8 |
 | 停止位 | `AT_CFG_UART_STOP_BITS 1` | 1/2 |
@@ -536,17 +536,19 @@ port 用 `AT_UART_PORT_KEEP` 表示保持），主机测试脚本经 `-b` 选项
 | 项目 | hdc（标准系统） | hdc_lite（本模块） |
 |---|---|---|
 | 级别宏 | `HDC_LOG_DEBUG/INFO/WARN/ERROR/FATAL` | `AT_LOG_DEBUG/INFO/WARN/ERROR/FATAL` |
-| 级别序 | `HdcLogLevel`（OFF=0…DEBUG=4，数值越大越详细） | `AtLogLevel`（OFF=0、FATAL=1、ERROR=2、WARN=3、INFO=4、DEBUG=5，另有 ALL=6） |
+| 级别序 | `HdcLogLevel`（OFF=0…DEBUG=4，数值越大越详细） | `AtLogLevel`（OFF=0…DEBUG=5，另有 ALL=6） |
 | 运行期门控 | `Base::IsLoggable` + `g_logLevel`（默认 INFO） | `AtLogIsLoggable` + `AtLogSetLevel`（默认 INFO） |
-| 设备侧输出 | hilog（domain 0xD002D13，tag HDC_LOG） | **`printf` 直出调试串口**（L0 的 hilog_lite mini 模块表固定、自定义模块无法注册，故不使用 hilog） |
+| 设备侧输出 | hilog（domain 0xD002D13，tag HDC_LOG） | printf 直出调试串口（不使用 hilog） |
 | 主机侧输出 | `[级别][时间]file:line 消息`（PrintLogEx） | `[级别][file:line] 消息`（stdout，精简去时间/线程号） |
 
 说明：
 
 - **输出通道**：本模块日志为 `printf` 直出控制台（设备侧即调试串口，与启动日志
-  同口），**不经过 hilog_lite**，因此不受 `AT SETLOGPAUSE` 影响——
-  `SETLOGPAUSE` 只调整 hilog_lite 的级别门，对第三方以 `printf` 直出的日志
-  （含本模块与内核的 `[SYS INFO]` 周期打印）无效；
+  同口），不经过 hilog_lite——mini 系统的 hilog_lite 模块表固定为内置模块、
+  自定义模块无法注册，故不使用 hilog；
+- **与 SETLOGPAUSE 的关系**：`AT SETLOGPAUSE` 只调整 hilog_lite 的级别门，
+  对 `printf` 直出的日志（含本模块与内核的 `[SYS INFO]` 周期打印）无效，
+  本模块日志不受其影响；
 - 级别用法：`DEBUG` 记收发跟踪（`recv:`/`exec:`），`WARN` 记未知命令/超长行，
   `ERROR` 记初始化/串口致命错误，`INFO` 记启动与 UART 配置；
 - 默认级别由 `at_cfg.h` 的 `AT_CFG_LOG_LEVEL`（默认 `AT_LOG_INFO`）决定，带 `#ifndef`
@@ -571,7 +573,7 @@ AT 与标准 hdc 的独立编译：
 | 单独编译 AT 模块目标 | `hb build -T //developtools/hdc/src/hdc_lite/src:hdc_lite` |
 | 主机侧单独验证 AT 逻辑 | 直接 gcc 编译（见下文"主机侧验证"），不依赖 OH 构建环境 |
 
-两类产品互不影响：`hdc_lite`（AT 通道，作为 `hdc` 部件的 L0 子目标按 feature 挂载）
+两类产品互不影响：`hdc_lite`（AT 通道，作为 `hdc` 部件的 mini 子目标按 feature 挂载）
 与 `hdc`（标准调试守护）互不干扰，各自由产品 config.json 决定是否纳入编译。
 
 ## 编译与真机使用
