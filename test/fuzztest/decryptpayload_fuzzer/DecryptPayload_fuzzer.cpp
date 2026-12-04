@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <list>
 #include <map>
+#include <mutex>
 #include <new>
 #include <string>
 #include <vector>
@@ -324,6 +325,64 @@ bool FuzzDecryptPayload(const uint8_t *data, size_t size)
     g_env->stub->payloadEnd = nullptr;
     return true;
 }
+
+std::vector<uint8_t> MakeSeed(uint8_t mode, uint8_t flags, uint32_t channelId, uint32_t commandFlag,
+                              uint8_t checkSum, uint16_t splitHint, const std::string &body = {})
+{
+    std::vector<uint8_t> input(CTRL_SIZE + body.size(), 0);
+    input[OFFSET_MODE] = mode;
+    input[OFFSET_FLAGS] = flags;
+    input[OFFSET_CHANNEL_ID] = static_cast<uint8_t>(channelId);
+    input[OFFSET_CHANNEL_ID + 1] = static_cast<uint8_t>(channelId >> SHIFT_BYTE);
+    input[OFFSET_CHANNEL_ID + 2] = static_cast<uint8_t>(channelId >> SHIFT_WORD);
+    input[OFFSET_CHANNEL_ID + 3] = static_cast<uint8_t>(channelId >> SHIFT_DWORD);
+    input[OFFSET_COMMAND_FLAG] = static_cast<uint8_t>(commandFlag);
+    input[OFFSET_COMMAND_FLAG + 1] = static_cast<uint8_t>(commandFlag >> SHIFT_BYTE);
+    input[OFFSET_COMMAND_FLAG + 2] = static_cast<uint8_t>(commandFlag >> SHIFT_WORD);
+    input[OFFSET_COMMAND_FLAG + 3] = static_cast<uint8_t>(commandFlag >> SHIFT_DWORD);
+    input[OFFSET_CHECKSUM] = checkSum;
+    input[OFFSET_SPLIT_HINT] = static_cast<uint8_t>(splitHint);
+    input[OFFSET_SPLIT_HINT + 1] = static_cast<uint8_t>(splitHint >> SHIFT_BYTE);
+    if (!body.empty()) {
+        (void)memcpy_s(input.data() + CTRL_SIZE, input.size() - CTRL_SIZE, body.data(), body.size());
+    }
+    return input;
+}
+
+void RunSeedBank()
+{
+    const uint8_t modes[] = { MODE_ON_READ, MODE_DECRYPT_DIRECT, MODE_FETCH_IO_BUF };
+    const uint8_t flags[] = {
+        0,
+        FLAG_STRUCTURED,
+        FLAG_SESSION_DEAD,
+        FLAG_FETCH_FAILS,
+        FLAG_STRUCTURED | FLAG_SESSION_DEAD,
+        FLAG_STRUCTURED | FLAG_FETCH_FAILS,
+    };
+    const std::vector<std::string> bodies = {
+        "",
+        "payload",
+        std::string(sizeof(FuzzPayloadHead), '\0'),
+        std::string(sizeof(FuzzPayloadHead) + 1, 'x'),
+        std::string(1024, 'z'),
+    };
+    for (uint8_t mode : modes) {
+        for (uint8_t flag : flags) {
+            for (const auto &body : bodies) {
+                std::vector<uint8_t> input = MakeSeed(mode, flag, UINT32_MAX, CMD_SHELL_DATA, UINT8_MAX,
+                                                      511, body);
+                (void)FuzzDecryptPayload(input.data(), input.size());
+            }
+        }
+    }
+}
+
+void RunSeedBankOnce()
+{
+    static std::once_flag once;
+    std::call_once(once, RunSeedBank);
+}
 } // namespace
 
 bool FuzzSessionDecryptPayload(const uint8_t *data, size_t size)
@@ -336,6 +395,7 @@ bool FuzzSessionDecryptPayload(const uint8_t *data, size_t size)
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     /* Run your code on data */
+    Hdc::RunSeedBankOnce();
     Hdc::FuzzSessionDecryptPayload(data, size);
     return 0;
 }

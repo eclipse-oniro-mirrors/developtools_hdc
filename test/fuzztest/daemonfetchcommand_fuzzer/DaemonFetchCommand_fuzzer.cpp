@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <list>
 #include <map>
+#include <mutex>
 #include <new>
 #include <string>
 #include <vector>
@@ -363,6 +364,72 @@ bool FuzzFetchCommand(const uint8_t *data, size_t size)
     daemon->payloadEnd = nullptr;
     return true;
 }
+
+std::vector<uint8_t> MakeSeed(uint8_t command, uint32_t channelId, uint32_t sessionId, uint8_t flags,
+                              uint8_t authType = 0, uint8_t version = 0, uint8_t hsBuf = 0,
+                              const std::string &body = {})
+{
+    std::vector<uint8_t> input(CTRL_SIZE + body.size(), 0);
+    input[OFFSET_COMMAND] = command;
+    input[OFFSET_CHANNEL_ID] = static_cast<uint8_t>(channelId);
+    input[OFFSET_CHANNEL_ID + 1] = static_cast<uint8_t>(channelId >> SHIFT_BYTE);
+    input[OFFSET_CHANNEL_ID + 2] = static_cast<uint8_t>(channelId >> SHIFT_WORD);
+    input[OFFSET_CHANNEL_ID + 3] = static_cast<uint8_t>(channelId >> SHIFT_DWORD);
+    input[OFFSET_SESSION_ID] = static_cast<uint8_t>(sessionId);
+    input[OFFSET_SESSION_ID + 1] = static_cast<uint8_t>(sessionId >> SHIFT_BYTE);
+    input[OFFSET_SESSION_ID + 2] = static_cast<uint8_t>(sessionId >> SHIFT_WORD);
+    input[OFFSET_SESSION_ID + 3] = static_cast<uint8_t>(sessionId >> SHIFT_DWORD);
+    input[OFFSET_FLAGS] = flags;
+    input[OFFSET_HS_AUTH_TYPE] = authType;
+    input[OFFSET_HS_VERSION] = version;
+    input[OFFSET_HS_BUF] = hsBuf;
+    if (!body.empty()) {
+        (void)memcpy_s(input.data() + CTRL_SIZE, input.size() - CTRL_SIZE, body.data(), body.size());
+    }
+    return input;
+}
+
+void RunSeedBank()
+{
+    for (size_t i = 0; i < CMD_TABLE_COUNT; ++i) {
+        std::vector<uint8_t> input = MakeSeed(static_cast<uint8_t>(i), static_cast<uint32_t>(i + 1),
+                                              DEFAULT_SESSION_ID, FLAG_HANDSHAKE_OK | FLAG_AUTH_STATE_OK,
+                                              static_cast<uint8_t>(i), static_cast<uint8_t>(i),
+                                              static_cast<uint8_t>(i), "seed");
+        (void)FuzzFetchCommand(input.data(), input.size());
+    }
+
+    for (uint8_t auth = 0; auth < AUTH_TYPE_COUNT; ++auth) {
+        for (uint8_t version = 0; version < 5; ++version) {
+            std::vector<uint8_t> input = MakeSeed(0, 1, DEFAULT_SESSION_ID,
+                                                  FLAG_STRUCTURED_HS | FLAG_HANDSHAKE_OK | FLAG_AUTH_STATE_OK,
+                                                  auth, version, static_cast<uint8_t>(version % 3));
+            (void)FuzzFetchCommand(input.data(), input.size());
+        }
+    }
+
+    const uint8_t flagSets[] = {
+        0,
+        FLAG_AUTH_ENABLE,
+        FLAG_AUTH_ENABLE | FLAG_HANDSHAKE_OK,
+        FLAG_AUTH_ENABLE | FLAG_AUTH_STATE_OK,
+        FLAG_CONN_USB | FLAG_HANDSHAKE_OK,
+        FLAG_SUPPORT_CONN_VALIDATION | FLAG_HANDSHAKE_OK,
+    };
+    for (uint8_t command : { 0, 1, 2, 3, 6, 9, 12, 13, 14, 17, 18 }) {
+        for (uint8_t flags : flagSets) {
+            std::vector<uint8_t> input = MakeSeed(command, UINT32_MAX, UINT32_MAX, flags, 6, 4, 1,
+                                                  std::string(64, 'a'));
+            (void)FuzzFetchCommand(input.data(), input.size());
+        }
+    }
+}
+
+void RunSeedBankOnce()
+{
+    static std::once_flag once;
+    std::call_once(once, RunSeedBank);
+}
 } // namespace
 
 bool FuzzDaemonFetchCommand(const uint8_t *data, size_t size)
@@ -375,6 +442,7 @@ bool FuzzDaemonFetchCommand(const uint8_t *data, size_t size)
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     /* Run your code on data */
+    Hdc::RunSeedBankOnce();
     Hdc::FuzzDaemonFetchCommand(data, size);
     return 0;
 }

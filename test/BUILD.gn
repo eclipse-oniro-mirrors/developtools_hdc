@@ -22,34 +22,36 @@ declare_args() {
 hdc_common_sources = [
   "${hdc_path}/src/common/async_cmd.cpp",
   "${hdc_path}/src/common/auth.cpp",
-  "${hdc_path}/src/common/extra_auth.cpp",
   "${hdc_path}/src/common/base.cpp",
   "${hdc_path}/src/common/channel.cpp",
   "${hdc_path}/src/common/circle_buffer.cpp",
   "${hdc_path}/src/common/compress.cpp",
+  "${hdc_path}/src/common/connect_validation.cpp",
+  "${hdc_path}/src/common/credential_message.cpp",
   "${hdc_path}/src/common/decompress.cpp",
   "${hdc_path}/src/common/entry.cpp",
-  "${hdc_path}/src/common/hdc_statistic_reporter.cpp",
+  "${hdc_path}/src/common/extra_auth.cpp",
   "${hdc_path}/src/common/file.cpp",
   "${hdc_path}/src/common/file_descriptor.cpp",
   "${hdc_path}/src/common/forward.cpp",
+  "${hdc_path}/src/common/hdc_statistic_reporter.cpp",
   "${hdc_path}/src/common/header.cpp",
   "${hdc_path}/src/common/heartbeat.cpp",
+  "${hdc_path}/src/common/memory_pool.cpp",
   "${hdc_path}/src/common/session.cpp",
   "${hdc_path}/src/common/task.cpp",
-  "${hdc_path}/src/common/memory_pool.cpp",
   "${hdc_path}/src/common/tcp.cpp",
   "${hdc_path}/src/common/tlv.cpp",
   "${hdc_path}/src/common/transfer.cpp",
   "${hdc_path}/src/common/usb.cpp",
   "${hdc_path}/src/common/uv_status.cpp",
-  "${hdc_path}/src/common/connect_validation.cpp",
-  "${hdc_path}/src/common/credential_message.cpp",
 ]
 
 hdc_daemon_sources = [
+  "${hdc_path}/src/common/extra_auth_daemon.cpp",
   "${hdc_path}/src/daemon/daemon.cpp",
   "${hdc_path}/src/daemon/daemon_app.cpp",
+  "${hdc_path}/src/daemon/daemon_base.cpp",
   "${hdc_path}/src/daemon/daemon_forward.cpp",
   "${hdc_path}/src/daemon/daemon_tcp.cpp",
   "${hdc_path}/src/daemon/daemon_unity.cpp",
@@ -57,11 +59,10 @@ hdc_daemon_sources = [
   "${hdc_path}/src/daemon/jdwp.cpp",
   "${hdc_path}/src/daemon/shell.cpp",
   "${hdc_path}/src/daemon/system_depend.cpp",
-  "${hdc_path}/src/daemon/daemon_base.cpp",
-  "${hdc_path}/src/common/extra_auth_daemon.cpp",
 ]
 
 hdc_host_sources = [
+  "${hdc_path}/src/common/extra_auth_host.cpp",
   "${hdc_path}/src/host/client.cpp",
   "${hdc_path}/src/host/host_app.cpp",
   "${hdc_path}/src/host/host_forward.cpp",
@@ -69,12 +70,10 @@ hdc_host_sources = [
   "${hdc_path}/src/host/host_unity.cpp",
   "${hdc_path}/src/host/host_updater.cpp",
   "${hdc_path}/src/host/host_usb.cpp",
+  "${hdc_path}/src/host/runtime_config.cpp",
   "${hdc_path}/src/host/server.cpp",
   "${hdc_path}/src/host/server_for_client.cpp",
   "${hdc_path}/src/host/server_instance.cpp",
-  "${hdc_path}/src/host/translate.cpp",
-  "${hdc_path}/src/common/extra_auth_host.cpp",
-  "${hdc_path}/src/host/runtime_config.cpp",
   "${hdc_path}/src/host/subserver/file_lock_util.cpp",
   "${hdc_path}/src/host/subserver/file_lock_util_unix.cpp",
   "${hdc_path}/src/host/subserver/file_lock_util_win.cpp",
@@ -83,15 +82,16 @@ hdc_host_sources = [
   "${hdc_path}/src/host/subserver/process_handle_win.cpp",
   "${hdc_path}/src/host/subserver/subserver_manager.cpp",
   "${hdc_path}/src/host/subserver/subserver_process_info.cpp",
+  "${hdc_path}/src/host/translate.cpp",
 ]
 
 common_external_deps = [
   "bounds_checking_function:libsec_static",
+  "init:libbegetutil",
   "libuv:uv",
   "lz4:liblz4_static",
   "openssl:libcrypto_static",
   "openssl:libssl_static",
-  "init:libbegetutil",
 ]
 
 config("hdc_ut_code_flag") {
@@ -177,7 +177,7 @@ ohos_source_set("hdc_common") {
   ]
   defines = [
     "OPENSSL_SUPPRESS_DEPRECATED",
-    "MEMORY_POOL_ENABLE"
+    "MEMORY_POOL_ENABLE",
   ]
   if (hdc_fuzz_test) {
     defines += [
@@ -203,19 +203,19 @@ ohos_source_set("hdc_daemon") {
   if (product_name != "ohos-sdk" && support_jsapi) {
     external_deps += [
       "ipc:ipc_single",
-      "os_account:os_account_innerkits",
       "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
     ]
   }
   public_configs = [
     ":hdc_common_config",
     ":hdc_ut_config",
   ]
-  
+
   defines = [
     "HARMONY_PROJECT",
     "OPENSSL_SUPPRESS_DEPRECATED",
-    "MEMORY_POOL_ENABLE"
+    "MEMORY_POOL_ENABLE",
   ]
 }
 
@@ -239,12 +239,10 @@ ohos_source_set("hdc_host") {
   defines = [
     "HARMONY_PROJECT",
     "OPENSSL_SUPPRESS_DEPRECATED",
-    "MEMORY_POOL_ENABLE"
+    "MEMORY_POOL_ENABLE",
   ]
   if (is_ohos) {
-    defines += [ 
-      "HOST_OHOS"
-    ]
+    defines += [ "HOST_OHOS" ]
   }
 }
 
@@ -294,8 +292,8 @@ ohos_unittest("hdc_jdwp_unittest") {
     defines += [ "JS_JDWP_CONNECT" ]
   }
   deps = [
-    ":hdc_daemon_platform",
     ":hdc_common",
+    ":hdc_daemon_platform",
   ]
 
   sources = [
@@ -318,8 +316,8 @@ ohos_unittest("hdc_jdwp_unittest") {
   if (product_name != "ohos-sdk" && support_jsapi) {
     external_deps += [
       "ipc:ipc_single",
-      "os_account:os_account_innerkits",
       "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
     ]
   }
 
@@ -348,8 +346,8 @@ ohos_unittest("hdc_uart_unittest") {
   deps = [ ":hdc_daemon" ]
   external_deps = common_external_deps
   external_deps += [
-    "libusb:libusb",
     "googletest:gmock_main",
+    "libusb:libusb",
   ]
 }
 
@@ -359,12 +357,12 @@ ohos_unittest("hdc_host_base_unittest") {
   resource_config_file = "unittest/resource/ohos_test.xml"
   defines = [
     "HDC_HOST",
-    "MEMORY_POOL_ENABLE"
+    "MEMORY_POOL_ENABLE",
   ]
   if (is_ohos) {
     defines += [
       "HOST_OHOS",
-      "HDC_UNIT_TEST"
+      "HDC_UNIT_TEST",
     ]
   }
   if (hdc_support_uart) {
@@ -372,23 +370,23 @@ ohos_unittest("hdc_host_base_unittest") {
   }
   sources = hdc_common_sources
   sources += [
+    "${hdc_path}/src/common/extra_auth_host.cpp",
+    "${hdc_path}/src/common/server_cmd_log.cpp",
+    "${hdc_path}/src/common/uart.cpp",
     "${hdc_path}/src/daemon/daemon_app.cpp",
+    "${hdc_path}/src/daemon/daemon_ssl.cpp",
     "${hdc_path}/src/daemon/system_depend.cpp",
     "${hdc_path}/src/host/host_app.cpp",
-    "${hdc_path}/src/host/server_for_client.cpp",
-    "${hdc_path}/src/host/server.cpp",
+    "${hdc_path}/src/host/host_forward.cpp",
+    "${hdc_path}/src/host/host_shell_option.cpp",
     "${hdc_path}/src/host/host_tcp.cpp",
     "${hdc_path}/src/host/host_uart.cpp",
-    "${hdc_path}/src/host/host_usb.cpp",
-    "${hdc_path}/src/host/host_forward.cpp",
     "${hdc_path}/src/host/host_unity.cpp",
     "${hdc_path}/src/host/host_updater.cpp",
-    "${hdc_path}/src/host/host_shell_option.cpp",
-    "${hdc_path}/src/host/translate.cpp",
-    "${hdc_path}/src/common/server_cmd_log.cpp",
-    "${hdc_path}/src/common/extra_auth_host.cpp",
-    "${hdc_path}/src/common/uart.cpp",
+    "${hdc_path}/src/host/host_usb.cpp",
     "${hdc_path}/src/host/runtime_config.cpp",
+    "${hdc_path}/src/host/server.cpp",
+    "${hdc_path}/src/host/server_for_client.cpp",
     "${hdc_path}/src/host/subserver/file_lock_util.cpp",
     "${hdc_path}/src/host/subserver/file_lock_util_unix.cpp",
     "${hdc_path}/src/host/subserver/file_lock_util_win.cpp",
@@ -397,16 +395,17 @@ ohos_unittest("hdc_host_base_unittest") {
     "${hdc_path}/src/host/subserver/process_handle_win.cpp",
     "${hdc_path}/src/host/subserver/subserver_manager.cpp",
     "${hdc_path}/src/host/subserver/subserver_process_info.cpp",
-    "unittest/daemon/daemon_app_test.cpp",
+    "${hdc_path}/src/host/translate.cpp",
     "unittest/common/define_test.cpp",
+    "unittest/daemon/daemon_app_test.cpp",
+    "unittest/host/common_test.cpp",
     "unittest/host/host_app_test.cpp",
-    "unittest/host/host_uds_server_test.cpp",
     "unittest/host/host_fport_listen_ip_test.cpp",
     "unittest/host/host_receive_permit_test.cpp",
     "unittest/host/host_remove_forward_test.cpp",
     "unittest/host/host_shell_option_test.cpp",
     "unittest/host/host_translate_test.cpp",
-    "unittest/host/common_test.cpp",
+    "unittest/host/host_uds_server_test.cpp",
   ]
 
   configs = [
@@ -451,35 +450,35 @@ ohos_unittest("hdc_daemon_base_unittest") {
   }
   sources = hdc_common_sources
   sources += [
+    "${hdc_path}/src/common/extra_auth_daemon.cpp",
+    "${hdc_path}/src/common/uart.cpp",
+    "${hdc_path}/src/daemon/daemon.cpp",
     "${hdc_path}/src/daemon/daemon_app.cpp",
     "${hdc_path}/src/daemon/daemon_base.cpp",
+    "${hdc_path}/src/daemon/daemon_bridge.cpp",
     "${hdc_path}/src/daemon/daemon_forward.cpp",
+    "${hdc_path}/src/daemon/daemon_ssl.cpp",
+    "${hdc_path}/src/daemon/daemon_tcp.cpp",
+    "${hdc_path}/src/daemon/daemon_uart.cpp",
+    "${hdc_path}/src/daemon/daemon_unity.cpp",
     "${hdc_path}/src/daemon/daemon_usb.cpp",
-    "${hdc_path}/src/daemon/system_depend.cpp",
     "${hdc_path}/src/daemon/jdwp.cpp",
-    "${hdc_path}/src/common/uart.cpp",
+    "${hdc_path}/src/daemon/main.cpp",
+    "${hdc_path}/src/daemon/shell.cpp",
+    "${hdc_path}/src/daemon/system_depend.cpp",
     "unittest/daemon/daemon_app_test.cpp",
     "unittest/daemon/daemon_base_test.cpp",
+    "unittest/daemon/daemon_bridge_ut.cpp",
+    "unittest/daemon/daemon_forward_ut.cpp",
+    "unittest/daemon/daemon_ssl_ut.cpp",
+    "unittest/daemon/daemon_tcp_ut.cpp",
+    "unittest/daemon/daemon_unity_ut.cpp",
     "unittest/daemon/daemon_usb_test.cpp",
+    "unittest/daemon/daemon_ut.cpp",
     "unittest/daemon/jdwp_test.cpp",
+    "unittest/daemon/main_ut.cpp",
     "unittest/daemon/system_depend_test.cpp",
     "unittest/daemon/system_depend_ut.cpp",
-    "unittest/daemon/daemon_forward_ut.cpp",
-    "${hdc_path}/src/daemon/daemon.cpp",
-    "${hdc_path}/src/common/extra_auth_daemon.cpp",
-    "${hdc_path}/src/daemon/main.cpp",
-    "${hdc_path}/src/daemon/daemon_unity.cpp",
-    "${hdc_path}/src/daemon/daemon_tcp.cpp",
-    "${hdc_path}/src/daemon/daemon_bridge.cpp",
-    "${hdc_path}/src/daemon/daemon_ssl.cpp",
-    "${hdc_path}/src/daemon/shell.cpp",
-    "${hdc_path}/src/daemon/daemon_uart.cpp",
-    "unittest/daemon/daemon_ut.cpp",
-    "unittest/daemon/main_ut.cpp",
-    "unittest/daemon/daemon_unity_ut.cpp",
-    "unittest/daemon/daemon_tcp_ut.cpp",
-    "unittest/daemon/daemon_bridge_ut.cpp",
-    "unittest/daemon/daemon_ssl_ut.cpp",
   ]
 
   configs = [
@@ -491,16 +490,16 @@ ohos_unittest("hdc_daemon_base_unittest") {
 
   external_deps = common_external_deps
   external_deps += [
+    "c_utils:utils",
     "googletest:gmock_main",
     "libusb:libusb",
-    "c_utils:utils",
   ]
 
   if (product_name != "ohos-sdk" && support_jsapi) {
     external_deps += [
       "ipc:ipc_single",
-      "os_account:os_account_innerkits",
       "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
     ]
   }
 }
@@ -509,9 +508,7 @@ ohos_unittest("hdc_shell_unittest") {
   use_exceptions = true
   module_out_path = module_output_path
   resource_config_file = "unittest/resource/ohos_test.xml"
-  defines = [
-    "MEMORY_POOL_ENABLE"
-  ]
+  defines = [ "MEMORY_POOL_ENABLE" ]
   if (is_ohos) {
     defines += [ "HDC_UNIT_TEST" ]
   }
@@ -520,11 +517,11 @@ ohos_unittest("hdc_shell_unittest") {
   }
   sources = hdc_common_sources
   sources += [
+    "${hdc_path}/src/common/uart.cpp",
     "${hdc_path}/src/daemon/daemon_app.cpp",
     "${hdc_path}/src/daemon/daemon_base.cpp",
-    "${hdc_path}/src/daemon/system_depend.cpp",
     "${hdc_path}/src/daemon/shell.cpp",
-    "${hdc_path}/src/common/uart.cpp",
+    "${hdc_path}/src/daemon/system_depend.cpp",
     "unittest/daemon/shell_test.cpp",
   ]
 
@@ -543,8 +540,8 @@ ohos_unittest("hdc_shell_unittest") {
   if (product_name != "ohos-sdk" && support_jsapi) {
     external_deps += [
       "ipc:ipc_single",
-      "os_account:os_account_innerkits",
       "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
     ]
   }
 }
@@ -569,8 +566,8 @@ ohos_unittest("hdc_host_uart_unittest") {
   defines = [ "OPENSSL_SUPPRESS_DEPRECATED" ]
   external_deps = common_external_deps
   external_deps += [
-    "libusb:libusb",
     "googletest:gmock_main",
+    "libusb:libusb",
   ]
 }
 
@@ -581,8 +578,8 @@ ohos_unittest("hdc_ssl_unittest") {
   sources = hdc_common_sources
   sources += [
     "${hdc_path}/src/common/hdc_ssl.cpp",
-    "${hdc_path}/src/host/host_ssl.cpp",
     "${hdc_path}/src/daemon/daemon_ssl.cpp",
+    "${hdc_path}/src/host/host_ssl.cpp",
     "unittest/common/hdc_ssl_ut.cpp",
   ]
 
@@ -600,7 +597,7 @@ ohos_unittest("hdc_ssl_unittest") {
   ]
   defines = [
     "HDC_SUPPORT_ENCRYPT_TCP",
-    "MEMORY_POOL_ENABLE"
+    "MEMORY_POOL_ENABLE",
   ]
 }
 
@@ -610,39 +607,39 @@ ohos_unittest("hdc_base_unittest") {
   resource_config_file = "unittest/resource/ohos_test.xml"
   sources = hdc_common_sources
   sources += [
+    "${hdc_path}/src/common/hdc_huks.cpp",
+    "${hdc_path}/src/common/password.cpp",
     "${hdc_path}/src/common/server_cmd_log.cpp",
     "${hdc_path}/src/common/uart.cpp",
-    "${hdc_path}/src/common/password.cpp",
-    "${hdc_path}/src/common/hdc_huks.cpp",
+    "unittest/common/async_cmd_ut.cpp",
+    "unittest/common/auth_ut.cpp",
     "unittest/common/base_ut.cpp",
+    "unittest/common/channel_ut.cpp",
+    "unittest/common/circle_buffer_ut.cpp",
     "unittest/common/command_event_report_test.cpp",
+    "unittest/common/compress_ut.cpp",
+    "unittest/common/connect_validation_ut.cpp",
     "unittest/common/credential_message_test.cpp",
+    "unittest/common/decompress_ut.cpp",
+    "unittest/common/entry_ut.cpp",
+    "unittest/common/file_descriptor_ut.cpp",
     "unittest/common/file_ut.cpp",
     "unittest/common/forward_ut.cpp",
-    "unittest/common/header_test.cpp",
-    "unittest/common/heartbeat_ut.cpp",
     "unittest/common/hdc_huks_ut.cpp",
     "unittest/common/hdc_statistic_reporter_ut.cpp",
+    "unittest/common/header_test.cpp",
+    "unittest/common/heartbeat_ut.cpp",
+    "unittest/common/memory_pool_ut.cpp",
     "unittest/common/password_ut.cpp",
     "unittest/common/serial_struct_define_test.cpp",
     "unittest/common/server_cmd_log_ut.cpp",
     "unittest/common/session_ut.cpp",
-    "unittest/common/transfer_ut.cpp",
     "unittest/common/task_ut.cpp",
-    "unittest/common/tlv_ut.cpp",
-    "unittest/common/uv_status_ut.cpp",
-    "unittest/common/circle_buffer_ut.cpp",
-    "unittest/common/memory_pool_ut.cpp",
-    "unittest/common/entry_ut.cpp",
-    "unittest/common/decompress_ut.cpp",
-    "unittest/common/compress_ut.cpp",
-    "unittest/common/async_cmd_ut.cpp",
-    "unittest/common/connect_validation_ut.cpp",
-    "unittest/common/channel_ut.cpp",
     "unittest/common/tcp_ut.cpp",
+    "unittest/common/tlv_ut.cpp",
+    "unittest/common/transfer_ut.cpp",
     "unittest/common/usb_ut.cpp",
-    "unittest/common/file_descriptor_ut.cpp",
-    "unittest/common/auth_ut.cpp",
+    "unittest/common/uv_status_ut.cpp",
   ]
 
   configs = [
@@ -653,16 +650,16 @@ ohos_unittest("hdc_base_unittest") {
   external_deps = common_external_deps
   external_deps += [
     "googletest:gmock_main",
-    "huks:libhukssdk",
-    "hisysevent:libhisysevent",
     "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
   ]
 
   defines = [
     "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
     "MEMORY_POOL_ENABLE",
     "HDC_STATISTIC_REPORT_ENABLE",
-    "private=public"
+    "private=public",
   ]
   if (hdc_unit_test) {
     defines += [ "HDC_UNIT_TEST" ]
@@ -685,32 +682,30 @@ ohos_unittest("hdc_subserver_unittest") {
   defines = [
     "HDC_HOST",
     "MEMORY_POOL_ENABLE",
-    "HDC_UNIT_TEST"
+    "HDC_UNIT_TEST",
   ]
 
   if (is_ohos) {
-    defines += [
-      "HOST_OHOS",
-    ]
+    defines += [ "HOST_OHOS" ]
   }
 
-sources = hdc_common_sources
+  sources = hdc_common_sources
   sources += [
+    "${hdc_path}/src/host/host_usb.cpp",
+    "${hdc_path}/src/host/runtime_config.cpp",
     "${hdc_path}/src/host/subserver/file_lock_util.cpp",
     "${hdc_path}/src/host/subserver/file_lock_util_unix.cpp",
     "${hdc_path}/src/host/subserver/file_lock_util_win.cpp",
-    "${hdc_path}/src/host/subserver/subserver_manager.cpp",
     "${hdc_path}/src/host/subserver/process_handle.cpp",
     "${hdc_path}/src/host/subserver/process_handle_win.cpp",
+    "${hdc_path}/src/host/subserver/subserver_manager.cpp",
     "${hdc_path}/src/host/subserver/subserver_process_info.cpp",
-    "${hdc_path}/src/host/runtime_config.cpp",
-    "${hdc_path}/src/host/host_usb.cpp",
+    "unittest/host/process_handle_mock.cpp",
     "unittest/host/subserver_file_lock_util_test.cpp",
     "unittest/host/subserver_manager_test.cpp",
-    "unittest/host/subserver_runtime_config_test.cpp",
     "unittest/host/subserver_process_handle_test.cpp",
     "unittest/host/subserver_process_info_test.cpp",
-    "unittest/host/process_handle_mock.cpp",
+    "unittest/host/subserver_runtime_config_test.cpp",
   ]
 
   configs = [
@@ -730,16 +725,16 @@ group("hdc_unittest") {
   testonly = true
   deps = [
     ":hdc_base_unittest",
+    ":hdc_credential_unittest",
     ":hdc_daemon_base_unittest",
-    ":hdc_shell_unittest",
+    ":hdc_host_base_unittest",
     ":hdc_host_uart_unittest",
     ":hdc_jdwp_unittest",
     ":hdc_register_unittest",
+    ":hdc_shell_unittest",
     ":hdc_ssl_unittest",
-    ":hdc_uart_unittest",
-    ":hdc_host_base_unittest",
-    ":hdc_credential_unittest",
     ":hdc_subserver_unittest",
+    ":hdc_uart_unittest",
   ]
 }
 
@@ -760,12 +755,59 @@ config("hdc_test_config") {
     defines += [ "JS_JDWP_CONNECT" ]
   }
   include_dirs = [
+    "${hdc_path}/test/fuzztest/basefile_fuzzer",
+    "${hdc_path}/test/fuzztest/baseutils_fuzzer",
+    "${hdc_path}/test/fuzztest/commondata_fuzzer",
+    "${hdc_path}/test/fuzztest/commonprotocol_fuzzer",
+    "${hdc_path}/test/fuzztest/commonregression_fuzzer",
+    "${hdc_path}/test/fuzztest/daemonregression_fuzzer",
+    "${hdc_path}/test/fuzztest/daemonusb_fuzzer",
+    "${hdc_path}/test/fuzztest/hostregression_fuzzer",
     "${hdc_path}/test/fuzztest/jdwpreadstream_fuzzer",
     "${hdc_path}/test/fuzztest/forwardreadstream_fuzzer",
     "${hdc_path}/test/fuzztest/forwardcmddispatch_fuzzer",
+    "${hdc_path}/test/fuzztest/serialstruct_fuzzer",
+    "${hdc_path}/test/fuzztest/sessionadmin_fuzzer",
+    "${hdc_path}/test/fuzztest/transferfile_fuzzer",
+    "${hdc_path}/test/fuzztest/uartregression_fuzzer",
     "${hdc_path}/src/daemon",
     "${hdc_path}/src/common",
     "${hdc_path}/src/host/subserver",
+  ]
+}
+
+config("hdc_extended_fuzz_config") {
+  defines = [
+    "HDC_MSG_HASH=\"TEST\"",
+    "TEST_HASH",
+  ]
+  if (!support_jsapi) {
+    defines += [ "HDC_NO_ACCOUNT" ]
+  }
+  include_dirs = [ "${hdc_path}/src/common" ]
+  cflags = [
+    "-std=c++17",
+    "-fno-access-control",
+    "-g",
+  ]
+}
+
+config("hdc_regression_test_config") {
+  defines = [
+    "HDC_MSG_HASH=\"TEST\"",
+    "TEST_HASH",
+  ]
+  if (!support_jsapi) {
+    defines += [ "HDC_NO_ACCOUNT" ]
+  }
+  include_dirs = [
+    "${hdc_path}/src/common",
+    "${hdc_path}/test/unittest/ext/include",
+  ]
+  cflags = [
+    "-std=c++17",
+    "-fno-access-control",
+    "-g",
   ]
 }
 
@@ -792,6 +834,69 @@ fuzz_cflags = [
   "-Wno-unused-variable",
   "-fno-omit-frame-pointer",
 ]
+
+hdc_common_regression_test_sources = [
+  "unittest/common/async_cmd_ut.cpp",
+  "unittest/common/auth_ut.cpp",
+  "unittest/common/base_ut.cpp",
+  "unittest/common/channel_ut.cpp",
+  "unittest/common/circle_buffer_ut.cpp",
+  "unittest/common/command_event_report_test.cpp",
+  "unittest/common/compress_ut.cpp",
+  "unittest/common/connect_validation_ut.cpp",
+  "unittest/common/credential_message_test.cpp",
+  "unittest/common/decompress_ut.cpp",
+  "unittest/common/define_test.cpp",
+  "unittest/common/entry_ut.cpp",
+  "unittest/common/extra_auth_test.cpp",
+  "unittest/ext/ext_test.cpp",
+  "unittest/common/file_descriptor_ut.cpp",
+  "unittest/common/file_ut.cpp",
+  "unittest/common/forward_ut.cpp",
+  "unittest/common/hdc_ssl_ut.cpp",
+  "unittest/common/hdc_huks_ut.cpp",
+  "unittest/common/hdc_statistic_reporter_ut.cpp",
+  "unittest/common/header_test.cpp",
+  "unittest/common/heartbeat_ut.cpp",
+  "unittest/common/memory_pool_ut.cpp",
+  "unittest/common/password_ut.cpp",
+  "unittest/common/serial_struct_define_test.cpp",
+  "unittest/common/server_cmd_log_ut.cpp",
+  "unittest/common/session_ut.cpp",
+  "unittest/common/task_ut.cpp",
+  "unittest/common/tcp_ut.cpp",
+  "unittest/common/tlv_ut.cpp",
+  "unittest/common/transfer_ut.cpp",
+  "unittest/common/usb_ut.cpp",
+  "unittest/common/uv_status_ut.cpp",
+]
+
+hdc_daemon_regression_test_sources = [
+  "unittest/daemon/daemon_app_test.cpp",
+  "unittest/daemon/daemon_base_test.cpp",
+  "unittest/daemon/daemon_bridge_ut.cpp",
+  "unittest/daemon/daemon_forward_ut.cpp",
+  "unittest/daemon/daemon_ssl_ut.cpp",
+  "unittest/daemon/daemon_tcp_ut.cpp",
+  "unittest/daemon/daemon_unity_ut.cpp",
+  "unittest/daemon/daemon_usb_test.cpp",
+  "unittest/daemon/daemon_ut.cpp",
+  "unittest/common/daemon_uart_test.cpp",
+  "unittest/common/extra_auth_test.cpp",
+  "unittest/daemon/jdwp_test.cpp",
+  "unittest/daemon/main_ut.cpp",
+  "unittest/daemon/shell_test.cpp",
+  "unittest/daemon/system_depend_test.cpp",
+  "unittest/daemon/system_depend_ut.cpp",
+]
+hdc_daemon_regression_test_sources +=
+    hdc_common_regression_test_sources - [
+      "unittest/common/base_ut.cpp",
+      "unittest/common/extra_auth_test.cpp",
+      "unittest/common/hdc_ssl_ut.cpp",
+      "unittest/common/hdc_huks_ut.cpp",
+      "unittest/common/password_ut.cpp",
+    ]
 
 ohos_fuzztest("JdwpReadStreamFuzzTest") {
   module_out_path = FUZZ_OUTPUT_PATH
@@ -829,7 +934,8 @@ ohos_fuzztest("ForwardCmdDispatchFuzzTest") {
   fuzz_config_file = "${hdc_path}/test/fuzztest/forwardcmddispatch_fuzzer"
   configs = [ ":hdc_test_config" ]
   cflags = fuzz_cflags
-  sources = [ "fuzztest/forwardcmddispatch_fuzzer/ForwardCommandDispatch_fuzzer.cpp" ]
+  sources =
+      [ "fuzztest/forwardcmddispatch_fuzzer/ForwardCommandDispatch_fuzzer.cpp" ]
   deps = [ ":hdc_common" ]
   subsystem_name = "developtools"
   part_name = "hdc"
@@ -850,6 +956,775 @@ ohos_fuzztest("DecryptPayloadFuzzTest") {
   external_deps += [ "hilog:libhilog" ]
 }
 
+ohos_fuzztest("BaseUtilsFuzzTest") {
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/baseutils_fuzzer"
+  configs = [ ":hdc_test_config" ]
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/baseutils_fuzzer/BaseUtils_fuzzer.cpp" ]
+  deps = [ ":hdc_common" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [ "hilog:libhilog" ]
+}
+
+ohos_fuzztest("BaseFileFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/basefile_fuzzer"
+  configs = [
+    ":hdc_common_config",
+    ":hdc_extended_fuzz_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_SUPPORT_UART",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/basefile_fuzzer/BaseFile_fuzzer.cpp" ]
+  deps = [ ":hdc_common_fuzz_sources" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_fuzztest("SerialStructFuzzTest") {
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/serialstruct_fuzzer"
+  configs = [ ":hdc_test_config" ]
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/serialstruct_fuzzer/SerialStruct_fuzzer.cpp" ]
+  deps = [ ":hdc_common" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [ "hilog:libhilog" ]
+}
+
+ohos_fuzztest("SessionAdminFuzzTest") {
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/sessionadmin_fuzzer"
+  configs = [ ":hdc_test_config" ]
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/sessionadmin_fuzzer/SessionAdmin_fuzzer.cpp" ]
+  deps = [ ":hdc_common" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [ "hilog:libhilog" ]
+}
+
+ohos_source_set("hdc_common_fuzz_sources") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_common_config",
+    ":hdc_ut_code_flag",
+    ":hdc_ut_config",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  sources = hdc_common_sources
+  sources += [
+    "${hdc_path}/src/common/hdc_ssl.cpp",
+    "${hdc_path}/src/common/server_cmd_log.cpp",
+    "${hdc_path}/src/common/uart.cpp",
+  ]
+  external_deps = common_external_deps
+  external_deps += [
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_fuzztest("TransferFileFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/transferfile_fuzzer"
+  configs = [
+    ":hdc_common_config",
+    ":hdc_extended_fuzz_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/transferfile_fuzzer/TransferFile_fuzzer.cpp" ]
+  deps = [ ":hdc_common_fuzz_sources" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_fuzztest("CommonDataFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/commondata_fuzzer"
+  configs = [
+    ":hdc_common_config",
+    ":hdc_extended_fuzz_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/commondata_fuzzer/CommonData_fuzzer.cpp" ]
+  deps = [ ":hdc_common_fuzz_sources" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_fuzztest("CommonProtocolFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/commonprotocol_fuzzer"
+  configs = [
+    ":hdc_common_config",
+    ":hdc_extended_fuzz_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/commonprotocol_fuzzer/CommonProtocol_fuzzer.cpp" ]
+  deps = [ ":hdc_common_fuzz_sources" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_source_set("hdc_common_regression_sources") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_common_config",
+    ":hdc_ut_code_flag",
+    ":hdc_ut_config",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  sources = hdc_common_sources
+  sources += [
+    "${hdc_path}/src/common/extra_auth_daemon.cpp",
+    "${hdc_path}/src/common/hdc_ssl.cpp",
+    "${hdc_path}/src/common/hdc_huks.cpp",
+    "${hdc_path}/src/common/password.cpp",
+    "${hdc_path}/src/common/server_cmd_log.cpp",
+    "${hdc_path}/src/common/uart.cpp",
+    "${hdc_path}/src/daemon/daemon_ssl.cpp",
+    "${hdc_path}/src/host/host_ssl.cpp",
+  ]
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_source_set("hdc_daemon_regression_sources") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_daemon_common_config",
+    ":hdc_daemon_ut_suppress_warnings",
+    ":hdc_ut_code_flag",
+    ":hdc_ut_config",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_HILOG",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_UART",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "OPENSSL_SUPPRESS_DEPRECATED",
+    "UNIT_TEST",
+    "private=public",
+  ]
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  if (js_jdwp_connect) {
+    defines += [ "JS_JDWP_CONNECT" ]
+  }
+  cflags = [
+    "-Wno-error=missing-field-initializers",
+    "-Wno-error=unused-function",
+  ]
+  sources = hdc_common_sources
+  sources += hdc_daemon_sources
+  sources += [
+    "${hdc_path}/src/common/hdc_ssl.cpp",
+    "${hdc_path}/src/common/server_cmd_log.cpp",
+    "${hdc_path}/src/common/uart.cpp",
+    "${hdc_path}/src/daemon/daemon_bridge.cpp",
+    "${hdc_path}/src/daemon/daemon_ssl.cpp",
+    "${hdc_path}/src/daemon/daemon_uart.cpp",
+    "${hdc_path}/src/daemon/main.cpp",
+  ]
+  external_deps = common_external_deps
+  external_deps += [
+    "c_utils:utils",
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "init:libbeget_proxy",
+    "libusb:libusb",
+  ]
+  if (product_name != "ohos-sdk" && support_jsapi) {
+    external_deps += [
+      "ipc:ipc_single",
+      "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
+    ]
+  }
+}
+
+ohos_source_set("hdc_common_regression_tests") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  sources = hdc_common_regression_test_sources
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_source_set("hdc_uart_regression_tests") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  sources = [ "unittest/common/uart_test.cpp" ]
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_source_set("hdc_daemon_regression_tests") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_daemon_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_daemon_ut_suppress_warnings",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_HILOG",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_UART",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "OPENSSL_SUPPRESS_DEPRECATED",
+    "UNIT_TEST",
+    "private=public",
+  ]
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  if (js_jdwp_connect) {
+    defines += [ "JS_JDWP_CONNECT" ]
+  }
+  cflags = [
+    "-Wno-error=missing-field-initializers",
+    "-Wno-error=unused-function",
+  ]
+  sources = hdc_daemon_regression_test_sources
+  external_deps = common_external_deps
+  external_deps += [
+    "c_utils:utils",
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "init:libbeget_proxy",
+    "libusb:libusb",
+  ]
+  if (product_name != "ohos-sdk" && support_jsapi) {
+    external_deps += [
+      "ipc:ipc_single",
+      "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
+    ]
+  }
+}
+
+ohos_source_set("hdc_host_regression_sources") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_host_common_config",
+    ":hdc_ut_code_flag",
+    ":hdc_ut_config",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_HOST",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_SUPPORT_UART",
+    "HDC_UNIT_TEST",
+    "HOST_LINUX",
+    "HOST_OHOS",
+    "MEMORY_POOL_ENABLE",
+    "OPENSSL_SUPPRESS_DEPRECATED",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  sources = hdc_common_sources
+  sources += hdc_host_sources
+  sources += [
+    "${hdc_path}/src/common/hdc_ssl.cpp",
+    "${hdc_path}/src/common/hdc_huks.cpp",
+    "${hdc_path}/src/common/password.cpp",
+    "${hdc_path}/src/common/server_cmd_log.cpp",
+    "${hdc_path}/src/common/uart.cpp",
+    "${hdc_path}/src/daemon/daemon_app.cpp",
+    "${hdc_path}/src/daemon/daemon_ssl.cpp",
+    "${hdc_path}/src/daemon/system_depend.cpp",
+    "${hdc_path}/src/host/host_shell_option.cpp",
+    "${hdc_path}/src/host/host_uart.cpp",
+    "${hdc_path}/src/host/host_ssl.cpp",
+  ]
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+    "libusb:libusb",
+  ]
+}
+
+ohos_source_set("hdc_host_regression_tests") {
+  testonly = true
+  use_exceptions = true
+  configs = [
+    ":hdc_host_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_HOST",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_SUPPORT_UART",
+    "HDC_UNIT_TEST",
+    "HOST_LINUX",
+    "HOST_OHOS",
+    "MEMORY_POOL_ENABLE",
+    "OPENSSL_SUPPRESS_DEPRECATED",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+  }
+  sources = [
+    "unittest/common/auth_ut.cpp",
+    "unittest/common/connect_validation_ut.cpp",
+    "unittest/common/extra_auth_test.cpp",
+    "unittest/common/host_uart_test.cpp",
+    "unittest/common/hdc_huks_ut.cpp",
+    "unittest/common/hdc_ssl_ut.cpp",
+    "unittest/common/password_ut.cpp",
+    "unittest/host/host_app_test.cpp",
+    "unittest/host/host_fport_listen_ip_test.cpp",
+    "unittest/host/host_receive_permit_test.cpp",
+    "unittest/host/host_remove_forward_test.cpp",
+    "unittest/host/host_shell_option_test.cpp",
+    "unittest/host/host_translate_test.cpp",
+  ]
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+    "libusb:libusb",
+  ]
+}
+
+ohos_fuzztest("HostRegressionFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/hostregression_fuzzer"
+  configs = [
+    ":hdc_host_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_HOST",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_SUPPORT_UART",
+    "HDC_UNIT_TEST",
+    "HOST_LINUX",
+    "HOST_OHOS",
+    "MEMORY_POOL_ENABLE",
+    "OPENSSL_SUPPRESS_DEPRECATED",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/hostregression_fuzzer/HostRegression_fuzzer.cpp" ]
+  deps = [
+    ":hdc_host_regression_sources",
+    ":hdc_host_regression_tests",
+  ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+    "libusb:libusb",
+  ]
+}
+
+ohos_fuzztest("CommonRegressionFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/commonregression_fuzzer"
+  configs = [
+    ":hdc_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/commonregression_fuzzer/CommonRegression_fuzzer.cpp" ]
+  deps = [
+    ":hdc_common_regression_sources",
+    ":hdc_common_regression_tests",
+  ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_fuzztest("UartRegressionFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/uartregression_fuzzer"
+  configs = [
+    ":hdc_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_ENCRYPT_PRIVATE_KEY",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "private=public",
+  ]
+  if (hdc_feature_support_credential) {
+    defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags
+  sources = [ "fuzztest/uartregression_fuzzer/UartRegression_fuzzer.cpp" ]
+  deps = [
+    ":hdc_common_regression_sources",
+    ":hdc_uart_regression_tests",
+  ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "huks:libhukssdk",
+  ]
+}
+
+ohos_fuzztest("DaemonRegressionFuzzTest") {
+  use_exceptions = true
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/daemonregression_fuzzer"
+  configs = [
+    ":hdc_daemon_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_daemon_ut_suppress_warnings",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_HILOG",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_UART",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "OPENSSL_SUPPRESS_DEPRECATED",
+    "UNIT_TEST",
+    "private=public",
+  ]
+  if (js_jdwp_connect) {
+    defines += [ "JS_JDWP_CONNECT" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags + [
+             "-Wno-error=missing-field-initializers",
+             "-Wno-error=unused-function",
+           ]
+  sources = [ "fuzztest/daemonregression_fuzzer/DaemonRegression_fuzzer.cpp" ]
+  deps = [
+    ":hdc_daemon_regression_sources",
+    ":hdc_daemon_regression_tests",
+  ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "c_utils:utils",
+    "googletest:gmock",
+    "googletest:gtest",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "init:libbeget_proxy",
+    "libusb:libusb",
+  ]
+  if (product_name != "ohos-sdk" && support_jsapi) {
+    external_deps += [
+      "ipc:ipc_single",
+      "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
+    ]
+  }
+}
+
 ohos_fuzztest("DaemonFetchCommandFuzzTest") {
   module_out_path = FUZZ_OUTPUT_PATH
   fuzz_config_file = "${hdc_path}/test/fuzztest/daemonfetchcommand_fuzzer"
@@ -863,7 +1738,8 @@ ohos_fuzztest("DaemonFetchCommandFuzzTest") {
     "MEMORY_POOL_ENABLE",
     "OPENSSL_SUPPRESS_DEPRECATED",
   ]
-  sources = [ "fuzztest/daemonfetchcommand_fuzzer/DaemonFetchCommand_fuzzer.cpp" ]
+  sources =
+      [ "fuzztest/daemonfetchcommand_fuzzer/DaemonFetchCommand_fuzzer.cpp" ]
   deps = [ ":hdc_daemon" ]
   subsystem_name = "developtools"
   part_name = "hdc"
@@ -874,14 +1750,80 @@ ohos_fuzztest("DaemonFetchCommandFuzzTest") {
   ]
 }
 
+ohos_fuzztest("DaemonUsbFuzzTest") {
+  module_out_path = FUZZ_OUTPUT_PATH
+  fuzz_config_file = "${hdc_path}/test/fuzztest/daemonusb_fuzzer"
+  configs = [
+    ":hdc_daemon_common_config",
+    ":hdc_regression_test_config",
+    ":hdc_daemon_ut_suppress_warnings",
+    ":hdc_ut_code_flag",
+  ]
+  defines = [
+    "FUZZ_TEST",
+    "HARMONY_PROJECT",
+    "HDC_HILOG",
+    "HDC_STATISTIC_REPORT_ENABLE",
+    "HDC_SUPPORT_UART",
+    "HDC_SUPPORT_ENCRYPT_TCP",
+    "HDC_UNIT_TEST",
+    "MEMORY_POOL_ENABLE",
+    "OPENSSL_SUPPRESS_DEPRECATED",
+    "UNIT_TEST",
+    "private=public",
+  ]
+  if (js_jdwp_connect) {
+    defines += [ "JS_JDWP_CONNECT" ]
+  }
+  if (hdc_test_coverage && is_ohos) {
+    defines += [ "TEST_COVERAGE" ]
+    ldflags = [ "--coverage" ]
+  }
+  cflags = fuzz_cflags + [
+             "-Wno-error=missing-field-initializers",
+             "-Wno-error=unused-function",
+           ]
+  sources = [ "fuzztest/daemonusb_fuzzer/DaemonUsb_fuzzer.cpp" ]
+  deps = [ ":hdc_daemon_regression_sources" ]
+  subsystem_name = "developtools"
+  part_name = "hdc"
+  external_deps = common_external_deps
+  external_deps += [
+    "c_utils:utils",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "init:libbeget_proxy",
+    "libusb:libusb",
+  ]
+  if (product_name != "ohos-sdk" && support_jsapi) {
+    external_deps += [
+      "ipc:ipc_single",
+      "os_account:account_iam_innerkits",
+      "os_account:os_account_innerkits",
+    ]
+  }
+}
+
 group("hdc_fuzztest") {
   testonly = true
   deps = [
+    ":BaseFileFuzzTest",
+    ":BaseUtilsFuzzTest",
+    ":CommonDataFuzzTest",
+    ":CommonProtocolFuzzTest",
+    ":CommonRegressionFuzzTest",
     ":DaemonFetchCommandFuzzTest",
+    ":DaemonRegressionFuzzTest",
+    ":DaemonUsbFuzzTest",
     ":DecryptPayloadFuzzTest",
     ":ForwardCmdDispatchFuzzTest",
     ":ForwardReadStreamFuzzTest",
+    ":HostRegressionFuzzTest",
     ":JdwpReadStreamFuzzTest",
+    ":SerialStructFuzzTest",
+    ":SessionAdminFuzzTest",
+    ":TransferFileFuzzTest",
+    ":UartRegressionFuzzTest",
   ]
 }
 
@@ -915,8 +1857,8 @@ ohos_unittest("hdc_credential_unittest") {
   subsystem_name = "developtools"
   part_name = "hdc"
   sources = [
-    "${hdc_path}/src/common/base.cpp",
     "${hdc_path}/credential/credential_base.cpp",
+    "${hdc_path}/src/common/base.cpp",
     "unittest/credential/credential_base_test.cpp",
   ]
   include_dirs = [
@@ -931,9 +1873,9 @@ ohos_unittest("hdc_credential_unittest") {
   ]
 
   external_deps = [
-    "openssl:libcrypto_shared",
     "bounds_checking_function:libsec_shared",
     "libuv:uv",
+    "openssl:libcrypto_shared",
   ]
 }
 
@@ -944,16 +1886,16 @@ ohos_unittest("hdc_ext_unittest") {
   subsystem_name = "developtools"
   part_name = "hdc"
   sources = [
+    "${hdc_path}/src/common/auth.cpp",
     "${hdc_path}/src/common/base.cpp",
     "${hdc_path}/src/common/circle_buffer.cpp",
     "${hdc_path}/src/common/compress.cpp",
+    "${hdc_path}/src/common/credential_message.cpp",
     "${hdc_path}/src/common/decompress.cpp",
+    "${hdc_path}/src/common/entry.cpp",
     "${hdc_path}/src/common/header.cpp",
     "${hdc_path}/src/common/heartbeat.cpp",
     "${hdc_path}/src/common/server_cmd_log.cpp",
-    "${hdc_path}/src/common/auth.cpp",
-    "${hdc_path}/src/common/credential_message.cpp",
-    "${hdc_path}/src/common/entry.cpp",
     "unittest/ext/ext_test.cpp",
   ]
   include_dirs = [
@@ -969,8 +1911,8 @@ ohos_unittest("hdc_ext_unittest") {
   ]
 
   external_deps = [
-    "openssl:libcrypto_shared",
     "bounds_checking_function:libsec_shared",
     "libuv:uv",
+    "openssl:libcrypto_shared",
   ]
 }
