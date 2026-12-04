@@ -80,6 +80,13 @@ int AtVendorCmdRegister(void)
     /*
      * Shell-style alias example: "hidumper free" reuses the memory dump.
      * Vendors register their own bare commands the same way.
+     *
+     * Lock discipline: every registration entry point here
+     * (AtShellAliasRegister and AtCmdRegisterTable) requires the caller
+     * to hold the port critical section, same as AtCmdRegister(); the
+     * call site of this function (AtTaskInit's registration gate)
+     * already holds it. Do NOT take AtPortEnterCritical inside — it
+     * must not be nested (LOS_TaskLock has no nesting count).
      */
     (void)AtShellAliasRegister("free", "AT HIDUMPER=-dm");
     return AtCmdRegisterTable(g_vendorCmds, sizeof(g_vendorCmds) / sizeof(g_vendorCmds[0]));

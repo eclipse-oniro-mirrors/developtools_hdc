@@ -11,12 +11,19 @@ Covers: connectivity, all command syntax forms, the full command set,
 unknown/malformed input, whitespace tolerance, burst sequencing,
 oversized lines, binary garbage and invalid-port error handling.
 
+Expectations match the current implementation (README "响应格式约定"):
+builtin commands answer in their native formats (no "+NAME:" prefix);
+vendor commands keep the "+NAME: " prefix; HIDUMPER delegates to
+hidumper_lite (host build: the at_port_posix.c stub echoes the
+delegation) and the withdrawn "?" spelling answers usage + ERROR.
+
 Usage: python3 host_verify.py [path-to-at_core]
 Exit code 0 when every case passed, 1 otherwise.
 """
 
 import os
 import pty
+import re
 import select
 import signal
 import subprocess
@@ -96,17 +103,18 @@ def v01(com):
     return com.send_cmd("AT") == "OK"
 
 
-@case("V02", "execute form: AT VERSION -> data + OK")
+@case("V02", "execute form: AT VERSION -> version lines + OK")
 def v02(com):
     reply = com.send_cmd("AT VERSION")
-    return (reply.startswith("+VERSION: hdc_lite=1.1.0") and
-            "+VERSION: build=" in reply and reply.endswith("OK"))
+    return (reply.startswith("SDK Version: ") and
+            "hdc_lite Version: 1.1.0" in reply and
+            "Build Time: " in reply and reply.endswith("OK"))
 
 
-@case("V03", "query form: AT SETLOGPAUSE? -> paused=0 + OK")
+@case("V03", "query form: AT SETLOGPAUSE? -> log paused=0 + OK")
 def v03(com):
-    return com.send_cmd("AT SETLOGPAUSE?") == \
-        "+SETLOGPAUSE: paused=0 (usage: AT SETLOGPAUSE=1|0)\r\nOK"
+    reply = com.send_cmd("AT SETLOGPAUSE?")
+    return "log paused=0" in reply and reply.endswith("OK")
 
 
 @case("V04", "set form: AT SETLOGPAUSE=1 -> paused=1, then =0 restores")
@@ -115,17 +123,19 @@ def v04(com):
     state = com.send_cmd("AT SETLOGPAUSE?")
     off = com.send_cmd("AT SETLOGPAUSE=0")
     final = com.send_cmd("AT SETLOGPAUSE?")
-    return ("paused=1" in on and "paused=1" in state and
-            "paused=0" in off and "paused=0" in final)
+    return ("log paused=1" in on and "log paused=1" in state and
+            "log paused=0" in off and "log paused=0" in final)
 
 
 @case("V05", "command set: MEMINFO/CPUINFO/TASKALLOC/HELP all reply data + OK")
 def v05(com):
     checks = {
-        "AT MEMINFO": lambda r: r.startswith("+MEMINFO: total=") and r.endswith("OK"),
-        "AT CPUINFO": lambda r: r.startswith("+CPUINFO: usage=") and r.endswith("OK"),
-        "AT TASKALLOC": lambda r: "+TASKALLOC: id=0 name=" in r and r.endswith("OK"),
-        "AT HELP": lambda r: r.count("+HELP: AT ") == 12 and r.endswith("OK"),
+        "AT MEMINFO": lambda r: r.startswith("Unit: Byte") and r.endswith("OK"),
+        "AT CPUINFO": lambda r: r.startswith("Total CPU usage: ") and r.endswith("OK"),
+        "AT TASKALLOC": lambda r: ("TID  Status  Prio" in r and
+                                   "at_cmd" in r and r.endswith("OK")),
+        "AT HELP": lambda r: (r.startswith("usage:") and
+                              r.count("AT^") == 13 and r.endswith("OK")),
     }
     for cmd, check in checks.items():
         reply = com.send_cmd(cmd)
@@ -155,17 +165,17 @@ def v08(com):
 
 @case("V09", "whitespace tolerance: '  AT MEMINFO  ' trimmed and answered")
 def v09(com):
-    return com.send_cmd("  AT MEMINFO  ").startswith("+MEMINFO: total=")
+    return com.send_cmd("  AT MEMINFO  ").startswith("Unit: Byte")
 
 
 @case("V10", "sequential interaction: 5 commands one-by-one, replies in order")
 def v10(com):
     expected = [
         ("AT", lambda r: r == "OK"),
-        ("AT VERSION", lambda r: r.startswith("+VERSION:")),
-        ("AT CPUINFO", lambda r: r.startswith("+CPUINFO:")),
-        ("AT TASKALLOC", lambda r: r.startswith("+TASKALLOC:")),
-        ("AT MEMINFO", lambda r: r.startswith("+MEMINFO:")),
+        ("AT VERSION", lambda r: r.startswith("SDK Version: ")),
+        ("AT CPUINFO", lambda r: r.startswith("Total CPU usage: ")),
+        ("AT TASKALLOC", lambda r: r.startswith("TID  Status")),
+        ("AT MEMINFO", lambda r: r.startswith("Unit: Byte")),
     ]
     for cmd, check in expected:
         reply = com.send_cmd(cmd)
@@ -185,8 +195,8 @@ def v11(com):
 def v12(com):
     lower = com.send_cmd("at meminfo")
     plus = com.send_cmd("AT+MEMINFO")
-    return (lower.startswith("+MEMINFO: total=") and
-            plus.startswith("+MEMINFO: total="))
+    return (lower.startswith("Unit: Byte") and
+            plus.startswith("Unit: Byte"))
 
 
 @case("V13", "binary garbage: 0x00/0xFF bytes tolerated, channel alive")
@@ -205,17 +215,23 @@ def v14(com):
     return p.returncode == 1 and "init failed" in out
 
 
-@case("V15", "hidumper: '?', -dm, -dc, -dt all reply sections + OK")
+@case("V15", "hidumper: '='/-dm/-dc/-dt delegate, -df and '?' answer ERROR")
 def v15(com):
     checks = {
-        "AT HIDUMPER=": lambda r: ("+HIDUMPER: cpu usage" in r and
-                                   "+HIDUMPER: mem usage" in r and
-                                   "+HIDUMPER: task info" in r),
-        "AT HIDUMPER=-dm": lambda r: "+HIDUMPER: mem maxFree=" in r,
-        "AT HIDUMPER=-dc": lambda r: "+HIDUMPER: cpu id=0 usage=" in r,
-        "AT HIDUMPER=-dt": lambda r: "+HIDUMPER: task id=0 name=" in r,
-        "AT HIDUMPER=-dx": lambda r: r == \
-            "+HIDUMPER: usage=AT HIDUMPER[?|=-dc|-dm|-dt]\r\nERROR",
+        # Host build: OH_Hidumper_StartCmd is the at_port_posix.c stub that
+        # echoes the delegation; the device side prints hidumper_lite's
+        # native "***** xxx info *****" sections instead.
+        "AT HIDUMPER=": lambda r: ("StartCmd stub" in r and
+                                   "arg[0]=hidumper" in r and r.endswith("OK")),
+        "AT HIDUMPER=-dm": lambda r: "arg[1]=-dm" in r and r.endswith("OK"),
+        "AT HIDUMPER=-dc": lambda r: "arg[1]=-dc" in r and r.endswith("OK"),
+        "AT HIDUMPER=-dt": lambda r: "arg[1]=-dt" in r and r.endswith("OK"),
+        # -df is rejected locally (no fault-log source on this platform).
+        "AT HIDUMPER=-df": lambda r: r == \
+            "fault log dump: no data source on this platform\r\nERROR",
+        # The "?" spelling is withdrawn: usage hint + ERROR.
+        "AT HIDUMPER?": lambda r: r == \
+            "usage: AT+HIDUMPER= (dump all) or AT+HIDUMPER=-dc|-dm|-dt|-h\r\nERROR",
     }
     for cmd, check in checks.items():
         reply = com.send_cmd(cmd)
@@ -237,16 +253,16 @@ def v16(com):
             "+HELLO: called=" in hello_q and hello_q.endswith("OK"))
 
 
-@case("V17", "time: AT TIME reports uptime with formatted clock")
+@case("V17", "time: AT TIME reports calendar time YYYY-MM-DD HH:MM:SS")
 def v17(com):
     reply = com.send_cmd("AT TIME")
-    return (reply.startswith("+TIME: uptime=") and " ms (" in reply and
+    return (re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", reply) is not None and
             reply.endswith("OK"))
 
 
 @case("V18", "plus form: AT+VERSION equivalent to AT VERSION")
 def v18(com):
-    return com.send_cmd("AT+VERSION").startswith("+VERSION: hdc_lite=1.1.0")
+    return com.send_cmd("AT+VERSION").startswith("SDK Version: ")
 
 
 def main():

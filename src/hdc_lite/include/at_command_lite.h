@@ -131,13 +131,17 @@ const AtCmdEntry *AtCmdGetEntry(size_t index);
  * "AT NAME=PARAMS", plus the equivalent "AT+NAME[...]" spelling. The
  * response (including the trailing "OK"/"ERROR") goes out via the AT UART.
  *
- * @param line Received text line; modified in place (terminators inserted).
+ * @param line Received text line; modified in place (terminators
+ *             inserted, shell-alias rewrites truncated at size).
+ * @param size Capacity of the line buffer in bytes; the parser never
+ *             writes beyond it. AT_CFG_LINE_MAX (the receive buffer
+ *             size) is the recommended value.
  * @return AT_OK, AT_ERR_EMPTY (blank line), AT_ERR_SYNTAX,
  *         AT_ERR_NOT_FOUND or the handler's return value.
  * @note Called in the AT task context; blank lines produce no output,
  *       syntax errors and unknown commands answer "ERROR".
  */
-int AtCmdExecute(char *line);
+int AtCmdExecute(char *line, size_t size);
 
 /**
  * @brief Send one formatted response line, CRLF appended; lines longer
@@ -152,7 +156,7 @@ int AtRespPrintf(const char *fmt, ...);
 
 /**
  * @brief Send a piece of response text verbatim, no CRLF appended.
- * @text Null-terminated text, must not be NULL.
+ * @param text Null-terminated text, must not be NULL.
  * @return AT_OK when written; AT_ERROR on a port write failure.
  * @note Forwards to AtUartSend(); redirected to the sink when one is
  *       set via AtUartSetSink().
@@ -358,9 +362,10 @@ int AtTaskSpawn(AtTaskBody body);
 /**
  * @brief Enter a short critical section that blocks task scheduling.
  * @return No return value.
- * @note Used to serialize the command-table registration between the
- *       AT task and the board AT framework hook, which run in
- *       different tasks with no guaranteed order (AtCmdRegister()
+ * @note Used to serialize the command-table registration between this
+ *       task's startup and any other context calling the public
+ *       registration APIs (AtCmdRegister/AtCmdRegisterTable), which
+ *       run in different tasks with no guaranteed order (AtCmdRegister()
  *       writes a slot and bumps the count in two steps, an interleave
  *       would leave a NULL-name entry). Device side: LOS_TaskLock;
  *       host side: empty (single threaded). Must not be nested and
@@ -383,7 +388,7 @@ void AtPortExitCritical(void);
 uintptr_t AtPortTaskId(void);
 
 /**
- * @brief Register builtin commands (HELP..HIDUMPER).
+ * @brief Register builtin commands (HELP..HIDUMPER, RAMSTAT).
  * @return AT_OK when all succeed; otherwise the failing error code.
  * @note Internally registers the static table in at_cmd.c.
  */
@@ -419,9 +424,7 @@ int AtTaskInit(void);
 int AtTaskStartup(void);
 
 /*
- * Builtin command implementations: called both by this module's
- * dispatcher and reused by the board-level AT framework adapter
- * (e.g. vendor/hi3863/at_sdk_at_hi3863.c).
+ * Builtin command implementations: called by this module's dispatcher.
  * These functions emit payload lines only (format aligned with L1
  * hidumper_lite); OK/ERROR is the caller's job.
  */
@@ -514,8 +517,8 @@ int AtRamStatEnabled(void);
 /*
  * Dump output functions: payload lines only (format aligned with L1
  * hidumper_lite), no OK/ERROR appended — the caller decides the
- * ending. Reused by both the in-house dispatcher and the board-level
- * AT framework adapter.
+ * ending. Shared by the built-in single commands and HIDUMPER-style
+ * summaries.
  */
 /**
  * @brief Whole-machine CPU usage (one line).

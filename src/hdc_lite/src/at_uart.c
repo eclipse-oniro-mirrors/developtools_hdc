@@ -37,8 +37,8 @@ static AtUartConfig g_uartConfig = AT_CFG_UART_DEFAULT_CONFIG;
 /*
  * Response output redirection target: NULL means write to this port.
  * The sink is bound to the task that installed it (g_sinkOwner): only
- * output from that task is redirected, so a command running on the
- * board AT framework task never diverts responses of the self-built
+ * output from that task is redirected, so a command handler running in
+ * another task's context never diverts responses of the self-built
  * UART channel task (and vice versa). Written by AtUartSetSink(), read
  * by AtUartSend(); passing NULL clears the redirection.
   */
@@ -137,11 +137,11 @@ int AtUartSendData(const uint8_t *data, size_t len)
  *             restores direct UART output for everyone.
  * @return No return value.
  * @note Binds the sink to the calling task (AtPortTaskId()): a command
- *       bridged onto the board AT framework redirects only its own
+ *       handler executed from another task redirects only its own
  *       output, while the self-built UART channel keeps answering on
- *       its own port even while the bridge is active. Not thread safe
- *       against a concurrent SetSink from the same task; call
- *       serialized with the command execution as SdkRun() does.
+ *       its own port. Not thread safe against a concurrent SetSink
+ *       from the same task; call serialized with the command
+ *       execution.
  */
 void AtUartSetSink(AtUartSink sink)
 {

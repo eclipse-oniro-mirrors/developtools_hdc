@@ -80,51 +80,55 @@ def case_lower_case(s):
 
 
 def case_plus_form(s):
-    return s.send("AT+VERSION").startswith("+VERSION: hdc_lite=")
+    return s.send("AT+VERSION").startswith("SDK Version: ")
 
 
 def case_help(s):
     r = s.send("AT HELP")
-    return "+HELP: AT HELP" in r and r.endswith("OK")
+    return "usage:" in r and "AT^HELP" in r and "AT^RAMSTAT" in r and r.endswith("OK")
 
 
 def case_version(s):
     r = s.send("AT VERSION")
-    return "+VERSION: hdc_lite=" in r and "+VERSION: build=" in r and r.endswith("OK")
+    return "SDK Version: " in r and "Build Time: " in r and r.endswith("OK")
 
 
 def case_meminfo(s):
     r = s.send("AT MEMINFO")
-    return (field(r, r"\+MEMINFO: total=(\d+) used=(\d+) free=(\d+)") is not None
-            and r.endswith("OK"))
+    return (field(r, r"total=(\d+),used=(\d+),free=(\d+)") is not None
+            and "Unit: KB" in r and "Unit: MB" in r and r.endswith("OK"))
 
 
 def case_cpuinfo(s):
     r = s.send("AT CPUINFO")
-    return field(r, r"\+CPUINFO: usage=(\d+\.\d+)%") is not None and r.endswith("OK")
+    return (field(r, r"Total CPU usage: (\d+\.\d+)%") is not None
+            and "TID  TaskName          Usage" in r and r.endswith("OK"))
 
 
 def case_taskalloc(s):
     r = s.send("AT TASKALLOC")
-    return (field(r, r"\+TASKALLOC: count=(\d+)") is not None
-            and "+TASKALLOC: id=0" in r and r.endswith("OK"))
+    return ("TID  Status  Prio" in r and "at_cmd" in r and r.endswith("OK"))
 
 
 def case_time(s):
     r = s.send("AT TIME")
-    return field(r, r"\+TIME: uptime=(\d+) ms") is not None and r.endswith("OK")
+    # Calendar time preferred (no-RTC boards count up from 1970); the
+    # uptime line is the fallback format.
+    return ((re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", r) is not None
+             or "uptime=" in r) and r.endswith("OK"))
 
 
 def case_logpause_cycle(s):
-    if "paused=1" not in s.send("AT SETLOGPAUSE=1"):
+    if "log paused=1" not in s.send("AT SETLOGPAUSE=1"):
         return False
-    if "paused=1" not in s.send("AT SETLOGPAUSE?"):
+    if "log paused=1" not in s.send("AT SETLOGPAUSE?"):
         return False
-    return "paused=0" in s.send("AT SETLOGPAUSE=0")
+    return "log paused=0" in s.send("AT SETLOGPAUSE=0")
 
 
 def case_logpause_invalid(s):
-    return s.send("AT SETLOGPAUSE=2") == "ERROR"
+    r = s.send("AT SETLOGPAUSE=2")
+    return "usage:" in r and r.endswith("ERROR")
 
 
 def case_devinfo(s):
@@ -143,8 +147,16 @@ def case_hello(s):
 
 def case_hidumper_all(s):
     r = s.send("AT HIDUMPER=")
-    return ("+HIDUMPER: cpu usage" in r and "+HIDUMPER: mem usage" in r
-            and "+HIDUMPER: task info" in r and r.endswith("OK"))
+    if not ("***** cpu info *****" in r and "***** mem info *****" in r
+            and "***** task info *****" in r and r.endswith("OK")):
+        return False
+    # Withdrawn "?" spelling answers the usage hint + ERROR; an unknown
+    # option is answered by hidumper_lite's Usage + ERROR.
+    q = s.send("AT HIDUMPER?")
+    if not ("usage: AT+HIDUMPER=" in q and q.endswith("ERROR")):
+        return False
+    x = s.send("AT HIDUMPER=-dx")
+    return "Usage:" in x and x.endswith("ERROR")
 
 
 def case_unknown(s):
@@ -160,7 +172,7 @@ def case_oversize(s):
 
 
 def case_consistency(s):
-    """Single commands vs HIDUMPER details must report the same values."""
+    """Single commands vs HIDUMPER details share the same kernel sources."""
     r_cpu = s.send("AT CPUINFO")
     r_mem = s.send("AT MEMINFO")
     r_task = s.send("AT TASKALLOC")
@@ -168,12 +180,14 @@ def case_consistency(s):
     r_dm = s.send("AT HIDUMPER=-dm")
     r_dt = s.send("AT HIDUMPER=-dt")
     checks = [
-        (field(r_cpu, r"usage=([\d.]+)%") == field(r_dc, r"id=0 usage=([\d.]+)%"),
-         "CPUINFO == -dc id=0"),
-        (field(r_mem, r"\+MEMINFO: (total=\d+ used=\d+ free=\d+)")
-         == field(r_dm, r"mem (total=\d+ used=\d+ free=\d+)"), "MEMINFO == -dm"),
-        (field(r_task, r"count=(\d+)") == field(r_dt, r"task count=(\d+)"),
-         "TASKALLOC count == -dt count"),
+        # MEMINFO total == -dm "pool size" (same LOS pool size counter).
+        (field(r_mem, r"total=(\d+)")
+         == field(r_dm, r"pool size\s+(\d+)"), "MEMINFO total == -dm pool size"),
+        # The AT task shows up in both our task table and hidumper's.
+        ("at_cmd" in r_task and "at_cmd" in r_dt, "task table contains at_cmd"),
+        # CPU summary present on both sides (formats differ by design).
+        (field(r_cpu, r"Total CPU usage: (\d+\.\d+)%") is not None
+         and "system cpu usage since boot" in r_dc, "CPU summary on both sides"),
     ]
     failed = [name for ok, name in checks if not ok]
     if failed:

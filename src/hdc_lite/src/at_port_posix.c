@@ -146,9 +146,12 @@ int AtUartPortInit(const AtUartConfig *config)
         (void)close(fd);
         return AT_ERROR;
     }
-    (void)cfmakeraw(&tio);
-    (void)cfsetispeed(&tio, AtPortixBaudToSpeed(config->baudRate));
-    (void)cfsetospeed(&tio, AtPortixBaudToSpeed(config->baudRate));
+    (void)cfmakeraw(&tio); /* returns void, nothing to check */
+    speed_t speed = AtPortixBaudToSpeed(config->baudRate);
+    if (cfsetispeed(&tio, speed) != 0 || cfsetospeed(&tio, speed) != 0) {
+        (void)close(fd);
+        return AT_ERROR;
+    }
     tio.c_cflag &= ~(tcflag_t)(CSIZE | CSTOPB | PARENB | PARODD);
     switch (config->dataBits) {
         case 5:
@@ -622,14 +625,21 @@ uintptr_t AtPortTaskId(void)
  * Host stub of the hidumper_lite shell entry: the real implementation
  * lives in the hidumper_mini component (device builds only). The host
  * test binary has no such component, so this stub keeps the delegation
- * in AtCmdHidumper linkage-resolvable and echoes the delegation.
+ * in AtCmdHidumper linkage-resolvable and echoes the delegation over
+ * the AT channel (AtRespText), matching the device where hidumper_lite
+ * printf()s to the console that IS the AT port.
  */
 int OH_Hidumper_StartCmd(int argc, const char *args[], char **out)
 {
     (void)out;
-    (void)printf("[hdc_lite] hidumper_lite StartCmd stub, argc=%d\n", argc);
+    char line[AT_CFG_TEXT_MAX];
+    (void)snprintf(line, sizeof(line),
+        "[hdc_lite] hidumper_lite StartCmd stub, argc=%d\n", argc);
+    (void)AtRespText(line);
     for (int i = 0; i < argc; i++) {
-        (void)printf("  arg[%d]=%s\n", i, (args[i] != NULL) ? args[i] : "(null)");
+        (void)snprintf(line, sizeof(line), "  arg[%d]=%s\n", i,
+            (args[i] != NULL) ? args[i] : "(null)");
+        (void)AtRespText(line);
     }
     return 0;
 }

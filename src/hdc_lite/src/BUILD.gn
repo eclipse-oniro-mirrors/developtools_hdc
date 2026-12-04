@@ -57,8 +57,9 @@ if (hdc_lite_feature_transport == "uart") {
 }
 assert(hdc_lite_transport_id != 0,
        "invalid hdc_lite_feature_transport, only \"uart\" is supported")
-assert(hdc_lite_transport_id != 2,
-       "hdc_lite_feature_transport=\"tcp\" is reserved, use \"uart\" until implemented")
+assert(
+    hdc_lite_transport_id != 2,
+    "hdc_lite_feature_transport=\"tcp\" is reserved, use \"uart\" until implemented")
 
 config("hdc_lite_at_config") {
   include_dirs = [ "//developtools/hdc/src/hdc_lite/include" ]
@@ -92,20 +93,20 @@ if (hdc_lite_feature_at) {
   # Platform-independent layer: parser, registry/dispatcher, command
   # implementation and UART channel, plus vendor extension commands.
   _at_sources = [
-    "at_parse.c",
-    "at_dispatch.c",
-    "at_cmd.c",
-    "at_uart.c",
-    "at_log.c",
     "//developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c",
+    "at_cmd.c",
+    "at_dispatch.c",
+    "at_log.c",
+    "at_parse.c",
+    "at_uart.c",
   ]
   if (ohos_kernel_type == "liteos_m") {
     assert(hdc_lite_vendor == "hi3863",
            "hdc_lite_vendor currently supports \"hi3863\" only, " +
-           "port the UART/debug adaptation under vendor/ first")
+               "port the UART/debug adaptation under vendor/ first")
     _at_sources += [
-      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_port_hi3863.c",
       "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_debug_hi3863.c",
+      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_port_hi3863.c",
     ]
   } else {
     _at_sources += [ "at_port_posix.c" ]
@@ -127,9 +128,9 @@ if (ohos_kernel_type == "liteos_m") {
       "//base/hiviewdfx/hidumper_lite/mini/interfaces/native/kits",
     ]
     deps = [
-      "//base/iothardware/peripheral:iothardware",
       "//base/hiviewdfx/hidumper_lite/mini:hidumper_mini",
       "//base/hiviewdfx/hilog_lite/frameworks/mini:hilog_lite",
+      "//base/iothardware/peripheral:iothardware",
     ]
     cflags = [ "-Wall" ]
   }
@@ -142,14 +143,22 @@ if (ohos_kernel_type == "liteos_m") {
     ldflags = [ "-lpthread" ]
   }
 } else {
-  # Feature off on the host side: no executable is produced; mark the
-  # variable as used explicitly to pass GN checks.
+  # Feature off on a non-liteos_m build (the typical state when a
+  # standard-system product loads this file): keep the ":at_core" label
+  # resolvable so lite_component("hdc_lite") below never references a
+  # missing target even when the bundle.json gating is not honored.
+  # The empty group mirrors the at_stub.c "always produced" strategy of
+  # the liteos_m branch: the label exists in every state.
+  group("at_core") {
+  }
   not_needed([ "_at_sources" ])
 }
 
 lite_component("hdc_lite") {
-  # at_core is always produced: feature on = full implementation, off =
-  # an at_stub.c empty placeholder archive. Product link lists reference
+  # ":at_core" is always resolvable: liteos_m = static library (feature
+  # on: full implementation, off: at_stub.c empty placeholder archive),
+  # other kernels = host executable when the feature is on, an empty
+  # group otherwise. The liteos_m product link lists reference
   # libat_core.a unconditionally, and the archive exists in both states,
   # so hdc_lite_feature_at (product config.json features or a GN argument)
   # is the single switch to enable/disable the AT feature, with no other

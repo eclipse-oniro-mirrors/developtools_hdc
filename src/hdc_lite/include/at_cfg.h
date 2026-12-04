@@ -91,7 +91,7 @@ extern "C" {
 
 /**
  * Transport ids (selected at compile time, mapped from the GN argument
- * developtools_hdc_lite_feature_transport, see src/BUILD.gn).
+ * hdc_lite_feature_transport, see src/BUILD.gn).
  * The value goes into the AT_CFG_TRANSPORT macro; code separates channel
  * implementations with #if.
  */

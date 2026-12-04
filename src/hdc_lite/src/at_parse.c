@@ -104,30 +104,49 @@ static const char *AtShellAliasFind(const char *arg)
 
 int AtShellAliasRegister(const char *arg, const char *atLine)
 {
-    if (arg == NULL || atLine == NULL || arg[0] == '\0') {
+    /*
+     * Lock discipline: same as AtCmdRegister() — the caller must hold
+     * the port critical section (AtPortEnterCritical/ExitCritical).
+     * This function takes no lock itself: AtVendorCmdRegister() (the
+     * recommended entry) runs inside AtTaskInit's section, and nesting
+     * AtPortEnterCritical is forbidden by the port contract (the
+     * device-side LOS_TaskLock has no nesting count, an inner unlock
+     * would release the outer section early and reopen the
+     * registration race).
+     */
+    if (arg == NULL || atLine == NULL || arg[0] == '\0' || atLine[0] == '\0') {
         return AT_ERROR;
     }
     if (strlen(arg) >= AT_CFG_CMD_NAME_MAX) {
         return AT_ERROR;
     }
-    AtPortEnterCritical();
+    if (strlen(atLine) >= AT_CFG_LINE_MAX) {
+        /* The rewrite target is a caller line buffer; keep the AT line
+         * within the documented minimum capacity so a fit is guaranteed
+         * (snprintf additionally truncates at the caller's real size). */
+        return AT_ERROR;
+    }
     if (AtShellAliasFind(arg) != NULL) {
-        AtPortExitCritical();
         return AT_ERROR;
     }
     if (g_shellAliasCount >= AT_CFG_SHELL_ALIAS_MAX) {
-        AtPortExitCritical();
         return AT_ERR_FULL;
     }
     g_shellAliases[g_shellAliasCount].arg = arg;
     g_shellAliases[g_shellAliasCount].atLine = atLine;
     g_shellAliasCount++;
-    AtPortExitCritical();
     return AT_OK;
 }
 
 void AtParseInit(void)
 {
+    /*
+     * Registers the builtin hidumper aliases through
+     * AtShellAliasRegister(); the caller (AtTaskInit) must hold the
+     * port critical section, matching the command-table registration
+     * gate next to it. Duplicate args are rejected, so the call is
+     * idempotent.
+     */
     for (size_t i = 0; i < sizeof(g_hidumperAliases) / sizeof(g_hidumperAliases[0]); i++) {
         (void)AtShellAliasRegister(g_hidumperAliases[i].arg, g_hidumperAliases[i].atLine);
     }
@@ -137,7 +156,7 @@ void AtParseInit(void)
  * Rewrite a bare "hidumper [option]" line (case-insensitive name) into
  * the registered AT form in place. Returns 1 when the line was rewritten.
  */
-static int AtParseHidumperAlias(char *line)
+static int AtParseHidumperAlias(char *line, size_t size)
 {
     static const char name[] = "hidumper";
     char *p = AtTrimHead(line);
@@ -180,7 +199,7 @@ static int AtParseHidumperAlias(char *line)
         }
         memcpy(glued, p, gluedLen);
         glued[gluedLen] = '\0';
-        (void)snprintf(line, AT_CFG_LINE_MAX, "AT HIDUMPER=%s", glued);
+        (void)snprintf(line, size, "AT HIDUMPER=%s", glued);
         return 1;
     }
     rest = AtTrimHead(rest);
@@ -214,7 +233,7 @@ static int AtParseHidumperAlias(char *line)
             }
             memcpy(unknown, opt, optLen);
             unknown[optLen] = '\0';
-            (void)snprintf(line, AT_CFG_LINE_MAX, "AT HIDUMPER=%s", unknown);
+            (void)snprintf(line, size, "AT HIDUMPER=%s", unknown);
             return 1;
         }
     }
@@ -223,22 +242,25 @@ static int AtParseHidumperAlias(char *line)
      * rewrites to its registered AT line. The buffer is
      * AT_CFG_LINE_MAX so this always fits.
      */
-    (void)snprintf(line, AT_CFG_LINE_MAX, "%s",
+    (void)snprintf(line, size, "%s",
                    (atLine != NULL) ? atLine : "AT HIDUMPER=");
     return 1;
 }
 
-int AtParseLine(char *line, AtParseResult *out)
+int AtParseLine(char *line, size_t size, AtParseResult *out)
 {
-    if (line == NULL || out == NULL) {
+    if (line == NULL || out == NULL || size == 0) {
         return AT_ERROR;
     }
 
     /*
      * Shell-style "hidumper [option]" lines are rewritten into the
      * equivalent AT form first; anything else keeps the AT grammar.
+     * The rewrite uses the caller-provided capacity (size), never the
+     * compile-time AT_CFG_LINE_MAX, so a smaller caller buffer cannot
+     * be overrun.
      */
-    (void)AtParseHidumperAlias(line);
+    (void)AtParseHidumperAlias(line, size);
 
     char *p = AtTrimHead(line);
     AtTrimTail(p);

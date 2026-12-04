@@ -30,6 +30,7 @@
  *   AT^TIME          date and time (YYYY-MM-DD HH:MM:SS)
  *   AT^REBOOT        reboot the device
  *   AT+HIDUMPER[=-dc|-dm|-dt]    whole-machine dump (cpu/mem/task)
+ *   AT^RAMSTAT       per-command RAM delta line (=1|0, ? query)
  *
  * The SDK AT parser accepts both "AT^NAME" and "AT+NAME" spellings.
  *
@@ -89,9 +90,8 @@ static int g_rebootPending = 0;
 #define AT_CMD_NAME_HIDUMPER "HIDUMPER"
 
 /*
- * Builtin command table: all nine implementations are exported from
- * at_command_lite.h and reused directly by the board-level AT
- * framework adapter (vendor/hi3863/at_sdk_at_hi3863.c).
+ * Builtin command table: all ten implementations are exported from
+ * at_command_lite.h and dispatched by this module's own AT channel.
  * Each entry is: command name (without the "AT^"/"AT+" prefix),
  * handler function, one-line description for AT^HELP.
  * Read-only constant, registered as a whole by AtCmdRegisterBuiltins().
@@ -391,7 +391,7 @@ int AtCmdHelp(const AtCmdCtx *ctx)
          * expand them here so HELP covers the requirement list.
           */
         if (strcmp(entry->name, AT_CMD_NAME_HIDUMPER) == 0) {
-            (void)AtRespPrintf("AT+HIDUMPER=      dump all: sys info, cpu, mem, task");
+            (void)AtRespPrintf("AT+HIDUMPER=      dump all: cpu, mem, task");
             (void)AtRespPrintf("AT+HIDUMPER=-dc   whole-machine CPU usage");
             (void)AtRespPrintf("AT+HIDUMPER=-dm   whole-machine memory usage");
             (void)AtRespPrintf("AT+HIDUMPER=-dt   all task information");
@@ -758,7 +758,7 @@ int AtCmdRamStat(const AtCmdCtx *ctx)
  *        command table.
  * @return AT_OK when all succeed; otherwise the failing error code
  *         from AtCmdRegisterTable() (e.g. AT_ERR_FULL).
- * @note The array length comes from sizeof (currently 9); registration
+ * @note The array length comes from sizeof (currently 10); registration
  *       must finish before commands are received.
  */
 int AtCmdRegisterBuiltins(void)
@@ -778,21 +778,28 @@ int AtCmdRegisterBuiltins(void)
 int AtTaskInit(void)
 {
     AtLogInit();
-    /* Shell-style bare-command aliases (hidumper set + vendor ones). */
-    AtParseInit();
     /*
-     * Registration gate: the startup order between the board-level SDK
-     * AT hook (at_custom_cmd_register in at_sdk_at_hi3863.c) and this
-     * task is not guaranteed. AtCmdRegister() fills a slot and bumps
-     * the count in two steps, so the empty-check alone cannot stop the
-     * two tasks from interleaving (a tick interrupt may switch tasks
-     * between the check and the last registration on liteos_m). Both
-     * sides therefore check and register inside the same critical
-     * section, which blocks scheduling: whoever arrives first
-     * registers, the other observes a non-empty table and skips. The
-     * section contains no blocking call.
+     * Registration gate: AtCmdRegister() fills a slot and bumps the
+     * count in two steps, so registration from another context (e.g. a
+     * board hook calling the public AtCmdRegister/AtCmdRegisterTable
+     * before or during this task's startup) could interleave with the
+     * loop below: a tick interrupt may switch tasks between the check
+     * and the last registration on liteos_m. Both sides therefore
+     * check and register inside the same critical section (see the
+     * AtPortEnterCritical contract), which blocks scheduling: whoever
+     * arrives first registers, the other observes a non-empty table
+     * and skips. The section contains no blocking call.
+     *
+     * AtParseInit() (builtin shell aliases) runs inside the same
+     * section: AtShellAliasRegister() follows the AtCmdRegister()
+     * caller-held-lock discipline and must not take its own lock
+     * (AtPortEnterCritical is not nestable, an inner unlock would
+     * release this section early). Duplicate args are rejected, so
+     * the call is idempotent when vendor aliases were registered
+     * first.
       */
     AtPortEnterCritical();
+    AtParseInit();
     if (AtCmdCount() == 0) {
         if (AtCmdRegisterBuiltins() != AT_OK) {
             AtPortExitCritical();
@@ -849,7 +856,16 @@ static void AtTaskMain(void *arg)
     AtLogSetLevel(AT_CFG_LOG_LEVEL);
     if (AtTaskInit() != AT_OK) {
         AT_LOG_ERROR("hdc_lite: init failed, AT unavailable");
+#if defined(AT_CFG_TARGET_LITEOS_M)
         return;
+#else
+        /*
+         * Host build: end the process with a failure status so test
+         * scripts (host_verify.py V14) observe the init failure; the
+         * device side only ends this task, the system keeps running.
+         */
+        exit(1);
+#endif
     }
     AT_LOG_INFO("hdc_lite: AT task running");
     for (;;) {
@@ -867,7 +883,7 @@ static void AtTaskMain(void *arg)
             break;
         }
         AT_LOG_DEBUG("recv: %s", line);
-        (void)AtCmdExecute(line);
+        (void)AtCmdExecute(line, sizeof(line));
         if (g_rebootPending) {
             /*
              * Wait for the "OK" marker to leave the UART before

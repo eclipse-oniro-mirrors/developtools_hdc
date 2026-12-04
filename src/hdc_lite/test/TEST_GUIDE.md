@@ -8,9 +8,9 @@
 
 | 项 | 要求 |
 |---|---|
-| 硬件 | nearlink_dk_3863 开发板 ×1、USB 转 TTL 串口线（接板卡 **UART_BUS_2** 的 TX/RX/GND） |
+| 硬件 | nearlink_dk_3863 开发板 ×1、USB 转 TTL 串口线（接板卡 **UART_BUS_0** 的 TX/RX/GND，即 USB 调试口） |
 | 串口参数 | 115200-8-N-1（或与 `at_cfg.h`/GN 开关实际配置一致），无流控 |
-| 串口约定 | ws63：UART0=SDK AT 通道、UART1=日志输出，**AT 测试口为 UART_BUS_2**（勿接错） |
+| 串口约定 | ws63：**AT 测试口为 UART_BUS_0**（本模块独占，SDK 原生 AT 引擎经 enable_product_config_patch 补丁关闭），UART1=日志输出（勿接错） |
 | 固件 | 含 hdc_lite 的 ws63-liteos-app 镜像（`hdc_lite_feature_at = true` 编译） |
 | PC 软件 | 任意串口工具（串口助手 / minicom / SecureCRT）；自动化用 Python3 + pyserial |
 | 日志观察 | 可选：另接 UART1（921600）观察 hilog 输出，用于 SETLOGPAUSE 人工核验 |
@@ -28,7 +28,7 @@
    grep -c libat_core device/soc/hisilicon/ws63v100/sdk/output/ws63/acore/ws63-liteos-app/ws63-liteos-app.map
    ```
    烧录文件：`device/soc/hisilicon/ws63v100/sdk/output/ws63/fwpkg/ws63-liteos-app/ws63-liteos-app_all.fwpkg`
-3. **烧录**后连接串口线到 UART_BUS_2，打开串口工具（115200-8-N-1）。
+3. **烧录**后连接串口线到 UART_BUS_0（板卡 USB 调试口），打开串口工具（115200-8-N-1）。
 4. **链路握手**：上电后发送 `AT` + 回车，收到 `OK` 即链路就绪，进入第 4/5 节测试。
    - 无响应：见第 7 节排查表。
 
@@ -79,7 +79,7 @@ python3 developtools/hdc/src/hdc_lite/test/device_test.py -p /dev/ttyUSB0 -b 115
 
 1. **SETLOGPAUSE 日志静默**（需能看到设备日志：UART1 或带日志的串口）：
    - `AT SETLOGPAUSE=1` 后，业务日志应立即静默；`AT SETLOGPAUSE=0` 后恢复；
-   - 期间 AT 通道（UART_BUS_2）响应始终正常。
+   - 期间 AT 通道（UART_BUS_0）响应始终正常。
 2. **HIDUMPER 明细研判**：
    - `-dm`：`maxFree` 远小于 `free` 提示内存碎片化；`waterline` 为 0 属正常（内核未开 `LOSCFG_MEM_TASK_STAT`）；
    - `-dt`：某任务 `stack=当前/栈大小` 接近栈大小，或出现 `ovf` 标记 → 该任务栈不足，需调整；
@@ -93,6 +93,7 @@ python3 developtools/hdc/src/hdc_lite/test/device_test.py -p /dev/ttyUSB0 -b 115
 ```bash
 gcc -std=c99 -Wall -Wextra -pedantic \
     -I developtools/hdc/src/hdc_lite/include \
+    -I base/hiviewdfx/hidumper_lite/mini/interfaces/native/kits \
     -o /tmp/at_core \
     developtools/hdc/src/hdc_lite/src/at_parse.c \
     developtools/hdc/src/hdc_lite/src/at_dispatch.c \
@@ -113,7 +114,7 @@ python3 developtools/hdc/src/hdc_lite/test/host_pty_test.py /tmp/at_core  # 冒�
 
 | 现象 | 可能原因与处置 |
 |---|---|
-| `AT` 无任何响应 | ① 接错串口（接到了 UART1 日志口，表现为持续日志/乱码）→ 换 UART_BUS_2；② 波特率不符 → 核对 at_cfg.h/GN 配置；③ 固件未含组件 → 按 2.2 检查 libat_core.a 与 map |
+| `AT` 无任何响应 | ① 接错串口（接到了 UART1 日志口，表现为持续日志/乱码）→ 换回 UART_BUS_0（USB 调试口）；② 波特率不符 → 核对 at_cfg.h/GN 配置；③ 固件未含组件 → 按 2.2 检查 libat_core.a 与 map |
 | 全部是乱码 | 波特率/数据位/校验位不匹配 → 按实际 UART 参数配置核对 |
 | `AT` 回 `ERROR` 而非 `OK` | 不应出现（无参 AT 恒为 OK）；若出现说明帧错位（上一次回复未读完）→ 清缓冲重发 |
 | 偶发半帧/截断 | 逐条交互未被遵守（突发连发）→ 发一条等 `OK`/`ERROR` 再发下一条 |
@@ -127,7 +128,7 @@ python3 developtools/hdc/src/hdc_lite/test/host_pty_test.py /tmp/at_core  # 冒�
 ```text
 日期：
 固件：fwpkg 构建时间（AT VERSION 的 build 字段）：
-串口：UART_BUS_2 @ 115200-8-N-1
+串口：UART_BUS_0 @ 115200-8-N-1
 自动化结果：device_test.py passed __/20（失败项：）
 人工核验：SETLOGPAUSE 静默 [通过/不通过]；-dt ovf 检查 [无/有(任务:)];
           REBOOT 后 TIME 归零 [是/否]；一致性抽查 [通过/不通过]

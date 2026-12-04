@@ -8,7 +8,8 @@
 支持 Feature 化编译，**默认关闭**。
 
 与本目录上一层的标准 hdc（`developtools/hdc` 组件，仅标准系统）相互独立：
-mini 产品只编译 `hdc_lite` 组件，标准系统产品只编译 `hdc` 组件，互不影响。
+mini 产品经 `hdc` 组件的 `hdc_lite` 子目标编译本模块，标准系统产品编译
+`hdc` 组件的标准目标，互不影响。
 
 ## 设计分层
 
@@ -29,13 +30,13 @@ mini 产品只编译 `hdc_lite` 组件，标准系统产品只编译 `hdc` 组�
 ```
 
 设备侧启动流程：`SYS_RUN(AtTaskEntry)` → 注册内置/厂商命令 → UART 初始化
-（UART_BUS_2，115200-8-N-1）→ `osThreadNew(at_cmd)` 任务轮询串口 → 解析分发 → 回写响应。
+（UART_BUS_0，115200-8-N-1，经 `enable_product_config_patch` 补丁关闭 SDK 原生
+AT 引擎后由本模块独占）→ `osThreadNew(at_cmd)` 任务轮询串口 → 解析分发 → 回写响应。
 
 ## 目录结构
 
 ```
 developtools/hdc/src/hdc_lite/
-├── bundle.json                 # 组件描述（组件 hdc_lite，feature: developtools_hdc_lite_feature_at）
 ├── include/                    # 对外接口与配置
 │   ├── at_command_lite.h       # 模块公共 API：命令注册/分发、响应输出、厂商扩展接口、端口适配契约
 │   ├── at_log.h                # 日志接口：复用 hdc 日志约定（级别宏/运行期门控）
@@ -43,24 +44,24 @@ developtools/hdc/src/hdc_lite/
 │   ├── at_uart.h               # 串口通道接口 + AtUartConfig 参数结构 + 端口适配契约
 │   └── at_cfg.h                # 编译期配置：缓冲区/任务参数/UART 参数默认值/日志开关
 ├── src/                        # 核心实现（平台无关）与构建配置
-│   ├── BUILD.gn                # Feature 化编译入口（developtools_hdc_lite_feature_at，默认关闭）
+│   ├── BUILD.gn                # Feature 化编译入口（hdc_lite_feature_at，默认关闭）
 │   ├── at_parse.c              # AtCmd Parse：大小写不敏感，支持 "AT NAME"/"AT+NAME"、?/=、空白容错
 │   ├── at_dispatch.c           # AtCmd Register and Dispatch：命令表（上限 32）、大小写不敏感匹配
 │   ├── at_cmd.c                # 内置命令 + AtTaskEntry/AtTaskStartup/接收主循环
-│   ├── at_log.c                # 日志实现：级别门控 + hilog_lite 模块注册 / 主机打印
+│   ├── at_log.c                # 日志实现：级别门控 + 控制台直出（设备 printf 到调试串口 / 主机 stdout）
 │   ├── at_uart.c               # AtCmd Recv：行组装（超长丢弃）、原始发送
 │   └── at_port_posix.c         # 主机端口：termios 串口 + 模拟调测数据 + main()
 ├── vendor/
-│   ├── at_vendor_cmd.c         # 厂商自定义命令（扩展示例：AT PING / AT DEVINFO）
+│   ├── at_vendor_cmd.c         # 厂商自定义命令（扩展示例：AT HELLO / AT PING / AT DEVINFO）
 │   └── hi3863/                 # Hi3863（ws63v100）适配
-│       ├── at_port_hi3863.c    # UART 适配（IoT HAL：IoTUartInit/Read/Write）+ 任务创建
+│       ├── at_port_hi3863.c    # UART 适配（IoT HAL 初始化 + RX 中断 512B 环形缓冲）+ 任务创建
 │       └── at_debug_hi3863.c   # 调测数据适配（LOS_MemPoolSizeGet/LOS_MemTotalUsedGet/
 │                               #   LOS_MemInfoGet/LOS_TaskInfoGet/LOS_AllCpuUsage/
 │                               #   LOS_TickCountGet/reboot_system/HiLogSetLogLevel）
 └── test/                       # 测试与验证
     ├── TEST_GUIDE.md           # 上板测试流程（环境/前置/自动化/人工核验/排查表）
-    ├── device_test.py          # 上板自动化（pyserial 20 项用例，PASS/FAIL 汇总）
-    ├── host_verify.py          # 主机回归（pty 模拟 COM 口，18 项，无需硬件）
+    ├── device_test.py          # 上板自动化（pyserial 用例，PASS/FAIL 汇总）
+    ├── host_verify.py          # 主机回归（pty 模拟 COM 口，无需硬件）
     ├── host_pty_test.py        # 主机冒烟测试
     └── VERIFICATION_REPORT.md  # 验证记录
 ```
@@ -81,12 +82,16 @@ developtools/hdc/src/hdc_lite/
 书写规则：
 
 - 行尾必须跟换行符（`\r\n` 或 `\n`），否则等待超时后才按残行处理；
-- 命令名前后及 `?`/`=` 周围的空白会被容错（`"  AT MEMINFO  "`、`"AT HIDUMPER ?"` 均可）；
+- 命令名前后及 `?`/`=` 周围的空白会被容错（`"  AT MEMINFO  "`、`"AT MEMINFO ?"` 均可）；
+- **例外**：`AT HIDUMPER` 的 `?` 查询拼写已废除，整机汇总一律用 `AT HIDUMPER=`
+  （`=` 后留空），发 `AT HIDUMPER?` 会得到用法提示 + `ERROR`；
 - 空行不回复；超长行（≥256 字节）整行丢弃并回 `ERROR`，通道不受影响。
 
 ### 响应格式约定
 
-- 数据行以 `+<命令名>: ` 为前缀，每行以 `\r\n` 结尾；
+- 响应数据行为实现的原生格式（厂商命令带 `+<命令名>: ` 前缀；内置命令为直读
+  LiteOS 内核 / hidumper_lite 的原生风格，如 `Unit: Byte`、`total=...,used=...,free=...`、
+  `usage:` 列表、`***** cpu info *****` 分段标题），每行以 `\r\n` 结尾；
 - 最后一行固定为 `OK`（成功）或 `ERROR`（失败），作为一帧响应的结束标志；
 - 返回 `ERROR` 的场景：命令未注册（如 `AT XXX`）、语法错误（如 `HELLO`、`AT NAME 多余参数`）、
   参数非法（如 `AT SETLOGPAUSE=2`）、命令不支持（如内核未开启 CPU 统计时 `AT CPUINFO`）；
@@ -103,186 +108,263 @@ developtools/hdc/src/hdc_lite/
 | 命令 | 功能 | 数据来源（设备侧） |
 |---|---|---|
 | `AT HELP` | 展示所有已注册 AT 命令名称与用途 | 命令注册表 |
-| `AT VERSION` | 设备软件版本号（模块版本/平台/编译时间） | `HW_LITEOS_KERNEL_VERSION_STRING` |
-| `AT MEMINFO` | 当前系统总体 RAM（total/used/free） | `LOS_MemPoolSizeGet` / `LOS_MemTotalUsedGet` |
-| `AT CPUINFO` | 系统 CPU 占用率 | `LOS_AllCpuUsage`（index 0） |
-| `AT TASKALLOC` | 任务列表与栈使用（id/名称/优先级/栈） | `LOS_TaskInfoGet` |
-| `AT SETLOGPAUSE=1\|0`（或 `?`） | 暂停/恢复日志打印 | `HiLogSetLogLevel`（HILOG_LV_MAX 屏蔽全部输出） |
-| `AT TIME` | 系统运行时长 | `LOS_TickCountGet` / `g_tickPerSecond` |
+| `AT VERSION` | 设备软件版本号（平台/模块版本/编译时间） | `AtDebugGetPlatformInfo`（SDK 版本串） |
+| `AT MEMINFO` | 当前系统总体 RAM（Byte/KB/MB 三段） | `LOS_MemPoolSizeGet` / `LOS_MemInfoGet` |
+| `AT CPUINFO` | 整机 CPU 占用率 + 各任务占用表 | `LOS_HistorySysCpuUsage` / `LOS_AllCpuUsage` |
+| `AT TASKALLOC` | 任务列表与栈使用（`=<id>` 单查） | `LOS_TaskInfoGet` |
+| `AT SETLOGPAUSE=1\|0`（无参数=暂停、`?`=查询） | 暂停/恢复日志打印 | `HiLogSetLogLevel`（置为 HILOG_LV_FATAL，屏蔽 FATAL 以下全部级别） |
+| `AT TIME` | 当前日期与时间（不可用时降级为运行时长） | `LOS_TickCountGet` / `localtime_r` |
 | `AT REBOOT` | 重启设备（回 OK 后重启） | `reboot_system(REBOOT_CAUSE_APPLICATION_SYSRESETREQ)` |
-| `AT HIDUMPER=` | 整机信息：CPU、内存、Task | 三类汇总 |
-| `AT HIDUMPER=-dc` | CPU 明细（整机 + 各任务占用） | `LOS_AllCpuUsage`（flag=1） |
-| `AT HIDUMPER=-dm` | 内存明细（含最大空闲块/节点数/水位线） | `LOS_MemInfoGet` / `LOS_MemPoolSizeGet` / `LOS_MemTotalUsedGet` |
-| `AT HIDUMPER=-dt` | Task 明细（状态/栈峰值/溢出标记） | `LOS_TaskInfoGet` |
+| `AT HIDUMPER=` | 整机信息：cpu→mem→task 三段汇总 | 委托 `hidumper_lite`（`OH_Hidumper_StartCmd`） |
+| `AT HIDUMPER=-dc` | CPU 明细（三窗口 + 各任务占用） | 同上（`hidumper -dc` 原生格式） |
+| `AT HIDUMPER=-dm` | 内存明细（含最大空闲块/节点数/水位线） | 同上（`hidumper -dm` 原生格式） |
+| `AT HIDUMPER=-dt` | Task 明细（状态/栈峰值/SP/事件掩码等 14 列） | 同上（`hidumper -dt` 原生格式） |
+| `AT RAMSTAT=1\|0`（`?` 查询） | 开关每条命令执行前后的 RAM 增量统计行 | `LOS_MemInfoGet`（执行前后采样） |
 | `AT HELLO`（厂商示例） | 问候测试命令（`=名字` 定制、`?` 查调用计数） | vendor/at_vendor_cmd.c |
 | `AT PING=xxx`（厂商示例） | 原样回显参数 | vendor/at_vendor_cmd.c |
 | `AT DEVINFO`（厂商示例） | 板级/平台信息 | vendor/at_vendor_cmd.c |
 
 ### 命令详解与示例
 
-以下报文示例中 `→` 为 PC 发送、`←` 为设备回复（示例数据为模拟值，真机返回真实内核数据）。
+以下报文示例中 `→` 为 PC 发送、`←` 为设备回复（示例数据为真机实测值，不同固件/运行状态数值会有差异）。
 
 #### AT HELP — 列出所有命令
 
 ```text
 → AT HELP
-← +HELP: count=12
-← +HELP: AT HELP list all AT commands
-← +HELP: AT VERSION query device software version
-← +HELP: AT MEMINFO query system RAM usage
-← +HELP: AT CPUINFO query system CPU usage
-← +HELP: AT TASKALLOC list tasks with stack usage
-← +HELP: AT SETLOGPAUSE pause/resume log printing (=1|=0)
-← +HELP: AT TIME query system uptime
-← +HELP: AT REBOOT reboot the device
-← +HELP: AT HIDUMPER dump cpu/mem/task (-dc|-dm|-dt)
-← +HELP: AT HELLO vendor test command (=name|? call count)
-← +HELP: AT PING echo back the parameters
-← +HELP: AT DEVINFO show board/platform information
+← usage:
+← AT^HELP        list all AT commands
+← AT^VERSION     query device software version
+← AT^MEMINFO     query system RAM usage (B/KB/MB)
+← AT^CPUINFO     query CPU usage of every task
+← AT^TASKALLOC   list tasks or query one task by ID (=<id>)
+← AT^SETLOGPAUSE pause hilog printing (=0 resumes)
+← AT^TIME        show date and time
+← AT^REBOOT      reboot the device
+← AT^HIDUMPER    dump cpu/mem/task (=-dc|-dm|-dt)
+← AT+HIDUMPER=      dump all: cpu, mem, task
+← AT+HIDUMPER=-dc   whole-machine CPU usage
+← AT+HIDUMPER=-dm   whole-machine memory usage
+← AT+HIDUMPER=-dt   all task information
+← AT^RAMSTAT     toggle per-command RAM delta line (=1|0, ? query)
+← AT^HELLO       vendor test command (=name|? call count)
+← AT^PING        echo back the parameters
+← AT^DEVINFO     show board/platform information
 ← OK
 ```
 
-`count` 为已注册命令总数；后续每行一条命令及其用途说明。厂商注册的命令自动出现在列表中。
+`usage:` 后每行一条命令及其用途说明（内置 10 条 + 厂商 3 条，共 13 条注册命令）。
+厂商注册的命令自动出现在列表中。
 
 #### AT VERSION — 设备软件版本
 
 ```text
 → AT VERSION
-← +VERSION: hdc_lite=1.1.0
-← +VERSION: platform=Hi3863(ws63v100) LiteOS v208.5.0-rc
-← +VERSION: build=Nov 19 2026 16:06:32
+← SDK Version: Hi3863(ws63v100) LiteOS 5.5.0
+← hdc_lite Version: 1.1.0
+← Build Time: Dec  4 2026 10:19:33
 ← OK
 ```
 
-`hdc_lite` 模块版本、`platform` 板型与内核版本、`build` 固件编译时间。
+`SDK Version` 板型与内核版本、`hdc_lite Version` 模块版本、`Build Time` 固件编译时间。
 
 #### AT MEMINFO — 系统内存水位
 
 ```text
 → AT MEMINFO
-← +MEMINFO: total=262144 used=98304 free=163840
+← Unit: Byte
+← total=350336,used=123328,free=227008
+← Unit: KB
+← total=342,used=120,free=221
+← Unit: MB
+← total=0.33,used=0.11,free=0.21
 ← OK
 ```
 
-字段单位为字节：`total` 内存池总大小、`used` 已用、`free` 空闲。需要更详细的
-最大空闲块/节点数/水位线时使用 `AT HIDUMPER=-dm`。
+按字节、KB、MB（定点换算，无浮点）三段输出内存池 total/used/free。
+需要更详细的最大空闲块/节点数/水位线时使用 `AT HIDUMPER=-dm`。
 
 #### AT CPUINFO — 系统 CPU 占用率
 
 ```text
 → AT CPUINFO
-← +CPUINFO: usage=23.45%
+← Total CPU usage: 0.00%
+← TID  TaskName          Usage
+←   1  Swt_Task          0.00%
+←   2  IdleCore000       100.00%
+←   3  dfx_msg           0.00%
+←   ...（每任务一行，最多 32 行）
 ← OK
 ```
 
-最近一个采样周期（约 1 秒）的整机占用率。需要各任务占用明细时使用 `AT HIDUMPER=-dc`。
+首行为整机占用率；随后为各任务占用表（`TID`、任务名、百分比）。
+需要三窗口（整机/10s/1s）明细时使用 `AT HIDUMPER=-dc`。
 
 #### AT TASKALLOC — 任务列表与栈使用
 
 ```text
 → AT TASKALLOC
-← +TASKALLOC: count=4
-← +TASKALLOC: id=0 name=at_cmd prio=24 stack=256/4096
-← +TASKALLOC: id=1 name=idle prio=25 stack=512/4096
+← TID  Status  Prio   StackSize  SatckCurrUsed   SatckPeakUsed   SatckOverFlow   taskName
+←   1       2     0  0x00000800   0x00000170       0x00000488            0        Swt_Task
+←   2       4    31  0x00000400   0x00000250       0x00000284            0        IdleCore000
+←   ...（每任务一行，最多 32 行）
+← OK
+
+→ AT TASKALLOC=1               # 按任务号单查
+← TID  Status  Prio   StackSize  SatckCurrUsed   SatckPeakUsed   SatckOverFlow   taskName
+←   1       2     0  0x00000800   0x00000170       0x00000488            0        Swt_Task
 ← OK
 ```
 
-`count` 任务总数；每行：`id` 任务号、`name` 任务名、`prio` 优先级、
-`stack=当前使用/栈大小`（字节）。栈水位异常（接近栈大小）时优先排查该任务。
-需要任务状态位/栈峰值/溢出标记时使用 `AT HIDUMPER=-dt`。
+表头列名沿用内核 `TSK_INFO_S` 的原始拼写（`Satck*` 为上游拼写，保持一致）：
+`Status` 内核任务状态位、`StackSize/StackCurrUsed/StackPeakUsed` 均为字节
+（十六进制显示）、`SatckOverFlow` 栈溢出标记（非 0 需排查）。查不存在的任务号
+回 `task <id> not found` + `ERROR`。需要任务 SP/事件掩码等更全字段时使用
+`AT HIDUMPER=-dt`。
 
 #### AT SETLOGPAUSE — 日志打印控制
 
 ```text
 → AT SETLOGPAUSE=1            # 暂停日志输出
-← +SETLOGPAUSE: paused=1 (usage: AT SETLOGPAUSE=1|0)
+← Set log level: 5
+← log paused=1, AT^SETLOGPAUSE=0 resumes
 ← OK
 
-→ AT SETLOGPAUSE?             # 查询当前状态
-← +SETLOGPAUSE: paused=1 (usage: AT SETLOGPAUSE=1|0)
+→ AT SETLOGPAUSE?             # 查询当前状态（不发日志控制调用）
+← log paused=1, AT^SETLOGPAUSE=0 resumes
 ← OK
 
 → AT SETLOGPAUSE=0            # 恢复日志输出
-← +SETLOGPAUSE: paused=0 (usage: AT SETLOGPAUSE=1|0)
+← Set log level: 1
+← log paused=0, AT^SETLOGPAUSE=0 resumes
 ← OK
 ```
 
-参数仅接受 `1`/`on`（暂停）与 `0`/`off`（恢复），其它值回 `ERROR`；
-不带参数等同查询。暂停期间 hilog_lite 全部级别日志被屏蔽，恢复后还原原级别。
+参数仅接受 `1`/`on`（暂停）与 `0`/`off`（恢复），其它值（如 `=2`）回
+`usage: AT^SETLOGPAUSE[=1|0]` + `ERROR`；**不带参数等同 `=1`（暂停）**，
+`?` 仅查询。暂停 = 日志级别临时置为 `HILOG_LV_FATAL`（FATAL 以下全部
+被屏蔽，FATAL 及以上仍输出），恢复后还原原级别。
 注意：AT 通道自身的响应不受影响，始终正常回复。
 
-#### AT TIME — 系统运行时长
+#### AT TIME — 当前日期与时间
 
 ```text
 → AT TIME
-← +TIME: uptime=89481312 ms (1 d 00:51:21)
+← 1970-01-01 00:00:37
 ← OK
 ```
 
-开机以来的运行时长：毫秒值与 `天 时:分:秒` 格式化值，可用于判断设备是否发生过重启。
+优先输出设备日历时间 `YYYY-MM-DD HH:MM:SS`（无 RTC 的板子上从开机起算，
+如示例所示）；日历不可用时降级输出 `uptime=<毫秒> (<天> <时:分:秒>)` 运行时长。
 
 #### AT REBOOT — 重启设备
 
 ```text
 → AT REBOOT
-← +REBOOT: system will reboot
+← system will reboot
 ← OK
 （设备随后立即重启，串口短暂无响应）
 ```
 
 收到 `OK` 后设备即执行软复位；上位机应在重启后重新建立会话（发 `AT` 确认 `OK`）。
 
-#### AT HIDUMPER — 整机信息与分项明细
+#### AT RAMSTAT — 每命令 RAM 增量统计
 
 ```text
-→ AT HIDUMPER=                # 整机汇总（"?" 旧拼写已废除，一律用 "="）
-← +HIDUMPER: cpu usage
-← +CPUINFO: usage=23.45%
-← +HIDUMPER: mem usage
-← +MEMINFO: total=262144 used=98304 free=163840
-← +HIDUMPER: task info
-← +TASKALLOC: count=4
-← +TASKALLOC: id=0 name=at_cmd prio=24 stack=256/4096
+→ AT RAMSTAT=1                # 开启
+← ram stat enabled, AT^RAMSTAT[=1|0]
 ← OK
 
-→ AT HIDUMPER=-dc             # CPU 明细（id=0 为整机，其余为各任务）
-← +HIDUMPER: cpu id=0 usage=23.45%
-← +HIDUMPER: cpu id=1 usage=12.00%
+→ AT MEMINFO                  # 开启后每条命令追加一行 +RAMSTAT
+← Unit: Byte
+← ...
+← +RAMSTAT: used 123328 -> 123328 (delta +0)
 ← OK
 
-→ AT HIDUMPER=-dm             # 内存明细
-← +HIDUMPER: mem total=262144 used=98304 free=163840
-← +HIDUMPER: mem maxFree=122880 usedNodes=1024 freeNodes=256 waterline=131072
+→ AT RAMSTAT?                 # 查询开关状态
+← ram stat enabled, AT^RAMSTAT[=1|0]
+← +RAMSTAT: used 123328 -> 123328 (delta +0)
 ← OK
 
-→ AT HIDUMPER=-dt             # 任务明细
-← +HIDUMPER: task count=4
-← +HIDUMPER: task id=0 name=at_cmd prio=24 status=0x1 stack=256/4096 peak=512
-← +HIDUMPER: task id=1 name=idle prio=25 status=0x1 stack=512/4096 peak=1024 ovf
+→ AT RAMSTAT=0                # 关闭
+← ram stat disabled, AT^RAMSTAT[=1|0]
+← +RAMSTAT: used 123328 -> 123328 (delta +0)
 ← OK
 ```
 
+开启后，分发器在每条命令执行前后各采样一次系统内存池 `used`，追加
+`+RAMSTAT: used <前> -> <后> (delta <增量>)` 一行，用于观察单条命令的
+堆内存行为（`delta` 持续为正是泄漏信号）。开关状态为本模块内全局标志。
+
+#### AT HIDUMPER — 整机信息与分项明细（委托 hidumper_lite）
+
+本组命令委托 `base/hiviewdfx/hidumper_lite` 组件执行，输出为该组件的
+原生格式（`***** xxx info *****` 分段标题），本模块仅追加 `OK`/`ERROR` 帧尾：
+
+```text
+→ AT HIDUMPER=                # 整机汇总（"?" 旧拼写已废除，一律用 "="）
+← ********************* cpu info *********************
+← system cpu usage since boot     : 0.5
+← system cpu usage since last 10s : 0.3
+← system cpu usage since last 1s  : 0.0
+←  TID  usage(all)  usage(10s)  usage(1s)  name
+←    1       0.0       0.0       0.0  Swt_Task
+←    2      99.5      99.7     100.0  IdleCore000
+←    ...（每任务一行）
+← ********************* mem info *********************
+← pool size  used size  free size  max free node  used node  free node  water line
+← 350336     123328     226724     214764         150        6          0
+← ********************* task info *********************
+← TID  priority status  stackSize  stackCurUsed  stackPeakUsed  SP         TopOfStack  eventMask  semPtr       CPUUSE(all)  CPUUSE(10s)  CPUUSE(1s)  name
+← 1    0        0x2      2048       368           1160          0xa324f0    0xa31e60     0x0         0x0             0.0        0.0        0.0    Swt_Task
+← ...（每任务一行，14 列）
+← OK
+
+→ AT HIDUMPER=-dc             # 仅 cpu info 段
+→ AT HIDUMPER=-dm             # 仅 mem info 段
+→ AT HIDUMPER=-dt             # 仅 task info 段（14 列，含 SP/TopOfStack/事件掩码/信号量）
+
+→ AT HIDUMPER=-h              # 用法说明（回 OK）
+← Usage:
+←     AT+HIDUMPER=          dump cpu, memory and all tasks info.
+← or:
+←     AT+HIDUMPER=-dc       dump the cpu info.
+←     ...
+
+→ AT HIDUMPER=-df             # 故障日志（本板卡无数据源，显式降级）
+← fault log dump: no data source on this platform
+← ERROR
+
+→ AT HIDUMPER=-dx             # 未知参数：hidumper_lite 打印 Usage 后回 ERROR
+← Usage:
+←     ...
+← ERROR
+
+→ AT HIDUMPER?                # "?" 旧拼写已废除
+← usage: AT+HIDUMPER= (dump all) or AT+HIDUMPER=-dc|-dm|-dt|-h
+← ERROR
+```
+
 **与 hidumper / hidumper_lite 的兼容性**：`-dc/-dm/-dt` 参数风格取自 hidumper_lite（轻量/小型系统
-通用组件，`base/hiviewdfx/hidumper_lite`，其 Usage 即 `hidumper -dc/-dm/-dt`），整机汇总的
-段落顺序（cpu usage → mem usage → task info）与标题措辞也与其一致：
+通用组件，`base/hiviewdfx/hidumper_lite`，其 Usage 即 `hidumper -dc/-dm/-dt`）：
 
-| AT 命令 | 对应 hidumper_lite（轻量/小型系统） | 对应 hidumper（标准系统，语义映射） | 数据一致性 |
-|---|---|---|---|
-| `AT HIDUMPER`（无参数，同 `?`） | `hidumper`（无参整机三段） | — | 三段分别等于下列单项命令 |
-| `AT HIDUMPER=-dc` | `hidumper -dc` | `hidumper --cpuusage` | `id=0` 行 = `AT CPUINFO` 数值 |
-| `AT HIDUMPER=-dm` | `hidumper -dm` | `hidumper --mem` | 首行 = `AT MEMINFO` 数值 |
-| `AT HIDUMPER=-dt` | `hidumper -dt` | `hidumper -p`（进程/线程） | `count` 与行数据 = `AT TASKALLOC` 超集 |
+| AT 命令 | 对应 hidumper_lite（轻量/小型系统） | 对应 hidumper（标准系统，语义映射） |
+|---|---|---|
+| `AT HIDUMPER=`（无参数或空 `=`） | `hidumper`（无参整机三段） | — |
+| `AT HIDUMPER=-dc` | `hidumper -dc` | `hidumper --cpuusage` |
+| `AT HIDUMPER=-dm` | `hidumper -dm` | `hidumper --mem` |
+| `AT HIDUMPER=-dt` | `hidumper -dt` | `hidumper -p`（进程/线程） |
 
-分项命令与 HIDUMPER 分项输出**同源同值**（同一适配层函数、同一次采样）：`AT CPUINFO` 的
-占用率即 `-dc` 中 `id=0` 行；`AT MEMINFO` 的 total/used/free 即 `-dm` 首行；`AT TASKALLOC`
-的 count/任务行是 `-dt` 的子集。差异仅两点：AT 侧响应行带 `+命令名:` 前缀与 `OK`/`ERROR`
-帧尾（机器解析友好）；命令名大小写不敏感（hidumper_lite 的 strcmp 区分大小写，AT 侧更宽松）。
+`AT CPUINFO` / `AT MEMINFO` / `AT TASKALLOC` 与 HIDUMPER 分项输出的**数据同源**
+（均来自 LiteOS 内核统计接口，数值含义一致），但**输出格式不同**：前者为本模块
+直读内核的自有格式（`Total CPU usage: ...` / `Unit: Byte` / `TID Status Prio ...`），
+后者为 hidumper_lite 组件的原生格式（`***** xxx info *****` 分段）。命令名均
+大小写不敏感（hidumper_lite 的 strcmp 区分大小写，AT 侧更宽松）。
 
 #### HIDUMPER 参数别名（原生 hidumper 风格）
 
 `AT^HIDUMPER` 额外接受 hidumper 工具（小型/标准系统组件）的原生风格
-参数别名，与缩写形式等价（两条通道——SDK AT 口 UART0 与自研 UART
-通道——均支持）：
+参数别名，与缩写形式等价：
 
 | 命令 | 等价缩写 | 功能 |
 |---|---|---|
@@ -291,17 +373,17 @@ developtools/hdc/src/hdc_lite/
 | `AT^HIDUMPER=--mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
 
 自研 UART 通道还接受 hidumper_lite 同款 shell 风格裸命令（不带 AT 前缀，
-选项的 `-`/`--`/多减号前缀均剥除后匹配，大小写不敏感；SDK AT 口 UART0
-仍只认 AT 前缀）：
+选项的 `-`/`--`/多减号前缀均剥除后匹配，大小写不敏感）：
 
 | 裸命令 | 等价形式 | 功能 |
 |---|---|---|
 | `hidumper -p` | `AT^HIDUMPER=-dt` | 所有 task 信息 |
 | `hidumper --cpuusage` | `AT^HIDUMPER=-dc` | 整机 CPU 占用 |
 | `hidumper --mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
-| `hidumper`（无参） | `AT^HIDUMPER=` | cpu→mem→task 三段汇总 |
-| `hidumper -h` / `--help` | `AT^HIDUMPER=-h` | 使用说明 |
-| 未知选项（如 `-123`） | — | Usage + ERROR |
+| `hidumper` / `hidumper=` | `AT^HIDUMPER=` | cpu→mem→task 三段汇总 |
+| `hidumper -h` / `hidumper help` | `AT^HIDUMPER=-h` | 使用说明 |
+| `hidumper free`（厂商示例别名） | `AT^HIDUMPER=-dm` | 整机内存占用 |
+| `hidumper?` 等粘连/未知拼写 | — | Usage + ERROR |
 
 #### AT HELLO — 厂商测试命令（扩展接口示例）
 
@@ -319,29 +401,26 @@ developtools/hdc/src/hdc_lite/
 ← OK
 ```
 
-演示厂商命令的三种形式与自持状态（静态调用计数）；实现见 `vendor/at_vendor_cmd.c`
-的 `CmdHello`，是新增厂商命令的参考模板。
+厂商命令使用 `+<命令名>: ` 前缀协议。演示厂商命令的三种形式与自持状态
+（静态调用计数）；实现见 `vendor/at_vendor_cmd.c` 的 `CmdHello`，是新增厂商
+命令的参考模板。
 
 字段说明：
 
-- `-dc`：`id=0` 为整机占用，其余为各任务占用（百分比）；
-- `-dm`：`maxFree` 最大空闲块（判断碎片化：远小于 `free` 说明碎片严重）、
-  `usedNodes`/`freeNodes` 内存块节点数、`waterline` 历史使用水位线
-  （仅内核开启 `LOSCFG_MEM_TASK_STAT` 时非 0）；
-- `-dt`：`status` 内核任务状态位、`stack=当前/栈大小`、`peak` 栈使用峰值、
-  `ovf` 栈溢出标记（出现即任务栈不足，需排查）；
-- 非法参数回用法提示 + `ERROR`：
-
-  ```text
-  → AT HIDUMPER=-dx
-  ← +HIDUMPER: usage=AT HIDUMPER[?|=-dc|-dm|-dt]
-  ← ERROR
-  ```
+- `-dm`（hidumper_lite 格式）：`max free node` 最大空闲块（判断碎片化：远小于
+  `free size` 说明碎片严重）、`used/free node` 内存块节点数、`water line` 历史使用
+  水位线（仅内核开启 `LOSCFG_MEM_TASK_STAT` 时非 0）；
+- `-dt`（hidumper_lite 格式）：`status` 内核任务状态位、`stackSize/stackCurUsed/
+  stackPeakUsed` 字节、`SP/TopOfStack` 当前栈指针与栈顶、`eventMask/semPtr`
+  事件掩码与等待的信号量、`CPUUSE(all/10s/1s)` 三窗口占用、栈溢出通过内核
+  overflow 标记体现；
+- 非法参数回用法提示 + `ERROR`（见上文 `-dx` / `AT HIDUMPER?` 示例）。
 
 ### 串口工具使用
 
 PC 侧使用任意串口工具（串口助手 / minicom / SecureCRT / pyserial），参数与设备
-`at_cfg.h` 配置一致（默认 115200-8-N-1），连接设备的 AT 串口（ws63 默认 UART_BUS_2）：
+`at_cfg.h` 配置一致（默认 115200-8-N-1），连接设备的 AT 串口（ws63 默认
+UART_BUS_0，该口已被本模块接管）：
 
 - 发送内容为命令文本 + 回车换行（多数工具"发送新行"选项即附加 `\r\n`）；
 - 逐条发送，看到 `OK`/`ERROR` 后再发下一条；
@@ -366,8 +445,8 @@ def send_at(cmd, timeout=2.0):
     return buf.decode(errors="replace").strip()
 
 print(send_at("AT"))              # -> OK
-print(send_at("AT MEMINFO"))      # -> +MEMINFO: ... \r\nOK
-print(send_at("AT HIDUMPER="))    # -> 三段整机信息 \r\nOK
+print(send_at("AT MEMINFO"))      # -> Unit: Byte ... 三段内存数据 \r\nOK
+print(send_at("AT HIDUMPER="))    # -> cpu/mem/task 三段整机信息 \r\nOK
 ```
 
 典型调测流程：上电后先 `AT` 确认链路 → `AT VERSION` 核对固件 → `AT HIDUMPER=`
@@ -399,7 +478,8 @@ int AtVendorCmdRegister(void)
 }
 ```
 
-新增源文件加入 `src/BUILD.gn` 的 `_at_common_sources` 即可；注册的命令自动出现在 `AT HELP`。
+新增源文件加入 `src/BUILD.gn` 即可；注册的命令自动出现在 `AT HELP`。
+厂商命令建议沿用 `+<命令名>: ` 数据行前缀（与内置 HELLO/PING/DEVINFO 一致）。
 
 ## UART 参数化配置
 
@@ -418,11 +498,15 @@ typedef struct {
 
 | 参数 | at_cfg.h 默认值 | 说明 |
 |---|---|---|
-| 端口号 | `AT_CFG_UART_PORT 2` | ws63：UART0=SDK AT 通道、UART1=日志、UART2=空闲（默认，避免冲突） |
+| 端口号 | `AT_CFG_UART_PORT 0` | ws63 默认（接管）：UART_BUS_0 本模块独占，SDK 原生 AT 引擎经 `enable_product_config_patch=true` 关闭 |
 | 波特率 | `AT_CFG_UART_BAUD 115200` | |
 | 数据位 | `AT_CFG_UART_DATA_BITS 8` | 5/6/7/8 |
 | 停止位 | `AT_CFG_UART_STOP_BITS 1` | 1/2 |
 | 校验位 | `AT_CFG_UART_PARITY`（NONE） | NONE/ODD/EVEN |
+
+**可选的共存配置**：`--gn-args "enable_product_config_patch=false hdc_lite_feature_uart_port=2"`
+可保留 SDK 原生 AT 引擎（UART0）并把本模块的 AT 通道改挂 **UART_BUS_2**（需外接
+TTL 串口线测试）；两种配置由 GN 参数切换，源码无需改动。
 
 三层配置方式（优先级从高到低）：
 
@@ -430,10 +514,10 @@ typedef struct {
    请改 at_cfg.h）：
 
    ```json
-   { "component": "developtools_hdc_lite", "features": [
-       "developtools_hdc_lite_feature_at = true",
-       "developtools_hdc_lite_feature_uart_port = 3",
-       "developtools_hdc_lite_feature_uart_baud = 921600" ] }
+   { "component": "hdc", "features": [
+       "hdc_lite_feature_at = true",
+       "hdc_lite_feature_uart_port = 3",
+       "hdc_lite_feature_uart_baud = 921600" ] }
    ```
 
 2. **编译命令行 define**：`AT_CFG_UART_*` 均带 `#ifndef` 保护，可 `-DAT_CFG_UART_PORT=3` 覆盖。
@@ -446,21 +530,23 @@ port 用 `AT_UART_PORT_KEEP` 表示保持），主机测试脚本经 `-b` 选项
 
 ## 日志
 
-模块日志统一复用 hdc 的日志约定（`developtools/hdc` 的 `HDC_LOG_*` / `WRITE_LOG` 体系），接口见
+模块日志复用 hdc 的日志约定（级别宏命名、级别序、运行期门控语义），接口见
 `include/at_log.h`、实现 `src/at_log.c`：
 
 | 项目 | hdc（标准系统） | hdc_lite（本模块） |
 |---|---|---|
 | 级别宏 | `HDC_LOG_DEBUG/INFO/WARN/ERROR/FATAL` | `AT_LOG_DEBUG/INFO/WARN/ERROR/FATAL` |
-| 级别序 | `HdcLogLevel`（OFF=0…DEBUG=4，数值越大越详细） | `AtLogLevel`（OFF=0…DEBUG=5，中间插入 ERROR=2） |
+| 级别序 | `HdcLogLevel`（OFF=0…DEBUG=4，数值越大越详细） | `AtLogLevel`（OFF=0、FATAL=1、ERROR=2、WARN=3、INFO=4、DEBUG=5，另有 ALL=6） |
 | 运行期门控 | `Base::IsLoggable` + `g_logLevel`（默认 INFO） | `AtLogIsLoggable` + `AtLogSetLevel`（默认 INFO） |
-| 设备侧输出 | hilog（domain 0xD002D13，tag HDC_LOG） | hilog_lite（模块 `HDC_LITE`，OEM 自定义号 32） |
+| 设备侧输出 | hilog（domain 0xD002D13，tag HDC_LOG） | **`printf` 直出调试串口**（L0 的 hilog_lite mini 模块表固定、自定义模块无法注册，故不使用 hilog） |
 | 主机侧输出 | `[级别][时间]file:line 消息`（PrintLogEx） | `[级别][file:line] 消息`（stdout，精简去时间/线程号） |
 
 说明：
 
-- 设备侧日志经 hilog_lite 输出，与 `AT SETLOGPAUSE` 走**同一日志通道**：暂停日志时
-  本模块输出一并被屏蔽，恢复后还原；
+- **输出通道**：本模块日志为 `printf` 直出控制台（设备侧即调试串口，与启动日志
+  同口），**不经过 hilog_lite**，因此不受 `AT SETLOGPAUSE` 影响——
+  `SETLOGPAUSE` 只调整 hilog_lite 的级别门，对第三方以 `printf` 直出的日志
+  （含本模块与内核的 `[SYS INFO]` 周期打印）无效；
 - 级别用法：`DEBUG` 记收发跟踪（`recv:`/`exec:`），`WARN` 记未知命令/超长行，
   `ERROR` 记初始化/串口致命错误，`INFO` 记启动与 UART 配置；
 - 默认级别由 `at_cfg.h` 的 `AT_CFG_LOG_LEVEL`（默认 `AT_LOG_INFO`）决定，带 `#ifndef`
@@ -469,24 +555,24 @@ port 用 `AT_UART_PORT_KEEP` 表示保持），主机测试脚本经 `-b` 选项
 
 ## Feature 化编译与独立编译（默认关闭）
 
-编译开关为 GN 参数 `developtools_hdc_lite_feature_at`，默认 `false`；关闭时组件编译为空，不占 ROM/RAM。
+编译开关为 GN 参数 `hdc_lite_feature_at`，默认 `false`；关闭时组件编译为空，不占 ROM/RAM。
 产品在其 `config.json` 中按需打开，例如 `vendor/hihope/nearlink_dk_3863/config.json`：
 
 ```json
-{ "component": "developtools_hdc_lite", "features": [ "developtools_hdc_lite_feature_at = true" ] }
+{ "component": "hdc", "features": [ "hdc_lite_feature_at = true" ] }
 ```
 
 AT 与标准 hdc 的独立编译：
 
 | 场景 | 开关/操作 |
 |---|---|
-| mini 产品只编译 AT | 产品 config.json 含 `hdc_lite` 组件并打开 `developtools_hdc_lite_feature_at`（不含 `hdc` 组件） |
+| mini 产品只编译 AT | 产品 config.json 含 `hdc` 组件并打开 `hdc_lite_feature_at`（标准 hdc 目标在 mini 下不构建） |
 | 标准系统产品只编译 hdc | 产品 config.json 含 `hdc` 组件（标准 hdc 只在标准系统编译，mini 不会构建它） |
 | 单独编译 AT 模块目标 | `hb build -T //developtools/hdc/src/hdc_lite/src:hdc_lite` |
 | 主机侧单独验证 AT 逻辑 | 直接 gcc 编译（见下文"主机侧验证"），不依赖 OH 构建环境 |
 
-两类产品互不影响：`hdc_lite`（AT 通道）与 `hdc`（标准调试守护）是两个独立组件，
-各自由产品 config.json 决定是否纳入编译。
+两类产品互不影响：`hdc_lite`（AT 通道，作为 `hdc` 部件的 L0 子目标按 feature 挂载）
+与 `hdc`（标准调试守护）互不干扰，各自由产品 config.json 决定是否纳入编译。
 
 ## 编译与真机使用
 
@@ -495,23 +581,28 @@ AT 与标准 hdc 的独立编译：
 ./build/prebuilts_download.sh
 
 # 编译 nearlink_dk_3863 镜像（hdc_lite feature 已在该产品配置中打开）
-./build.sh --product-name nearlink_dk_3863 --jobs 6
+./build.sh --product-name nearlink_dk_3863 --gn-args enable_product_config_patch=true
 ```
 
-本组件已集成进 ws63-liteos-app 镜像（`libs_url/ws63/cmake/ohos.cmake` 的 COMPONENT_LIST 与
-`build/config/target_config/ws63/config.py` 的 ram_component 均含 `at_core`）。若修改 SDK 侧
-构建文件后增量编译未生效，先删除
-`out/nearlink_dk_3863/nearlink_dk_3863/obj/device/soc/hisilicon/ws63v100/sdk/run_sdk_build_build_ext_components.txt`
-再重跑 build.sh（该文件是 SDK 构建动作的 ninja 输出标记）。
+本组件已集成进 ws63-liteos-app 镜像（`ohos.cmake` 的 COMPONENT_LIST 与
+`config.py` 的 ram_component 均含 `at_core`）。两点实践提示：
 
-固件烧录后，PC 串口工具连接 **UART_BUS_2**（115200-8-N-1，UART0 为 SDK AT 通道、
-UART1 为日志输出），逐条发送命令并等待 `OK`/`ERROR`。命令语法、逐条命令的报文示例与
+- **切换 GN 配置后需清 SDK 缓存**：改动 `enable_product_config_patch` 或
+  `hdc_lite_feature_uart_port` 后，先删除 `device/soc/hisilicon/ws63v100/sdk/output`
+  目录再重编，否则 SDK 侧 mconfig 缓存会残留旧宏（如 AT_COMMAND）导致配置不生效；
+- 增量编译未生效时，还可删除
+  `out/nearlink_dk_3863/nearlink_dk_3863/obj/device/soc/hisilicon/ws63v100/sdk/run_sdk_build_build_ext_components.txt`
+  再重跑 build.sh（该文件是 SDK 构建动作的 ninja 输出标记）。
+
+固件烧录后，PC 串口工具连接 **UART_BUS_0**（115200-8-N-1，本模块独占该口；
+`enable_product_config_patch=true` 时 SDK 原生 AT 引擎已关闭，UART1 为日志输出），
+逐条发送命令并等待 `OK`/`ERROR`。命令语法、逐条命令的报文示例与
 pyserial 脚本见上文 [AT 命令使用说明](#at-命令使用说明)：
 
 ```text
-AT           -> OK                        # 连通性
-AT VERSION   -> +VERSION: ...  \r\n OK    # 核对固件版本
-AT HIDUMPER= -> mem/cpu/task 三段信息 \r\n OK   # 整机快照
+AT            -> OK                              # 连通性
+AT VERSION    -> SDK Version: ... \r\n OK        # 核对固件版本
+AT HIDUMPER=  -> cpu/mem/task 三段信息 \r\n OK   # 整机快照
 ```
 
 ## 主机侧验证（无需硬件）
@@ -520,11 +611,13 @@ AT HIDUMPER= -> mem/cpu/task 三段信息 \r\n OK   # 整机快照
 # 用 GN 构建主机可执行文件（目标名 at_core），或直接 gcc：
 gcc -std=c99 -Wall -Wextra -pedantic \
     -I developtools/hdc/src/hdc_lite/include \
+    -I base/hiviewdfx/hidumper_lite/mini/interfaces/native/kits \
     -o /tmp/at_core \
     developtools/hdc/src/hdc_lite/src/at_parse.c \
     developtools/hdc/src/hdc_lite/src/at_dispatch.c \
     developtools/hdc/src/hdc_lite/src/at_cmd.c \
     developtools/hdc/src/hdc_lite/src/at_uart.c \
+    developtools/hdc/src/hdc_lite/src/at_log.c \
     developtools/hdc/src/hdc_lite/src/at_port_posix.c \
     developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c -lpthread
 
@@ -536,16 +629,21 @@ python3 developtools/hdc/src/hdc_lite/test/host_pty_test.py /tmp/at_core
 主机实现使用 pty 模拟 COM 口（`-d` 指定设备节点，`-b` 指定波特率）并返回模拟调测数据，
 仅验证链路与解析逻辑；真实内核数据由 `vendor/hi3863/at_debug_hi3863.c` 在设备上提供。
 
-上板测试（烧录后真机验证）的完整流程、自动化脚本（`test/device_test.py`，20 项用例）、
+上板测试（烧录后真机验证）的完整流程、自动化脚本（`test/device_test.py`）、
 人工核验项与排查表见 [`test/TEST_GUIDE.md`](test/TEST_GUIDE.md)。
 
 ## 已知特性与限制
 
 1. **响应无帧定界符**：回复以 `\r\n` 分行、`OK`/`ERROR` 结尾；主机侧应"发送→等待回复→再发送"
    逐条交互，勿连续突发写入。
-2. **单字节轮询读**：ws63 `IoTUartRead` 为全有全无式阻塞读，适配层按单字节轮询（10ms 空闲让出 CPU）。
-3. **水位线依赖内核配置**：`ATMemInfo.waterLine` 仅在内核开启 `LOSCFG_MEM_TASK_STAT` 时有效，否则为 0。
-4. **SETLOGPAUSE 作用于 hilog_lite**：暂停 = 将日志级别临时置为 `HILOG_LV_MAX`（屏蔽全部级别），
-   恢复时还原原级别；本模块自身日志（at_log，模块 `HDC_LITE`）也经该通道输出，暂停时一并屏蔽。
-   模块运行期日志级别另受 `at_cfg.h` 的 `AT_CFG_LOG_LEVEL`（默认 INFO）与 `AtLogSetLevel()` 控制。
-5. 设备侧镜像编译依赖海思 ws63 SDK 构建环境（riscv 工具链），主机侧验证不依赖该环境。
+2. **接收为中断驱动**：ws63 `IoTUartRead` 为全有全无式阻塞读，故接收改用 UART RX
+   中断 + 512B 静态环形缓冲，AT 任务逐字节消费、无数据时 10ms 让出 CPU。
+3. **水位线依赖内核配置**：`AtMemInfo.waterLine` 仅在内核开启 `LOSCFG_MEM_TASK_STAT` 时有效，否则为 0。
+4. **SETLOGPAUSE 仅作用于 hilog_lite**：暂停 = 将日志级别临时置为 `HILOG_LV_FATAL`
+   （hilog_lite 拒绝 `HILOG_LV_MAX`，故以 FATAL 等效屏蔽 FATAL 以下全部级别，
+   FATAL 及以上仍会输出），恢复时还原原级别。本模块自身日志为 `printf` 直出，
+   **不受 SETLOGPAUSE 影响**；运行期日志级别另受 `at_cfg.h` 的
+   `AT_CFG_LOG_LEVEL`（默认 INFO）与 `AtLogSetLevel()` 控制。
+5. **HIDUMPER `?` 拼写已废除**：整机汇总用 `AT HIDUMPER=`（或裸命令 `hidumper` / `hidumper=`），
+   发 `AT HIDUMPER?` / `hidumper?` 回用法提示 + `ERROR`。
+6. 设备侧镜像编译依赖海思 ws63 SDK 构建环境（riscv 工具链），主机侧验证不依赖该环境。

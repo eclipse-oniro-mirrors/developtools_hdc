@@ -138,10 +138,10 @@ int AtRespPrintf(const char *fmt, ...)
     return AtUartSend(line);
 }
 
-int AtCmdExecute(char *line)
+int AtCmdExecute(char *line, size_t size)
 {
     AtParseResult parsed;
-    int ret = AtParseLine(line, &parsed);
+    int ret = AtParseLine(line, size, &parsed);
     if (ret == AT_ERR_EMPTY) {
         return ret; /* blank line: keep the channel quiet */
     }

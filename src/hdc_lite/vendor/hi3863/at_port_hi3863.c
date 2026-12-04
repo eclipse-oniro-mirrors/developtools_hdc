@@ -26,12 +26,13 @@
  *   the ring buffer in this file; the AT task fetches one byte at a
  *   time and returns immediately, yielding the CPU with osDelay when
  *   idle.
- * - UART parameters come from AtUartConfig (defaults in at_cfg.h); on
- *   ws63 the free UART_BUS_2 is used by default (UART0 is the SDK AT
- *   channel, UART1 the log output). Another ws63-based board only
- *   needs adjusted AT_CFG_UART_* values; a different SoC requires a
- *   new port layer under vendor/ (selected by the hdc_lite_vendor GN
- *   argument, see src/BUILD.gn).
+ * - UART parameters come from AtUartConfig (defaults in at_cfg.h); the
+ *   compiled default is AT_CFG_UART_PORT 0: on this board UART0 is
+ *   owned by this module (the SDK AT engine is disabled by the nearlink
+ *   product patch), UART1 is the log output and UART2 stays free.
+ *   Another ws63-based board only needs adjusted AT_CFG_UART_* values;
+ *   a different SoC requires a new port layer under vendor/ (selected
+ *   by the hdc_lite_vendor GN argument, see src/BUILD.gn).
  * - liteos_m is a single-address-space kernel with no process model:
  *   the UART is initialized through the IoT UART HAL and the channel
  *   runs as a single kernel task (osThreadNew) started by
@@ -281,12 +282,20 @@ int AtUartPortWrite(const uint8_t *data, size_t len)
  * @param ms Wait in ms; 0 only triggers one scheduling round.
  * @return No return value.
  * @note Calls osDelay internally and must not be used in interrupt
- *       context. The argument is cast to uint32_t first, so a negative
- *       value results in a very long delay.
+ *       context. osDelay takes ticks, not ms, so the value is converted
+ *       with osKernelGetTickFreq() (rounded up, minimum 1 tick); at the
+ *       common 1000 Hz tick this equals the plain ms value.
  */
 void AtUartPortIdle(int ms)
 {
-    (void)osDelay((uint32_t)ms);
+    /* osDelay receives ticks, not ms: convert with the kernel tick
+     * frequency, rounding up so the wait never undershoots. */
+    uint32_t freq = osKernelGetTickFreq();
+    uint32_t ticks = (uint32_t)(((uint64_t)(uint32_t)ms * (uint64_t)freq + 999U) / 1000U);
+    if (ticks == 0U) {
+        ticks = 1U;
+    }
+    (void)osDelay(ticks);
 }
 
 /**
