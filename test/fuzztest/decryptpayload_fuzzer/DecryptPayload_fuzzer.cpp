@@ -31,11 +31,13 @@
 namespace Hdc {
 namespace {
 // Fuzz input layout:
-//   [0]      mode        0 = OnRead (production framing), 1 = DecryptPayload called
-//                        directly, 2 = FetchIOBuf (the real caller, multi packet loop)
-//   [1]      flags       bit0 structured: build a syntactically valid packet instead
-//                        of using the raw body, so the fuzzer gets past the vCode
-//                        gate; bit1 session isDead; bit2 FetchCommand returns false
+//   [0]      mode        0 = OnRead (production framing), 1 = DecryptPayload
+//                        called directly, 2 = FetchIOBuf (the real caller,
+//                        multi packet loop)
+//   [1]      flags       bit0 structured: build a syntactically valid packet
+//                        instead of using the raw body, so the fuzzer gets past
+//                        the vCode gate; bit1 session isDead; bit2 FetchCommand
+//                        returns false
 //   [2..3]   reserved
 //   [4..7]   channelId   PayloadProtect.channelId   (structured mode)
 //   [8..11]  commandFlag PayloadProtect.commandFlag (structured mode)
@@ -51,6 +53,9 @@ constexpr size_t OFFSET_COMMAND_FLAG = 8;
 constexpr size_t OFFSET_CHECKSUM = 12;
 constexpr size_t OFFSET_SPLIT_HINT = 13;
 constexpr size_t MAX_BUF_SIZE = 64 * 1024;
+constexpr size_t SECOND_BYTE_OFFSET = 2;
+constexpr size_t THIRD_BYTE_OFFSET = 3;
+constexpr uint16_t SEED_SPLIT_HINT = 511;
 constexpr uint8_t FLAG_STRUCTURED = 0x01;
 constexpr uint8_t FLAG_SESSION_DEAD = 0x02;
 constexpr uint8_t FLAG_FETCH_FAILS = 0x04;
@@ -81,11 +86,13 @@ struct FuzzInput {
 // replaced by an oracle.
 class StubSessionBase : public HdcSessionBase {
 public:
-    StubSessionBase() : HdcSessionBase(false), payloadEnd(nullptr) {}
+    StubSessionBase() : HdcSessionBase(false), payloadEnd(nullptr)
+    {
+    }
     ~StubSessionBase() override = default;
 
-    bool FetchCommand(HSession hSession, const uint32_t channelId, const uint16_t command, uint8_t *payload,
-                      int payloadSize) override
+    bool FetchCommand(
+        HSession hSession, const uint32_t channelId, const uint16_t command, uint8_t *payload, int payloadSize) override
     {
         ++fetchCalls;
         lastChannelId = channelId;
@@ -110,7 +117,9 @@ public:
         return fetchResult;
     }
     // FetchIOBuf() calls this on the heartbeat timeout path.
-    void FreeSession(const uint32_t sessionId) override {}
+    void FreeSession(const uint32_t sessionId) override
+    {
+    }
 
     const uint8_t *payloadEnd;
     bool fetchResult = true;
@@ -174,7 +183,7 @@ void DecodeInput(const uint8_t *data, size_t size, FuzzInput &in)
 
 HSession BuildStubSession(StubSessionBase *stub)
 {
-    HSession session = new(std::nothrow) HdcSession();
+    HSession session = new (std::nothrow) HdcSession();
     if (session == nullptr) {
         return nullptr;
     }
@@ -186,8 +195,8 @@ HSession BuildStubSession(StubSessionBase *stub)
     session->childCleared = false;
     session->stat.dataRecvBytes = 0;
     session->stat.dataSendBytes = 0;
-    session->mapTask = new(std::nothrow) std::map<uint32_t, HTaskInfo>();
-    session->listKey = new(std::nothrow) std::list<void *>();
+    session->mapTask = new (std::nothrow) std::map<uint32_t, HTaskInfo>();
+    session->listKey = new (std::nothrow) std::list<void *>();
     return session;
 }
 
@@ -197,7 +206,7 @@ bool InitEnv()
         return true;
     }
     Base::SetLogLevel(LOG_OFF);
-    StubSessionBase *stub = new(std::nothrow) StubSessionBase();
+    StubSessionBase *stub = new (std::nothrow) StubSessionBase();
     if (stub == nullptr) {
         return false;
     }
@@ -206,7 +215,7 @@ bool InitEnv()
         delete stub;
         return false;
     }
-    FuzzEnv *env = new(std::nothrow) FuzzEnv { stub, session, stub->payloadProtectStaticVcode, 0 };
+    FuzzEnv *env = new (std::nothrow) FuzzEnv { stub, session, stub->payloadProtectStaticVcode, 0 };
     if (env == nullptr) {
         delete session;
         delete stub;
@@ -217,8 +226,9 @@ bool InitEnv()
     return true;
 }
 
-// Build a packet that passes OnRead()'s framing and DecryptPayload()'s vCode gate,
-// so the fuzzer reaches FetchCommand() instead of dying on the first check.
+// Build a packet that passes OnRead()'s framing and DecryptPayload()'s vCode
+// gate, so the fuzzer reaches FetchCommand() instead of dying on the first
+// check.
 void BuildStructuredPacket(const FuzzInput &in, std::vector<uint8_t> &out)
 {
     FuzzPayloadProtect protect = {};
@@ -311,35 +321,40 @@ bool FuzzDecryptPayload(const uint8_t *data, size_t size)
     g_env->session->isDead = (in.flags & FLAG_SESSION_DEAD) != 0;
 
     switch (in.mode) {
-        case MODE_DECRYPT_DIRECT:
-            RunDecryptDirect(buf);
-            break;
-        case MODE_FETCH_IO_BUF:
-            RunFetchIoBuf(buf);
-            break;
-        case MODE_ON_READ:
-        default:
-            (void)g_env->stub->OnRead(g_env->session, buf.data(), static_cast<int>(buf.size()));
-            break;
+    case MODE_DECRYPT_DIRECT:
+        RunDecryptDirect(buf);
+        break;
+    case MODE_FETCH_IO_BUF:
+        RunFetchIoBuf(buf);
+        break;
+    case MODE_ON_READ:
+    default:
+        (void)g_env->stub->OnRead(g_env->session, buf.data(), static_cast<int>(buf.size()));
+        break;
     }
     g_env->stub->payloadEnd = nullptr;
     return true;
 }
 
-std::vector<uint8_t> MakeSeed(uint8_t mode, uint8_t flags, uint32_t channelId, uint32_t commandFlag,
-                              uint8_t checkSum, uint16_t splitHint, const std::string &body = {})
+std::vector<uint8_t> MakeSeed(uint8_t mode,
+                              uint8_t flags,
+                              uint32_t channelId,
+                              uint32_t commandFlag,
+                              uint8_t checkSum,
+                              uint16_t splitHint,
+                              const std::string &body = {})
 {
     std::vector<uint8_t> input(CTRL_SIZE + body.size(), 0);
     input[OFFSET_MODE] = mode;
     input[OFFSET_FLAGS] = flags;
     input[OFFSET_CHANNEL_ID] = static_cast<uint8_t>(channelId);
     input[OFFSET_CHANNEL_ID + 1] = static_cast<uint8_t>(channelId >> SHIFT_BYTE);
-    input[OFFSET_CHANNEL_ID + 2] = static_cast<uint8_t>(channelId >> SHIFT_WORD);
-    input[OFFSET_CHANNEL_ID + 3] = static_cast<uint8_t>(channelId >> SHIFT_DWORD);
+    input[OFFSET_CHANNEL_ID + SECOND_BYTE_OFFSET] = static_cast<uint8_t>(channelId >> SHIFT_WORD);
+    input[OFFSET_CHANNEL_ID + THIRD_BYTE_OFFSET] = static_cast<uint8_t>(channelId >> SHIFT_DWORD);
     input[OFFSET_COMMAND_FLAG] = static_cast<uint8_t>(commandFlag);
     input[OFFSET_COMMAND_FLAG + 1] = static_cast<uint8_t>(commandFlag >> SHIFT_BYTE);
-    input[OFFSET_COMMAND_FLAG + 2] = static_cast<uint8_t>(commandFlag >> SHIFT_WORD);
-    input[OFFSET_COMMAND_FLAG + 3] = static_cast<uint8_t>(commandFlag >> SHIFT_DWORD);
+    input[OFFSET_COMMAND_FLAG + SECOND_BYTE_OFFSET] = static_cast<uint8_t>(commandFlag >> SHIFT_WORD);
+    input[OFFSET_COMMAND_FLAG + THIRD_BYTE_OFFSET] = static_cast<uint8_t>(commandFlag >> SHIFT_DWORD);
     input[OFFSET_CHECKSUM] = checkSum;
     input[OFFSET_SPLIT_HINT] = static_cast<uint8_t>(splitHint);
     input[OFFSET_SPLIT_HINT + 1] = static_cast<uint8_t>(splitHint >> SHIFT_BYTE);
@@ -370,8 +385,8 @@ void RunSeedBank()
     for (uint8_t mode : modes) {
         for (uint8_t flag : flags) {
             for (const auto &body : bodies) {
-                std::vector<uint8_t> input = MakeSeed(mode, flag, UINT32_MAX, CMD_SHELL_DATA, UINT8_MAX,
-                                                      511, body);
+                std::vector<uint8_t> input =
+                    MakeSeed(mode, flag, UINT32_MAX, CMD_SHELL_DATA, UINT8_MAX, SEED_SPLIT_HINT, body);
                 (void)FuzzDecryptPayload(input.data(), input.size());
             }
         }

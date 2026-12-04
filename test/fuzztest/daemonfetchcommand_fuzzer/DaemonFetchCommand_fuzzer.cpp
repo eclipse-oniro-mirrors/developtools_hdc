@@ -61,23 +61,46 @@ constexpr uint32_t SHIFT_BYTE = 8;
 constexpr uint32_t SHIFT_WORD = 16;
 constexpr uint32_t SHIFT_DWORD = 24;
 constexpr uint32_t DEFAULT_SESSION_ID = 0x48444346;
+constexpr size_t SECOND_BYTE_OFFSET = 2;
+constexpr size_t THIRD_BYTE_OFFSET = 3;
+constexpr uint8_t HANDSHAKE_VERSION_COUNT = 5;
+constexpr uint8_t HANDSHAKE_BUF_COUNT = 3;
+constexpr uint8_t STRUCTURED_AUTH_TYPE_INDEX = 6;
+constexpr uint8_t STRUCTURED_VERSION_INDEX = 4;
+constexpr uint8_t STRUCTURED_HS_BUF_INDEX = 1;
+constexpr size_t SEED_BODY_SIZE = 64;
 
 using FuzzHandShake = HdcSessionBase::SessionHandShake;
 
 // Every command FetchCommand() switches on or routes onward, plus values that
 // must never arrive.
 const uint16_t CMD_TABLE[] = {
-    CMD_KERNEL_HANDSHAKE,      CMD_KERNEL_CHANNEL_CLOSE, CMD_HEARTBEAT_MSG,     CMD_SHELL_INIT,
-    CMD_SHELL_DATA,            CMD_UNITY_EXECUTE,        CMD_UNITY_EXECUTE_EX,  CMD_UNITY_BUGREPORT_INIT,
-    CMD_UNITY_BUGREPORT_DATA,  CMD_FILE_INIT,            CMD_FILE_DATA,         CMD_APP_CHECK,
-    CMD_APP_UNINSTALL,         CMD_FORWARD_INIT,         CMD_FORWARD_DATA,      CMD_JDWP_LIST,
-    CMD_SSL_HANDSHAKE,         0,                        0xFFFF,
+    CMD_KERNEL_HANDSHAKE,
+    CMD_KERNEL_CHANNEL_CLOSE,
+    CMD_HEARTBEAT_MSG,
+    CMD_SHELL_INIT,
+    CMD_SHELL_DATA,
+    CMD_UNITY_EXECUTE,
+    CMD_UNITY_EXECUTE_EX,
+    CMD_UNITY_BUGREPORT_INIT,
+    CMD_UNITY_BUGREPORT_DATA,
+    CMD_FILE_INIT,
+    CMD_FILE_DATA,
+    CMD_APP_CHECK,
+    CMD_APP_UNINSTALL,
+    CMD_FORWARD_INIT,
+    CMD_FORWARD_DATA,
+    CMD_JDWP_LIST,
+    CMD_SSL_HANDSHAKE,
+    0,
+    0xFFFF,
 };
 constexpr size_t CMD_TABLE_COUNT = sizeof(CMD_TABLE) / sizeof(CMD_TABLE[0]);
 
 const uint8_t AUTH_TYPES[] = {
-    HdcSessionBase::AUTH_NONE,     HdcSessionBase::AUTH_TOKEN,   HdcSessionBase::AUTH_SIGNATURE,
-    HdcSessionBase::AUTH_PUBLICKEY, HdcSessionBase::AUTH_OK,     HdcSessionBase::AUTH_FAIL,
+    HdcSessionBase::AUTH_NONE,        HdcSessionBase::AUTH_TOKEN,
+    HdcSessionBase::AUTH_SIGNATURE,   HdcSessionBase::AUTH_PUBLICKEY,
+    HdcSessionBase::AUTH_OK,          HdcSessionBase::AUTH_FAIL,
     HdcSessionBase::AUTH_SSL_TLS_PSK, 0xFF,
 };
 constexpr size_t AUTH_TYPE_COUNT = sizeof(AUTH_TYPES) / sizeof(AUTH_TYPES[0]);
@@ -99,7 +122,9 @@ struct FuzzInput {
 // RSA/HUKS and child processes.
 class StubDaemon : public HdcDaemon {
 public:
-    StubDaemon() : HdcDaemon(false), stubSession(nullptr) {}
+    StubDaemon() : HdcDaemon(false), stubSession(nullptr)
+    {
+    }
     ~StubDaemon() override = default;
 
     // Send() resolves the session with OP_QUERY_REF. Answering null makes every
@@ -118,8 +143,12 @@ public:
     // The real RedirectToTask() constructs HdcShell / HdcFile / HdcDaemonForward
     // tasks, forks processes and opens files. Record the arguments instead; this
     // is also the oracle for a negative or out of range payload reaching a task.
-    bool RedirectToTask(HTaskInfo hTaskInfo, HSession hSession, const uint32_t channelId, const uint16_t command,
-                        uint8_t *payload, const int payloadSize) override
+    bool RedirectToTask(HTaskInfo hTaskInfo,
+                        HSession hSession,
+                        const uint32_t channelId,
+                        const uint16_t command,
+                        uint8_t *payload,
+                        const int payloadSize) override
     {
         ++redirectCalls;
         lastCommand = command;
@@ -137,7 +166,9 @@ public:
         }
         return true;
     }
-    void FreeSession(const uint32_t sessionId) override {}
+    void FreeSession(const uint32_t sessionId) override
+    {
+    }
 
     HSession stubSession;
     const uint8_t *payloadEnd = nullptr;
@@ -186,9 +217,8 @@ void DecodeInput(const uint8_t *data, size_t size, FuzzInput &in)
     if (ctrlLen > 0) {
         (void)memcpy_s(ctrl, sizeof(ctrl), data, ctrlLen);
     }
-    in.command = ((ctrl[OFFSET_COMMAND] & CMD_FLAG_RAW) != 0)
-                     ? ReadU16(ctrl + OFFSET_COMMAND)
-                     : CMD_TABLE[ctrl[OFFSET_COMMAND] % CMD_TABLE_COUNT];
+    in.command = ((ctrl[OFFSET_COMMAND] & CMD_FLAG_RAW) != 0) ? ReadU16(ctrl + OFFSET_COMMAND)
+                                                              : CMD_TABLE[ctrl[OFFSET_COMMAND] % CMD_TABLE_COUNT];
     in.channelId = ReadU32(ctrl + OFFSET_CHANNEL_ID);
     in.sessionId = ReadU32(ctrl + OFFSET_SESSION_ID);
     in.flags = ctrl[OFFSET_FLAGS];
@@ -200,25 +230,26 @@ void DecodeInput(const uint8_t *data, size_t size, FuzzInput &in)
 }
 
 // HandDaemonAuth() compares handshake.version against "Ver: 3.0.0b" with plain
-// operator< on std::string, so the ordering itself is part of the attack surface.
+// operator< on std::string, so the ordering itself is part of the attack
+// surface.
 string BuildVersion(uint8_t sel)
 {
     enum Item : uint8_t { ZERO = 0, ONE, TWO, THREE, FOUR };
     switch (sel) {
-        case ZERO:
-            return "";
-        case ONE:
-            return "Ver: 3.0.0b";
-        case TWO:
-            return "Ver: 3.0.0a";
-        case THREE:
-            // lexicographically smaller than "Ver: 3.0.0b" but a newer release
-            return "Ver: 10.0.0a";
-        case FOUR:
-            // the value this build actually accepts at daemon.cpp:1066
-            return Base::GetVersion() + HDC_MSG_HASH;
-        default:
-            return "Ver: 0.0.0z";
+    case ZERO:
+        return "";
+    case ONE:
+        return "Ver: 3.0.0b";
+    case TWO:
+        return "Ver: 3.0.0a";
+    case THREE:
+        // lexicographically smaller than "Ver: 3.0.0b" but a newer release
+        return "Ver: 10.0.0a";
+    case FOUR:
+        // the value this build actually accepts at daemon.cpp:1066
+        return Base::GetVersion() + HDC_MSG_HASH;
+    default:
+        return "Ver: 0.0.0z";
     }
 }
 
@@ -226,19 +257,20 @@ string BuildHsBuf(uint8_t sel, const FuzzInput &in)
 {
     enum Item : uint8_t { ZERO = 0, ONE, TWO };
     switch (sel) {
-        case ZERO:
-            return "";
-        case ONE: {
-            // well formed TLV, drives GetServerCapability() and ParsePeerSupportFeatures()
-            string buf;
-            Base::TlvAppend(buf, TAG_AUTH_TYPE, std::to_string(AuthVerifyType::RSA_3072_SHA512));
-            return buf;
-        }
-        case TWO:
-            // truncated TLV header, TlvToStringMap() must reject it
-            return "ab";
-        default:
-            return string(reinterpret_cast<const char *>(in.body), in.bodySize);
+    case ZERO:
+        return "";
+    case ONE: {
+        // well formed TLV, drives GetServerCapability() and
+        // ParsePeerSupportFeatures()
+        string buf;
+        Base::TlvAppend(buf, TAG_AUTH_TYPE, std::to_string(AuthVerifyType::RSA_3072_SHA512));
+        return buf;
+    }
+    case TWO:
+        // truncated TLV header, TlvToStringMap() must reject it
+        return "ab";
+    default:
+        return string(reinterpret_cast<const char *>(in.body), in.bodySize);
     }
 }
 
@@ -257,7 +289,7 @@ void BuildStructuredHandshake(const FuzzInput &in, std::vector<uint8_t> &out)
 
 HSession BuildStubSession(StubDaemon *daemon)
 {
-    HSession session = new(std::nothrow) HdcSession();
+    HSession session = new (std::nothrow) HdcSession();
     if (session == nullptr) {
         return nullptr;
     }
@@ -272,8 +304,8 @@ HSession BuildStubSession(StubDaemon *daemon)
     session->stat.dataRecvBytes = 0;
     session->stat.dataSendBytes = 0;
     // ClearOwnTasks() and DispatchTaskData() -> AdminTask() need a real map.
-    session->mapTask = new(std::nothrow) std::map<uint32_t, HTaskInfo>();
-    session->listKey = new(std::nothrow) std::list<void *>();
+    session->mapTask = new (std::nothrow) std::map<uint32_t, HTaskInfo>();
+    session->listKey = new (std::nothrow) std::list<void *>();
     return session;
 }
 
@@ -283,7 +315,7 @@ bool InitEnv()
         return true;
     }
     Base::SetLogLevel(LOG_OFF);
-    StubDaemon *daemon = new(std::nothrow) StubDaemon();
+    StubDaemon *daemon = new (std::nothrow) StubDaemon();
     if (daemon == nullptr) {
         return false;
     }
@@ -293,7 +325,7 @@ bool InitEnv()
         return false;
     }
     daemon->stubSession = session;
-    FuzzEnv *env = new(std::nothrow) FuzzEnv { daemon, session };
+    FuzzEnv *env = new (std::nothrow) FuzzEnv { daemon, session };
     if (env == nullptr) {
         delete session;
         delete daemon;
@@ -356,8 +388,8 @@ bool FuzzFetchCommand(const uint8_t *data, size_t size)
 
     StubDaemon *daemon = g_env->daemon;
     daemon->payloadEnd = payloadPtr + payload.size();
-    bool ret = daemon->FetchCommand(g_env->session, in.channelId, in.command, payloadPtr,
-                                    static_cast<int>(payload.size()));
+    bool ret =
+        daemon->FetchCommand(g_env->session, in.channelId, in.command, payloadPtr, static_cast<int>(payload.size()));
     if (!ret) {
         WRITE_LOG(LOG_FATAL, "FuzzFetchCommand ret false");
     }
@@ -365,20 +397,25 @@ bool FuzzFetchCommand(const uint8_t *data, size_t size)
     return true;
 }
 
-std::vector<uint8_t> MakeSeed(uint8_t command, uint32_t channelId, uint32_t sessionId, uint8_t flags,
-                              uint8_t authType = 0, uint8_t version = 0, uint8_t hsBuf = 0,
+std::vector<uint8_t> MakeSeed(uint8_t command,
+                              uint32_t channelId,
+                              uint32_t sessionId,
+                              uint8_t flags,
+                              uint8_t authType = 0,
+                              uint8_t version = 0,
+                              uint8_t hsBuf = 0,
                               const std::string &body = {})
 {
     std::vector<uint8_t> input(CTRL_SIZE + body.size(), 0);
     input[OFFSET_COMMAND] = command;
     input[OFFSET_CHANNEL_ID] = static_cast<uint8_t>(channelId);
     input[OFFSET_CHANNEL_ID + 1] = static_cast<uint8_t>(channelId >> SHIFT_BYTE);
-    input[OFFSET_CHANNEL_ID + 2] = static_cast<uint8_t>(channelId >> SHIFT_WORD);
-    input[OFFSET_CHANNEL_ID + 3] = static_cast<uint8_t>(channelId >> SHIFT_DWORD);
+    input[OFFSET_CHANNEL_ID + SECOND_BYTE_OFFSET] = static_cast<uint8_t>(channelId >> SHIFT_WORD);
+    input[OFFSET_CHANNEL_ID + THIRD_BYTE_OFFSET] = static_cast<uint8_t>(channelId >> SHIFT_DWORD);
     input[OFFSET_SESSION_ID] = static_cast<uint8_t>(sessionId);
     input[OFFSET_SESSION_ID + 1] = static_cast<uint8_t>(sessionId >> SHIFT_BYTE);
-    input[OFFSET_SESSION_ID + 2] = static_cast<uint8_t>(sessionId >> SHIFT_WORD);
-    input[OFFSET_SESSION_ID + 3] = static_cast<uint8_t>(sessionId >> SHIFT_DWORD);
+    input[OFFSET_SESSION_ID + SECOND_BYTE_OFFSET] = static_cast<uint8_t>(sessionId >> SHIFT_WORD);
+    input[OFFSET_SESSION_ID + THIRD_BYTE_OFFSET] = static_cast<uint8_t>(sessionId >> SHIFT_DWORD);
     input[OFFSET_FLAGS] = flags;
     input[OFFSET_HS_AUTH_TYPE] = authType;
     input[OFFSET_HS_VERSION] = version;
@@ -392,18 +429,26 @@ std::vector<uint8_t> MakeSeed(uint8_t command, uint32_t channelId, uint32_t sess
 void RunSeedBank()
 {
     for (size_t i = 0; i < CMD_TABLE_COUNT; ++i) {
-        std::vector<uint8_t> input = MakeSeed(static_cast<uint8_t>(i), static_cast<uint32_t>(i + 1),
-                                              DEFAULT_SESSION_ID, FLAG_HANDSHAKE_OK | FLAG_AUTH_STATE_OK,
-                                              static_cast<uint8_t>(i), static_cast<uint8_t>(i),
-                                              static_cast<uint8_t>(i), "seed");
+        std::vector<uint8_t> input = MakeSeed(static_cast<uint8_t>(i),
+                                              static_cast<uint32_t>(i + 1),
+                                              DEFAULT_SESSION_ID,
+                                              FLAG_HANDSHAKE_OK | FLAG_AUTH_STATE_OK,
+                                              static_cast<uint8_t>(i),
+                                              static_cast<uint8_t>(i),
+                                              static_cast<uint8_t>(i),
+                                              "seed");
         (void)FuzzFetchCommand(input.data(), input.size());
     }
 
     for (uint8_t auth = 0; auth < AUTH_TYPE_COUNT; ++auth) {
-        for (uint8_t version = 0; version < 5; ++version) {
-            std::vector<uint8_t> input = MakeSeed(0, 1, DEFAULT_SESSION_ID,
+        for (uint8_t version = 0; version < HANDSHAKE_VERSION_COUNT; ++version) {
+            std::vector<uint8_t> input = MakeSeed(0,
+                                                  1,
+                                                  DEFAULT_SESSION_ID,
                                                   FLAG_STRUCTURED_HS | FLAG_HANDSHAKE_OK | FLAG_AUTH_STATE_OK,
-                                                  auth, version, static_cast<uint8_t>(version % 3));
+                                                  auth,
+                                                  version,
+                                                  static_cast<uint8_t>(version % HANDSHAKE_BUF_COUNT));
             (void)FuzzFetchCommand(input.data(), input.size());
         }
     }
@@ -418,8 +463,14 @@ void RunSeedBank()
     };
     for (uint8_t command : { 0, 1, 2, 3, 6, 9, 12, 13, 14, 17, 18 }) {
         for (uint8_t flags : flagSets) {
-            std::vector<uint8_t> input = MakeSeed(command, UINT32_MAX, UINT32_MAX, flags, 6, 4, 1,
-                                                  std::string(64, 'a'));
+            std::vector<uint8_t> input = MakeSeed(command,
+                                                  UINT32_MAX,
+                                                  UINT32_MAX,
+                                                  flags,
+                                                  STRUCTURED_AUTH_TYPE_INDEX,
+                                                  STRUCTURED_VERSION_INDEX,
+                                                  STRUCTURED_HS_BUF_INDEX,
+                                                  std::string(SEED_BODY_SIZE, 'a'));
             (void)FuzzFetchCommand(input.data(), input.size());
         }
     }

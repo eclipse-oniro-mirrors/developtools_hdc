@@ -26,6 +26,19 @@
 namespace Hdc {
 namespace {
 constexpr size_t HEADER_SIZE = 2;
+constexpr size_t SELECTOR_CASE_COUNT = 8;
+constexpr uint8_t SELECTOR_ENOBUFS = 0;
+constexpr uint8_t SELECTOR_EOF = 1;
+constexpr uint8_t SELECTOR_UV_EOF = 2;
+constexpr uint8_t SELECTOR_ERROR = 3;
+constexpr uint8_t SELECTOR_PID = 4;
+constexpr uint8_t SELECTOR_SHORT_PACKET = 5;
+constexpr uint8_t SELECTOR_SHORT_DATA = 6;
+constexpr ssize_t PID_LENGTH = 4;
+constexpr ssize_t SHORT_PACKET_LENGTH = 3;
+constexpr ssize_t SHORT_DATA_LENGTH = 5;
+constexpr size_t LIST_BUFFER_SIZE = 64;
+constexpr size_t LIST_STRIDE = 13;
 
 class HdcJdwpFuzzer {
 public:
@@ -49,23 +62,23 @@ void DrainLoop(uv_loop_t *loop)
 
 ssize_t SelectReadLength(uint8_t selector, size_t size)
 {
-    switch (selector % 8) {
-        case 0:
-            return UV_ENOBUFS;
-        case 1:
-            return 0;
-        case 2:
-            return UV_EOF;
-        case 3:
-            return -1;
-        case 4:
-            return 4;
-        case 5:
-            return 3;
-        case 6:
-            return 5;
-        default:
-            return static_cast<ssize_t>(size);
+    switch (selector % SELECTOR_CASE_COUNT) {
+    case SELECTOR_ENOBUFS:
+        return UV_ENOBUFS;
+    case SELECTOR_EOF:
+        return 0;
+    case SELECTOR_UV_EOF:
+        return UV_EOF;
+    case SELECTOR_ERROR:
+        return -1;
+    case SELECTOR_PID:
+        return PID_LENGTH;
+    case SELECTOR_SHORT_PACKET:
+        return SHORT_PACKET_LENGTH;
+    case SELECTOR_SHORT_DATA:
+        return SHORT_DATA_LENGTH;
+    default:
+        return static_cast<ssize_t>(size);
     }
 }
 
@@ -85,7 +98,7 @@ void ReleaseUninitializedContext(HdcJdwp *jdwp, HdcJdwp::HCtxJdwp ctx)
 
 bool OpenContextPipe(HdcJdwp *jdwp, HdcJdwp::HCtxJdwp ctx, int *peerFd)
 {
-    int sockets[2] = {-1, -1};
+    int sockets[2] = { -1, -1 };
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
         return false;
     }
@@ -129,7 +142,7 @@ void DriveReadStream(HdcJdwp *jdwp, const uint8_t *data, size_t size, uint8_t se
         (void)memcpy_s(ctx->buf, sizeof(ctx->buf), data, copyLen);
     }
     ssize_t nread = SelectReadLength(selector, copyLen);
-    if (selector % 8 == 4) {
+    if (selector % SELECTOR_CASE_COUNT == SELECTOR_PID) {
         // Non-JS JDWP clients send exactly four ASCII bytes containing the PID.
         copyLen = sizeof(uint32_t);
         (void)memcpy_s(ctx->buf, sizeof(ctx->buf), "1234", copyLen);
@@ -174,8 +187,8 @@ void DriveAdministration(HdcJdwp *jdwp, uint8_t selector, size_t size)
     jdwp->AdminContext(OP_CLEAR, pid, nullptr);
     jdwp->FreeContext(ctx);
 
-    std::array<char, 64> listBuffer = {};
-    for (size_t i = 0; i < listBuffer.size(); i += 13) {
+    std::array<char, LIST_BUFFER_SIZE> listBuffer = {};
+    for (size_t i = 0; i < listBuffer.size(); i += LIST_STRIDE) {
         (void)jdwp->JdwpProcessListMsg(listBuffer.data(), i, static_cast<uint8_t>(size));
     }
     (void)jdwp->JdwpProcessListMsg(listBuffer.data(), listBuffer.size(), selector);

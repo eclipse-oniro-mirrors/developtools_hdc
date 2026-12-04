@@ -37,7 +37,19 @@ constexpr size_t OFFSET_READ_RESULT = 3;
 constexpr size_t OFFSET_SESSION_ID = 4;
 constexpr size_t OFFSET_PAYLOAD_SIZE = 8;
 constexpr size_t HEADER_SIZE = 12;
+constexpr size_t USB_HEADER_OPTION_INDEX = 2;
+constexpr size_t USB_HEADER_SESSION_0_INDEX = 3;
+constexpr size_t USB_HEADER_SESSION_1_INDEX = 4;
+constexpr size_t USB_HEADER_SESSION_2_INDEX = 5;
+constexpr size_t USB_HEADER_SESSION_3_INDEX = 6;
+constexpr size_t USB_HEADER_SIZE_0_INDEX = 7;
+constexpr size_t USB_HEADER_SIZE_1_INDEX = 8;
+constexpr size_t USB_HEADER_SIZE_2_INDEX = 9;
+constexpr size_t USB_HEADER_SIZE_3_INDEX = 10;
 constexpr size_t MAX_PAYLOAD_SIZE = 64 * 1024;
+constexpr size_t BYTE_OFFSET_1 = 1;
+constexpr size_t BYTE_OFFSET_2 = 2;
+constexpr size_t BYTE_OFFSET_3 = 3;
 constexpr uint8_t FLAG_ALIVE = 0x01;
 constexpr uint8_t FLAG_CLOSE_BULK_IN = 0x02;
 constexpr uint8_t FLAG_CLOSE_BULK_OUT = 0x04;
@@ -45,6 +57,15 @@ constexpr uint8_t FLAG_QUEUED_READ = 0x08;
 constexpr uint8_t ACTION_RESET = 0x01;
 constexpr uint8_t ACTION_HEADER = 0x02;
 constexpr uint8_t ACTION_ANTIQUE = 0x04;
+constexpr uint8_t ACTION_WRITABLE = 0x01;
+constexpr int16_t ANTIQUE_PACKET_SIZE = 24;
+constexpr uint8_t RUN_MODE_AVAILABLE_PACKET = 0;
+constexpr uint8_t RUN_MODE_SEND_IO = 1;
+constexpr uint8_t RUN_MODE_PROTOCOL = 2;
+constexpr uint8_t RUN_MODE_ON_USB_READ = 3;
+constexpr uint8_t RUN_MODE_DISPATCH = 4;
+constexpr uint8_t RUN_MODE_WATCH_TIMER = 5;
+constexpr uint8_t RUN_MODE_COUNT = 6;
 constexpr uint32_t SHIFT_BYTE = 8;
 constexpr uint32_t SHIFT_WORD = 16;
 constexpr uint32_t SHIFT_DWORD = 24;
@@ -54,7 +75,9 @@ constexpr int IO_ERROR_RESULT = -5;
 
 class UsbStubDaemon : public HdcDaemon {
 public:
-    UsbStubDaemon() : HdcDaemon(false) {}
+    UsbStubDaemon() : HdcDaemon(false)
+    {
+    }
     ~UsbStubDaemon() override = default;
 
     HSession AdminSession(const uint8_t op, const uint32_t sessionId, HSession hInput) override
@@ -88,10 +111,9 @@ UsbEnv *g_env = nullptr;
 
 uint32_t ReadU32(const uint8_t *data, size_t offset)
 {
-    return static_cast<uint32_t>(data[offset]) |
-           (static_cast<uint32_t>(data[offset + 1]) << SHIFT_BYTE) |
-           (static_cast<uint32_t>(data[offset + 2]) << SHIFT_WORD) |
-           (static_cast<uint32_t>(data[offset + 3]) << SHIFT_DWORD);
+    return static_cast<uint32_t>(data[offset]) | (static_cast<uint32_t>(data[offset + 1]) << SHIFT_BYTE) |
+           (static_cast<uint32_t>(data[offset + BYTE_OFFSET_2]) << SHIFT_WORD) |
+           (static_cast<uint32_t>(data[offset + BYTE_OFFSET_3]) << SHIFT_DWORD);
 }
 
 void ClosePipePair(int fds[2])
@@ -136,29 +158,30 @@ bool InitEnv()
         return true;
     }
     Base::SetLogLevel(LOG_OFF);
-    UsbStubDaemon *daemon = new(std::nothrow) UsbStubDaemon();
+    UsbStubDaemon *daemon = new (std::nothrow) UsbStubDaemon();
     if (daemon == nullptr) {
         return false;
     }
-    HdcDaemonUSB *usb = new(std::nothrow) HdcDaemonUSB(false, daemon);
+    HdcDaemonUSB *usb = new (std::nothrow) HdcDaemonUSB(false, daemon);
     if (usb == nullptr) {
         delete daemon;
         return false;
     }
     usb->ctxRecv.bufSizeMax = MAX_PAYLOAD_SIZE;
-    usb->ctxRecv.buf = new(std::nothrow) uint8_t[usb->ctxRecv.bufSizeMax]();
+    usb->ctxRecv.buf = new (std::nothrow) uint8_t[usb->ctxRecv.bufSizeMax]();
     if (usb->ctxRecv.buf == nullptr) {
         delete usb;
         delete daemon;
         return false;
     }
-    UsbEnv *env = new(std::nothrow) UsbEnv { daemon, usb };
+    UsbEnv *env = new (std::nothrow) UsbEnv { daemon, usb };
     if (env == nullptr) {
         delete usb;
         delete daemon;
         return false;
     }
-    // Deliberately leaked so the libuv loop and callback state survive all inputs.
+    // Deliberately leaked so the libuv loop and callback state survive all
+    // inputs.
     g_env = env;
     return true;
 }
@@ -168,15 +191,15 @@ void BuildUsbHeader(uint8_t *header, uint32_t sessionId, uint8_t option, uint32_
     (void)memset_s(header, HEADER_SIZE, 0, HEADER_SIZE);
     header[0] = 'U';
     header[1] = 'B';
-    header[2] = option;
-    header[3] = static_cast<uint8_t>(sessionId >> SHIFT_DWORD);
-    header[4] = static_cast<uint8_t>(sessionId >> SHIFT_WORD);
-    header[5] = static_cast<uint8_t>(sessionId >> SHIFT_BYTE);
-    header[6] = static_cast<uint8_t>(sessionId);
-    header[7] = static_cast<uint8_t>(dataSize >> SHIFT_DWORD);
-    header[8] = static_cast<uint8_t>(dataSize >> SHIFT_WORD);
-    header[9] = static_cast<uint8_t>(dataSize >> SHIFT_BYTE);
-    header[10] = static_cast<uint8_t>(dataSize);
+    header[USB_HEADER_OPTION_INDEX] = option;
+    header[USB_HEADER_SESSION_0_INDEX] = static_cast<uint8_t>(sessionId >> SHIFT_DWORD);
+    header[USB_HEADER_SESSION_1_INDEX] = static_cast<uint8_t>(sessionId >> SHIFT_WORD);
+    header[USB_HEADER_SESSION_2_INDEX] = static_cast<uint8_t>(sessionId >> SHIFT_BYTE);
+    header[USB_HEADER_SESSION_3_INDEX] = static_cast<uint8_t>(sessionId);
+    header[USB_HEADER_SIZE_0_INDEX] = static_cast<uint8_t>(dataSize >> SHIFT_DWORD);
+    header[USB_HEADER_SIZE_1_INDEX] = static_cast<uint8_t>(dataSize >> SHIFT_WORD);
+    header[USB_HEADER_SIZE_2_INDEX] = static_cast<uint8_t>(dataSize >> SHIFT_BYTE);
+    header[USB_HEADER_SIZE_3_INDEX] = static_cast<uint8_t>(dataSize);
 }
 
 void RunAvailablePacket(const uint8_t *data, size_t size)
@@ -270,24 +293,22 @@ void RunOnUsbRead(const uint8_t *data, size_t size)
     uint32_t sessionId = size >= OFFSET_SESSION_ID + 4 ? ReadU32(data, OFFSET_SESSION_ID) : 0x10203040;
     uint8_t action = size > OFFSET_ACTION ? data[OFFSET_ACTION] : 0;
     if ((action & ACTION_ANTIQUE) != 0) {
-        readResult = 24;
-        (void)memset_s(env->usb->ctxRecv.buf, env->usb->ctxRecv.bufSizeMax, 0, 24);
+        readResult = ANTIQUE_PACKET_SIZE;
+        (void)memset_s(env->usb->ctxRecv.buf, env->usb->ctxRecv.bufSizeMax, 0, ANTIQUE_PACKET_SIZE);
         env->usb->ctxRecv.buf[0] = 0x43;
-        env->usb->ctxRecv.buf[1] = 0x4e;
-        env->usb->ctxRecv.buf[2] = 0x58;
-        env->usb->ctxRecv.buf[3] = 0x4e;
+        env->usb->ctxRecv.buf[BYTE_OFFSET_1] = 0x4e;
+        env->usb->ctxRecv.buf[BYTE_OFFSET_2] = 0x58;
+        env->usb->ctxRecv.buf[BYTE_OFFSET_3] = 0x4e;
     } else if ((action & ACTION_HEADER) != 0) {
         readResult = HEADER_SIZE;
-        BuildUsbHeader(header, sessionId,
-                       (action & ACTION_RESET) != 0 ? USB_OPTION_RESET : USB_OPTION_HEADER, 0);
+        BuildUsbHeader(header, sessionId, (action & ACTION_RESET) != 0 ? USB_OPTION_RESET : USB_OPTION_HEADER, 0);
         (void)memcpy_s(env->usb->ctxRecv.buf, env->usb->ctxRecv.bufSizeMax, header, HEADER_SIZE);
     } else if (readResult > 0 && size > OFFSET_PAYLOAD_SIZE) {
-        size_t payloadSize = std::min(static_cast<size_t>(readResult),
-                                      std::min(size - OFFSET_PAYLOAD_SIZE,
-                                               static_cast<size_t>(env->usb->ctxRecv.bufSizeMax)));
+        size_t payloadSize =
+            std::min(static_cast<size_t>(readResult),
+                     std::min(size - OFFSET_PAYLOAD_SIZE, static_cast<size_t>(env->usb->ctxRecv.bufSizeMax)));
         readResult = static_cast<int16_t>(payloadSize);
-        (void)memcpy_s(env->usb->ctxRecv.buf, env->usb->ctxRecv.bufSizeMax,
-                       data + OFFSET_PAYLOAD_SIZE, payloadSize);
+        (void)memcpy_s(env->usb->ctxRecv.buf, env->usb->ctxRecv.bufSizeMax, data + OFFSET_PAYLOAD_SIZE, payloadSize);
     }
 
     HdcSession session;
@@ -331,9 +352,8 @@ void RunDispatch(const uint8_t *data, size_t size)
     }
     session.dataPipe[STREAM_MAIN].data = &session;
     env->daemon->session = &session;
-    env->usb->currentSessionId = size > OFFSET_FLAGS && (data[OFFSET_FLAGS] & FLAG_QUEUED_READ) != 0
-                                     ? sessionId + 1
-                                     : sessionId;
+    env->usb->currentSessionId =
+        size > OFFSET_FLAGS && (data[OFFSET_FLAGS] & FLAG_QUEUED_READ) != 0 ? sessionId + 1 : sessionId;
     env->usb->usbHandle.payloadSize = 1;
     uint8_t payload[4] = { 0x55, 0x42, 0x01, 0x00 };
     (void)env->usb->DispatchToWorkThread(sessionId, payload, sizeof(payload));
@@ -430,29 +450,29 @@ bool FuzzDaemonUsb(const uint8_t *data, size_t size)
     }
     RunSeedBankOnce();
     ResetUsbState();
-    uint8_t mode = size > OFFSET_MODE ? data[OFFSET_MODE] % 6 : 0;
+    uint8_t mode = size > OFFSET_MODE ? data[OFFSET_MODE] % RUN_MODE_COUNT : RUN_MODE_AVAILABLE_PACKET;
     switch (mode) {
-        case 0:
-            RunAvailablePacket(data, size);
-            break;
-        case 1:
-            RunSendIo(data, size);
-            break;
-        case 2:
-            RunProtocol(data, size, (size > OFFSET_ACTION) && (data[OFFSET_ACTION] & 1) != 0);
-            break;
-        case 3:
-            RunOnUsbRead(data, size);
-            break;
-        case 4:
-            RunDispatch(data, size);
-            break;
-        case 5:
-            RunWatchTimer(data, size);
-            break;
-        default:
-            RunClosedEndpoint();
-            break;
+    case RUN_MODE_AVAILABLE_PACKET:
+        RunAvailablePacket(data, size);
+        break;
+    case RUN_MODE_SEND_IO:
+        RunSendIo(data, size);
+        break;
+    case RUN_MODE_PROTOCOL:
+        RunProtocol(data, size, (size > OFFSET_ACTION) && (data[OFFSET_ACTION] & ACTION_WRITABLE) != 0);
+        break;
+    case RUN_MODE_ON_USB_READ:
+        RunOnUsbRead(data, size);
+        break;
+    case RUN_MODE_DISPATCH:
+        RunDispatch(data, size);
+        break;
+    case RUN_MODE_WATCH_TIMER:
+        RunWatchTimer(data, size);
+        break;
+    default:
+        RunClosedEndpoint();
+        break;
     }
     return true;
 }

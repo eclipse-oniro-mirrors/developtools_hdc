@@ -69,6 +69,21 @@ constexpr char LARGE_FILE[] = "/data/local/tmp/hdc_fuzz_common/large.bin";
 constexpr size_t LARGE_FILE_SIZE = 4097;
 constexpr size_t TAR_CHUNK = HEADER_LEN;
 constexpr size_t MAX_FUZZ_PAYLOAD = 1024;
+constexpr size_t LONG_HEADER_NAME_LENGTH = 100;
+constexpr size_t MAX_HEADER_NAME_LENGTH = 254;
+constexpr size_t INVALID_HEADER_NAME_LENGTH = 255;
+constexpr size_t TAR_SIZE_FIELD_LENGTH = 11;
+constexpr size_t HEADER_NAME_PREFIX_LENGTH = 8;
+constexpr size_t MAX_TLV_VALUE_SIZE = 32;
+constexpr size_t TLV_HEADER_WORD_COUNT = 2;
+constexpr size_t TLV_TRAILING_BYTE_SIZE = 2;
+constexpr size_t PATH_CHUNK_MAX_SIZE = 64;
+constexpr size_t ONE_FILE_MAX_COUNT = 2;
+constexpr size_t LARGE_FILE_SIZE_MULTIPLIER = 2;
+constexpr size_t TRUNCATED_TAR_SIZE = 100;
+constexpr size_t FILE_IO_PAYLOAD_SIZE = 4;
+constexpr size_t RSA_INPUT_SIZE = 4;
+constexpr size_t RSA_OUTPUT_SIZE = 64;
 
 void RemoveFile(const std::string &path)
 {
@@ -95,17 +110,15 @@ bool CreateDirectory(const std::string &path)
 bool WriteFile(const std::string &path, const std::vector<uint8_t> &content)
 {
     uv_fs_t req {};
-    int fd = uv_fs_open(nullptr, &req, path.c_str(), UV_FS_O_RDWR | UV_FS_O_CREAT | UV_FS_O_TRUNC,
-                        0600, nullptr);
+    int fd = uv_fs_open(nullptr, &req, path.c_str(), UV_FS_O_RDWR | UV_FS_O_CREAT | UV_FS_O_TRUNC, 0600, nullptr);
     uv_fs_req_cleanup(&req);
     if (fd < 0) {
         return false;
     }
     size_t written = 0;
     while (written < content.size()) {
-        uv_buf_t buffer = uv_buf_init(
-            reinterpret_cast<char *>(const_cast<uint8_t *>(content.data() + written)),
-            static_cast<unsigned int>(content.size() - written));
+        uv_buf_t buffer = uv_buf_init(reinterpret_cast<char *>(const_cast<uint8_t *>(content.data() + written)),
+                                      static_cast<unsigned int>(content.size() - written));
         int result = uv_fs_write(nullptr, &req, fd, &buffer, 1, static_cast<int64_t>(written), nullptr);
         uv_fs_req_cleanup(&req);
         if (result <= 0) {
@@ -184,19 +197,22 @@ void ExerciseHeader(const uint8_t *data, size_t size)
     Header header;
     (void)header.UpdataName("short.txt");
     (void)header.Name();
-    (void)header.UpdataName(std::string(100, 'b'));
+    (void)header.UpdataName(std::string(LONG_HEADER_NAME_LENGTH, 'b'));
     (void)header.Name();
-    (void)header.UpdataName(std::string(254, 'c'));
-    (void)header.UpdataName(std::string(255, 'd'));
+    (void)header.UpdataName(std::string(MAX_HEADER_NAME_LENGTH, 'c'));
+    (void)header.UpdataName(std::string(INVALID_HEADER_NAME_LENGTH, 'd'));
     header.UpdataSize(0);
     (void)header.Size();
-    (void)memcpy_s(header.size, sizeof(header.size), "00000000017", 11);
+    (void)memcpy_s(header.size, sizeof(header.size), "00000000017", TAR_SIZE_FIELD_LENGTH);
     (void)header.Size();
-    (void)memcpy_s(header.size, sizeof(header.size), "00000000018", 11);
+    (void)memcpy_s(header.size, sizeof(header.size), "00000000018", TAR_SIZE_FIELD_LENGTH);
     (void)header.Size();
 
     const TypeFlage fileTypes[] = {
-        TypeFlage::INVALID, TypeFlage::ORDINARYFILE, TypeFlage::DIRECTORY, TypeFlage::RESERVE,
+        TypeFlage::INVALID,
+        TypeFlage::ORDINARYFILE,
+        TypeFlage::DIRECTORY,
+        TypeFlage::RESERVE,
     };
     for (TypeFlage fileType : fileTypes) {
         header.UpdataFileType(fileType);
@@ -209,11 +225,36 @@ void ExerciseHeader(const uint8_t *data, size_t size)
     header.UpdataCheckSum();
     std::vector<uint8_t> encoded = HeaderBytes(header);
     (void)Header(encoded.data(), static_cast<int>(encoded.size()));
-    header.GetBytes(raw.data(), 8);
+    header.GetBytes(raw.data(), HEADER_NAME_PREFIX_LENGTH);
 
-    (void)DecimalToOctalString(static_cast<size_t>(size) + data[0], 11);
+    (void)DecimalToOctalString(static_cast<size_t>(size) + data[0], TAR_SIZE_FIELD_LENGTH);
     (void)StripPrefix("prefix/path", "prefix/");
     (void)StripPrefix("other/path", "prefix/");
+}
+
+void ExerciseTlvMalformed(const std::vector<uint8_t> &serialized, const std::set<uint32_t> &validTags)
+{
+    (void)TlvBuf(serialized.data(), static_cast<uint32_t>(serialized.size()), validTags);
+    (void)TlvBuf(nullptr, 0);
+    (void)TlvBuf(serialized.data(), 1);
+
+    std::vector<uint8_t> duplicate(sizeof(uint32_t) * TLV_HEADER_WORD_COUNT + TLV_TRAILING_BYTE_SIZE, 0);
+    uint32_t tag = 1;
+    uint32_t valueLen = 1;
+    (void)memcpy_s(duplicate.data(), duplicate.size(), &tag, sizeof(tag));
+    (void)memcpy_s(duplicate.data() + sizeof(tag), duplicate.size() - sizeof(tag), &valueLen, sizeof(valueLen));
+    duplicate[sizeof(uint32_t) * TLV_HEADER_WORD_COUNT] = 'a';
+    (void)TlvBuf(duplicate.data(), static_cast<uint32_t>(duplicate.size()));
+
+    std::vector<uint8_t> truncated(sizeof(uint32_t) * TLV_HEADER_WORD_COUNT - 1, 0);
+    (void)TlvBuf(truncated.data(), static_cast<uint32_t>(truncated.size()));
+
+    std::vector<uint8_t> invalidLength(sizeof(uint32_t) * TLV_HEADER_WORD_COUNT, 0);
+    tag = 2;
+    valueLen = TLV_VALUE_MAX_LEN + 2;
+    (void)memcpy_s(invalidLength.data(), invalidLength.size(), &tag, sizeof(tag));
+    (void)memcpy_s(invalidLength.data() + sizeof(tag), invalidLength.size() - sizeof(tag), &valueLen, sizeof(valueLen));
+    (void)TlvBuf(invalidLength.data(), static_cast<uint32_t>(invalidLength.size()));
 }
 
 void ExerciseTlv(const uint8_t *data, size_t size)
@@ -228,16 +269,14 @@ void ExerciseTlv(const uint8_t *data, size_t size)
     TlvBuf tlvs;
     const uint32_t firstTag = 1;
     const uint32_t secondTag = 2;
-    std::string firstValue(reinterpret_cast<const char *>(data),
-                           std::min<size_t>(size, 32));
+    std::string firstValue(reinterpret_cast<const char *>(data), std::min<size_t>(size, MAX_TLV_VALUE_SIZE));
     if (firstValue.empty()) {
         firstValue = "a";
     }
     (void)tlvs.Append(firstTag, firstValue);
     (void)tlvs.Append(firstTag, firstValue);
     (void)tlvs.Append(secondTag, 0, nullptr);
-    (void)tlvs.Append(secondTag, TLV_VALUE_MAX_LEN + 1,
-                      reinterpret_cast<const uint8_t *>(firstValue.data()));
+    (void)tlvs.Append(secondTag, TLV_VALUE_MAX_LEN + 1, reinterpret_cast<const uint8_t *>(firstValue.data()));
     (void)tlvs.Append(secondTag, "second");
     tlvs.Display();
 
@@ -264,32 +303,12 @@ void ExerciseTlv(const uint8_t *data, size_t size)
     std::vector<uint8_t> serialized(bufferSize, 0);
     (void)tlvs.CopyToBuf(serialized.data(), static_cast<uint32_t>(serialized.size()));
     (void)TlvBuf(serialized.data(), static_cast<uint32_t>(serialized.size()));
-    (void)TlvBuf(serialized.data(), static_cast<uint32_t>(serialized.size()), validTags);
-    (void)TlvBuf(nullptr, 0);
-    (void)TlvBuf(serialized.data(), 1);
-
-    std::vector<uint8_t> duplicate(sizeof(uint32_t) * 2 + 2, 0);
-    uint32_t tag = firstTag;
-    uint32_t valueLen = 1;
-    (void)memcpy_s(duplicate.data(), duplicate.size(), &tag, sizeof(tag));
-    (void)memcpy_s(duplicate.data() + sizeof(tag), duplicate.size() - sizeof(tag), &valueLen,
-                   sizeof(valueLen));
-    duplicate[sizeof(uint32_t) * 2] = 'a';
-    (void)TlvBuf(duplicate.data(), static_cast<uint32_t>(duplicate.size()));
-
-    std::vector<uint8_t> truncated(sizeof(uint32_t) * 2 - 1, 0);
-    (void)TlvBuf(truncated.data(), static_cast<uint32_t>(truncated.size()));
-
-    std::vector<uint8_t> invalidLength(sizeof(uint32_t) * 2, 0);
-    tag = secondTag;
-    valueLen = TLV_VALUE_MAX_LEN + 2;
-    (void)memcpy_s(invalidLength.data(), invalidLength.size(), &tag, sizeof(tag));
-    (void)memcpy_s(invalidLength.data() + sizeof(tag), invalidLength.size() - sizeof(tag),
-                   &valueLen, sizeof(valueLen));
-    (void)TlvBuf(invalidLength.data(), static_cast<uint32_t>(invalidLength.size()));
+    ExerciseTlvMalformed(serialized, validTags);
 }
 
-void WriteTarWithHeader(const std::string &path, Header &header, bool appendPayload,
+void WriteTarWithHeader(const std::string &path,
+                        Header &header,
+                        bool appendPayload,
                         const std::vector<uint8_t> &payload = {})
 {
     std::vector<uint8_t> tar = HeaderBytes(header);
@@ -299,7 +318,7 @@ void WriteTarWithHeader(const std::string &path, Header &header, bool appendPayl
     (void)WriteFile(path, tar);
 }
 
-void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
+void ExerciseCompression(const uint8_t *data, size_t size)
 {
     (void)CreateDirectory(WORK_ROOT);
     (void)CreateDirectory(SOURCE_DIR);
@@ -311,11 +330,11 @@ void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
         payload = "hdc-common-data";
     }
     (void)WriteTextFile(SOURCE_FILE, payload);
-    (void)WriteTextFile(SOURCE_NESTED, payload.substr(0, std::min<size_t>(payload.size(), 64)));
+    (void)WriteTextFile(SOURCE_NESTED, payload.substr(0, std::min<size_t>(payload.size(), PATH_CHUNK_MAX_SIZE)));
 
     Compress compress;
     compress.UpdatePrefix(SOURCE_DIR);
-    compress.UpdataMaxCount(64);
+    compress.UpdataMaxCount(PATH_CHUNK_MAX_SIZE);
     (void)compress.AddPath("/data/local/tmp/hdc_fuzz_common/missing");
     (void)compress.AddPath(SOURCE_DIR);
     (void)compress.SaveToFile(EXTRACT_DIR);
@@ -329,7 +348,7 @@ void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
 
     Compress oneFile;
     (void)oneFile.UpdatePrefix(SOURCE_DIR);
-    (void)oneFile.UpdataMaxCount(2);
+    (void)oneFile.UpdataMaxCount(ONE_FILE_MAX_COUNT);
     (void)oneFile.AddEntry(SOURCE_FILE);
     (void)oneFile.SaveToFile(TAR_FILE);
 
@@ -338,7 +357,10 @@ void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
     (void)decompress.DecompressToLocal(EXTRACT_DIR);
     (void)decompress.CheckPath(DEC_FILE);
     (void)decompress.DecompressToLocal(DEC_FILE);
+}
 
+void ExerciseEntries()
+{
     Header ordinaryHeader;
     (void)ordinaryHeader.UpdataName("payload.bin");
     ordinaryHeader.UpdataSize(LARGE_FILE_SIZE);
@@ -352,7 +374,7 @@ void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
     (void)payloadEntry.CopyPayload(EXTRACT_DIR + std::string("/"), payloadStream);
 
     std::ifstream invalidPayloadStream(LARGE_FILE, std::ios::binary);
-    ordinaryHeader.UpdataSize(LARGE_FILE_SIZE * 2);
+    ordinaryHeader.UpdataSize(LARGE_FILE_SIZE * LARGE_FILE_SIZE_MULTIPLIER);
     ordinaryHeaderBytes = HeaderBytes(ordinaryHeader);
     Entry truncatedEntry(ordinaryHeaderBytes.data(), HEADER_LEN);
     (void)truncatedEntry.CopyPayload(EXTRACT_DIR + std::string("/"), invalidPayloadStream);
@@ -377,8 +399,14 @@ void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
     std::ofstream missingTar(BAD_TAR, std::ios::binary | std::ios::trunc);
     (void)missingEntry.WriteToTar(missingTar);
     missingTar.close();
+}
 
-    std::vector<uint8_t> memoryPayload = { 0x01, 0x02, 0x03, 0x04 };
+void ExerciseMemoryEntry()
+{
+    std::vector<uint8_t> memoryPayload(FILE_IO_PAYLOAD_SIZE, 0);
+    for (size_t index = 0; index < memoryPayload.size(); ++index) {
+        memoryPayload[index] = static_cast<uint8_t>(index + 1);
+    }
     Header memoryHeader;
     (void)memoryHeader.UpdataName("memory.bin");
     memoryHeader.UpdataSize(memoryPayload.size());
@@ -392,9 +420,16 @@ void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
     (void)memoryEntry.ReadAndWriteData(ignoredInput, ignoredOutput, nullptr, 0, 0);
 }
 
+void ExerciseEntryAndCompression(const uint8_t *data, size_t size)
+{
+    ExerciseCompression(data, size);
+    ExerciseEntries();
+    ExerciseMemoryEntry();
+}
+
 void ExerciseDecompressErrors()
 {
-    (void)WriteFile(TRUNCATED_TAR, std::vector<uint8_t>(100, 0));
+    (void)WriteFile(TRUNCATED_TAR, std::vector<uint8_t>(TRUNCATED_TAR_SIZE, 0));
     Decompress truncated(TRUNCATED_TAR);
     (void)truncated.CheckPath(EXTRACT_DIR);
     (void)truncated.DecompressToLocal(EXTRACT_DIR);
@@ -436,6 +471,23 @@ void ExerciseDecompressErrors()
     (void)linkTar.CheckPath(EXTRACT_DIR);
 }
 
+void ExerciseDescriptorPipeWrite(HdcFileDescriptor &descriptor)
+{
+    int pipeFds[2] = { -1, -1 };
+    if (pipe(pipeFds) == 0) {
+        descriptor.fdIO = pipeFds[1];
+        CtxFileIO context {};
+        context.bufIO = new (std::nothrow) uint8_t[FILE_IO_PAYLOAD_SIZE] { 0x01, 0x02, 0x03, 0x04 };
+        context.size = FILE_IO_PAYLOAD_SIZE;
+        context.thisClass = &descriptor;
+        if (context.bufIO != nullptr) {
+            descriptor.CtxFileIOWrite(&context);
+        }
+        Base::CloseFd(pipeFds[0]);
+        Base::CloseFd(pipeFds[1]);
+    }
+}
+
 void ExerciseFileDescriptor()
 {
     static std::atomic<bool> exercised = false;
@@ -445,9 +497,7 @@ void ExerciseFileDescriptor()
     }
 
     int callbacks = 0;
-    auto readCallback = [](const void *, uint8_t *, const int) {
-        return true;
-    };
+    auto readCallback = [](const void *, uint8_t *, const int) { return true; };
     auto finishCallback = [&callbacks](const void *, const bool, const string) {
         ++callbacks;
         return true;
@@ -466,23 +516,11 @@ void ExerciseFileDescriptor()
     errno = EINVAL;
     (void)descriptor.HandleWriteRetry(-1, interruptCount);
 
-    int pipeFds[2] = { -1, -1 };
-    if (pipe(pipeFds) == 0) {
-        descriptor.fdIO = pipeFds[1];
-        CtxFileIO context {};
-        context.bufIO = new(std::nothrow) uint8_t[4] { 0x01, 0x02, 0x03, 0x04 };
-        context.size = 4;
-        context.thisClass = &descriptor;
-        if (context.bufIO != nullptr) {
-            descriptor.CtxFileIOWrite(&context);
-        }
-        Base::CloseFd(pipeFds[0]);
-        Base::CloseFd(pipeFds[1]);
-    }
+    ExerciseDescriptorPipeWrite(descriptor);
 
-    CtxFileIO *queued = new(std::nothrow) CtxFileIO();
+    CtxFileIO *queued = new (std::nothrow) CtxFileIO();
     if (queued != nullptr) {
-        queued->bufIO = new(std::nothrow) uint8_t[1] { 0 };
+        queued->bufIO = new (std::nothrow) uint8_t[1] { 0 };
         queued->size = 1;
         queued->thisClass = &descriptor;
         descriptor.PushWrite(queued);
@@ -529,8 +567,8 @@ void ExerciseAuth()
 {
     (void)HdcAuth::GenerateKey("/data/local/tmp/hdc_fuzz_common/key");
     (void)HdcAuth::PostUIConfirm("fuzz-key");
-    std::array<unsigned char, 64> output {};
-    std::array<unsigned char, 4> input {};
+    std::array<unsigned char, RSA_OUTPUT_SIZE> output {};
+    std::array<unsigned char, RSA_INPUT_SIZE> input {};
     (void)HdcAuth::RsaPubkeyEncryptPsk(nullptr, 0, output.data(), output.size(), "invalid");
     (void)HdcAuth::RsaPubkeyEncryptPsk(input.data(), input.size(), output.data(), output.size(), "invalid");
     std::list<void *> keys;

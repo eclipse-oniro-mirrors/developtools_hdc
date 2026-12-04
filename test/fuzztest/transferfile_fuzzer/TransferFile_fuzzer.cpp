@@ -40,6 +40,23 @@ constexpr char SAFE_LOCAL_DEEP[] = "/data/local/tmp/hdc_fuzz_transfer_local/nest
 constexpr ssize_t INVALID_OPEN_FD = 1 << 20;
 constexpr size_t DEFAULT_PAYLOAD_SIZE = 16;
 constexpr int LOOP_ITERATIONS = 8;
+constexpr int FUZZ_FILE_PERMISSION = 0600;
+constexpr int FUZZ_FILE_UID = 1000;
+constexpr int FUZZ_FILE_GID = 1000;
+constexpr size_t INPUT_INDEX_PATH_MODE = 0;
+constexpr size_t INPUT_INDEX_COMMAND_MODE = 1;
+constexpr size_t INPUT_INDEX_FILE_SIZE = 2;
+constexpr size_t INPUT_INDEX_OPTIONAL_NAME = 3;
+constexpr size_t INPUT_INDEX_UPDATE_IF_NEW = 4;
+constexpr size_t INPUT_INDEX_COMPRESS_TYPE = 5;
+constexpr size_t INPUT_INDEX_HOLD_TIMESTAMP = 6;
+constexpr size_t INPUT_INDEX_FEATURE = 7;
+constexpr size_t INPUT_INDEX_TRANSFER_SIZE = 8;
+constexpr size_t INPUT_INDEX_PAYLOAD_SIZE = 9;
+constexpr size_t INVALID_OPTION_ARG_COUNT = 3;
+constexpr size_t TRUNCATED_CONFIG_SIZE = 8;
+constexpr uint8_t COMPRESS_TYPE_COUNT = 5;
+constexpr uint8_t PAYLOAD_SIZE_RANGE = 32;
 
 struct FuzzEnv {
     uv_loop_t loop {};
@@ -62,7 +79,7 @@ bool InitEnv()
         return true;
     }
     Base::SetLogLevel(LOG_OFF);
-    FuzzEnv *env = new(std::nothrow) FuzzEnv();
+    FuzzEnv *env = new (std::nothrow) FuzzEnv();
     if (env == nullptr) {
         return false;
     }
@@ -70,9 +87,9 @@ bool InitEnv()
         delete env;
         return false;
     }
-    env->loopStatus = new(std::nothrow) LoopStatus(&env->loop, "TransferFileFuzzLoop");
-    env->session = new(std::nothrow) HdcSessionBase(false, 1);
-    env->taskInfo = new(std::nothrow) TaskInformation();
+    env->loopStatus = new (std::nothrow) LoopStatus(&env->loop, "TransferFileFuzzLoop");
+    env->session = new (std::nothrow) HdcSessionBase(false, 1);
+    env->taskInfo = new (std::nothrow) TaskInformation();
     if (env->loopStatus == nullptr || env->session == nullptr || env->taskInfo == nullptr) {
         return false;
     }
@@ -88,12 +105,13 @@ bool InitEnv()
     env->taskInfo->masterSlave = false;
     env->taskInfo->channelTask = false;
     env->taskInfo->closeRetryCount = 0;
-    env->file = new(std::nothrow) HdcFile(env->taskInfo);
+    env->file = new (std::nothrow) HdcFile(env->taskInfo);
     if (env->file == nullptr) {
         return false;
     }
     env->taskInfo->taskClass = env->file;
-    // Deliberately leaked because uv handles and the task live across fuzz iterations.
+    // Deliberately leaked because uv handles and the task live across fuzz
+    // iterations.
     g_env = env;
     return true;
 }
@@ -123,7 +141,7 @@ void ResetFile(const char *path = SAFE_FILE)
 void CreateSafeFile(const char *path)
 {
     uv_fs_t req {};
-    int fd = uv_fs_open(nullptr, &req, path, O_RDWR | O_CREAT | O_TRUNC, 0600, nullptr);
+    int fd = uv_fs_open(nullptr, &req, path, O_RDWR | O_CREAT | O_TRUNC, FUZZ_FILE_PERMISSION, nullptr);
     uv_fs_req_cleanup(&req);
     if (fd < 0) {
         return;
@@ -171,12 +189,12 @@ void InvokeFileOpen(ssize_t result, const char *path, bool master, bool isDir, b
     file->ctxNow.master = master;
     file->ctxNow.isDir = isDir;
     file->ctxNow.fileModeSync = fileModeSync;
-    file->ctxNow.fileMode.perm = 0600;
-    file->ctxNow.fileMode.uId = 1000;
-    file->ctxNow.fileMode.gId = 1000;
+    file->ctxNow.fileMode.perm = FUZZ_FILE_PERMISSION;
+    file->ctxNow.fileMode.uId = FUZZ_FILE_UID;
+    file->ctxNow.fileMode.gId = FUZZ_FILE_GID;
     file->refCount = 1;
 
-    uv_fs_t *req = new(std::nothrow) uv_fs_t();
+    uv_fs_t *req = new (std::nothrow) uv_fs_t();
     if (req == nullptr) {
         return;
     }
@@ -192,13 +210,13 @@ void ExerciseFileOpen()
 {
     CreateSafeFile(SAFE_FILE);
     uv_fs_t req {};
-    int fd = uv_fs_open(nullptr, &req, SAFE_FILE, O_RDONLY, 0600, nullptr);
+    int fd = uv_fs_open(nullptr, &req, SAFE_FILE, O_RDONLY, FUZZ_FILE_PERMISSION, nullptr);
     uv_fs_req_cleanup(&req);
     if (fd >= 0) {
         InvokeFileOpen(fd, SAFE_FILE, true, false, false);
     }
 
-    fd = uv_fs_open(nullptr, &req, SAFE_FILE, O_WRONLY | O_TRUNC, 0600, nullptr);
+    fd = uv_fs_open(nullptr, &req, SAFE_FILE, O_WRONLY | O_TRUNC, FUZZ_FILE_PERMISSION, nullptr);
     uv_fs_req_cleanup(&req);
     if (fd >= 0) {
         InvokeFileOpen(fd, SAFE_FILE, false, false, true);
@@ -209,17 +227,18 @@ void ExerciseFileOpen()
     RemoveSafeFile(SAFE_FILE);
 }
 
-void ExerciseLocalPathValidation()
+void CleanupLocalPathArtifacts()
 {
-    HdcFile *file = g_env->file;
     RemoveSafeDirectory(SAFE_LOCAL_DEEP);
     RemoveSafeDirectory("/data/local/tmp/hdc_fuzz_transfer_local/nested/child");
     RemoveSafeDirectory("/data/local/tmp/hdc_fuzz_transfer_local/nested/back/slash");
     RemoveSafeDirectory("/data/local/tmp/hdc_fuzz_transfer_local/nested/back");
     RemoveSafeDirectory(SAFE_LOCAL_NESTED);
     RemoveSafeDirectory(SAFE_LOCAL_DIR);
-    CreateSafeFile(SAFE_FILE);
+}
 
+void ExerciseLocalPathChecks(HdcFile *file)
+{
     ResetFile(SAFE_FILE);
     string localPath = SAFE_FILE;
     string optName = "single_file";
@@ -237,7 +256,13 @@ void ExerciseLocalPathValidation()
     optName = "nested/file";
     errStr.clear();
     (void)file->CheckLocalPath(localPath, optName, errStr);
+}
 
+void ExerciseFilenameChecks(HdcFile *file)
+{
+    string localPath;
+    string optName;
+    string errStr;
     ResetFile(SAFE_LOCAL_NESTED);
     localPath = SAFE_LOCAL_NESTED;
     optName = "file";
@@ -263,17 +288,20 @@ void ExerciseLocalPathValidation()
     errStr.clear();
     file->ctxNow.targetDirNotExist = true;
     (void)file->CheckFilename(localPath, optName, errStr);
+}
 
+void ExerciseFilenameModeChecks(HdcFile *file)
+{
+    string localPath = SAFE_LOCAL_NESTED;
+    string optName = "child/grand/file";
+    string errStr;
     ResetFile(SAFE_LOCAL_NESTED);
-    localPath = SAFE_LOCAL_NESTED;
-    optName = "child/grand/file";
-    errStr.clear();
     file->ctxNow.targetDirNotExist = false;
     file->ctxNow.fileModeSync = true;
     HdcTransferBase::FileMode mode {};
-    mode.perm = 0600;
-    mode.uId = 1000;
-    mode.gId = 1000;
+    mode.perm = FUZZ_FILE_PERMISSION;
+    mode.uId = FUZZ_FILE_UID;
+    mode.gId = FUZZ_FILE_GID;
     file->ctxNow.dirModeMap["child"] = mode;
     file->ctxNow.dirModeMap["child/grand"] = mode;
     (void)file->CheckFilename(localPath, optName, errStr);
@@ -283,14 +311,18 @@ void ExerciseLocalPathValidation()
     optName = "child/file";
     errStr.clear();
     (void)file->CheckFilename(localPath, optName, errStr);
+}
 
+void ExerciseLocalPathValidation()
+{
+    HdcFile *file = g_env->file;
+    CleanupLocalPathArtifacts();
+    CreateSafeFile(SAFE_FILE);
+    ExerciseLocalPathChecks(file);
+    ExerciseFilenameChecks(file);
+    ExerciseFilenameModeChecks(file);
     RemoveSafeFile(SAFE_FILE);
-    RemoveSafeDirectory(SAFE_LOCAL_DEEP);
-    RemoveSafeDirectory("/data/local/tmp/hdc_fuzz_transfer_local/nested/child");
-    RemoveSafeDirectory("/data/local/tmp/hdc_fuzz_transfer_local/nested/back/slash");
-    RemoveSafeDirectory("/data/local/tmp/hdc_fuzz_transfer_local/nested/back");
-    RemoveSafeDirectory(SAFE_LOCAL_NESTED);
-    RemoveSafeDirectory(SAFE_LOCAL_DIR);
+    CleanupLocalPathArtifacts();
 }
 
 void ExercisePaths(const uint8_t *data, size_t size)
@@ -316,7 +348,8 @@ void ExercisePaths(const uint8_t *data, size_t size)
     (void)file->IsPathInsideSandbox("/mnt/debug/100/debug_hap/other", appDir);
 
     file->ctxNow.bundleName = "com.example.fuzz";
-    file->ctxNow.inputLocalPath = (GetByte(data, size, 0, 0) & 1) == 0 ? "data/storage" : "../../data";
+    file->ctxNow.inputLocalPath =
+        (GetByte(data, size, INPUT_INDEX_PATH_MODE, 0) & 1) == 0 ? "data/storage" : "../../data";
     resolvedPath.clear();
     (void)file->CheckSandboxSubPath(&file->ctxNow, resolvedPath);
 }
@@ -334,7 +367,7 @@ void ExerciseOptions(const uint8_t *data, size_t size)
     char source[] = "/data/local/tmp/hdc_fuzz_source";
     char remote[] = "/data/local/tmp/hdc_fuzz_remote";
     char *argv[] = { optionZip, optionSync, optionTimestamp, optionMode, optionCwd, cwd, source, remote, nullptr };
-    int argc = 8;
+    int argc = sizeof(argv) / sizeof(argv[0]) - 1;
     int srcArgvIndex = 0;
     (void)file->ParseMasterParameters(&file->ctxNow, argc, argv, srcArgvIndex);
 
@@ -342,7 +375,7 @@ void ExerciseOptions(const uint8_t *data, size_t size)
     char invalidOption[] = "--invalid";
     char *invalidArgv[] = { invalidOption, source, remote, nullptr };
     srcArgvIndex = 0;
-    (void)file->ParseMasterParameters(&file->ctxNow, 3, invalidArgv, srcArgvIndex);
+    (void)file->ParseMasterParameters(&file->ctxNow, INVALID_OPTION_ARG_COUNT, invalidArgv, srcArgvIndex);
 
     ResetFile();
     char bundleOption[] = "-b";
@@ -350,11 +383,13 @@ void ExerciseOptions(const uint8_t *data, size_t size)
     char bundleSubPath[] = "data/storage";
     char *bundleArgv[] = { bundleOption, bundleName, bundleSubPath, nullptr };
     srcArgvIndex = 0;
-    (void)file->ParseMasterParameters(&file->ctxNow, 3, bundleArgv, srcArgvIndex);
+    (void)file->ParseMasterParameters(&file->ctxNow, INVALID_OPTION_ARG_COUNT, bundleArgv, srcArgvIndex);
 
-    std::string command = (GetByte(data, size, 1, 0) & 1) == 0 ?
-        "-z /data/local/tmp/hdc_fuzz_missing /data/local/tmp/hdc_fuzz_remote" :
-        "-cwd /data/local/tmp/ /data/local/tmp/hdc_fuzz_missing /data/local/tmp/hdc_fuzz_remote";
+    std::string command = (GetByte(data, size, INPUT_INDEX_COMMAND_MODE, 0) & 1) == 0
+                              ? "-z /data/local/tmp/hdc_fuzz_missing "
+                                "/data/local/tmp/hdc_fuzz_remote"
+                              : "-cwd /data/local/tmp/ /data/local/tmp/hdc_fuzz_missing "
+                                "/data/local/tmp/hdc_fuzz_remote";
     ResetFile();
     (void)file->BeginTransfer(&file->ctxNow, command);
     RunLoop();
@@ -366,12 +401,13 @@ void ExerciseSerializedConfig(const uint8_t *data, size_t size)
     HdcFile *file = g_env->file;
     ResetFile();
     HdcTransferBase::TransferConfig config {};
-    config.fileSize = GetByte(data, size, 2, 0);
+    config.fileSize = GetByte(data, size, INPUT_INDEX_FILE_SIZE, 0);
     config.path = SAFE_FILE;
-    config.optionalName = (GetByte(data, size, 3, 0) & 1) == 0 ? "hdc_fuzz_transfer" : "dir/file";
-    config.updateIfNew = (GetByte(data, size, 4, 0) & 1) != 0;
-    config.compressType = GetByte(data, size, 5, 0) % 5;
-    config.holdTimestamp = (GetByte(data, size, 6, 0) & 1) != 0;
+    config.optionalName =
+        (GetByte(data, size, INPUT_INDEX_OPTIONAL_NAME, 0) & 1) == 0 ? "hdc_fuzz_transfer" : "dir/file";
+    config.updateIfNew = (GetByte(data, size, INPUT_INDEX_UPDATE_IF_NEW, 0) & 1) != 0;
+    config.compressType = GetByte(data, size, INPUT_INDEX_COMPRESS_TYPE, 0) % COMPRESS_TYPE_COUNT;
+    config.holdTimestamp = (GetByte(data, size, INPUT_INDEX_HOLD_TIMESTAMP, 0) & 1) != 0;
     config.clientCwd = SAFE_DIRECTORY;
     string serialized = SerialStruct::SerializeToString(config);
     (void)file->ParseAndValidateOptions(reinterpret_cast<uint8_t *>(serialized.data()), serialized.size());
@@ -379,7 +415,7 @@ void ExerciseSerializedConfig(const uint8_t *data, size_t size)
     (void)file->CheckLocalPathAndFilename();
     (void)file->HandleFileExistenceAndNewness();
 
-    serialized.resize(std::min<size_t>(serialized.size(), 8));
+    serialized.resize(std::min<size_t>(serialized.size(), TRUNCATED_CONFIG_SIZE));
     (void)file->ParseAndValidateOptions(reinterpret_cast<uint8_t *>(serialized.data()), serialized.size());
 }
 
@@ -388,13 +424,13 @@ void ExerciseFeaturesAndFinish(const uint8_t *data, size_t size)
     HdcFile *file = g_env->file;
     ResetFile();
     uint8_t features[FEATURE_FLAG_MAX_SIZE] = {};
-    features[0] = GetByte(data, size, 7, 1);
+    features[0] = GetByte(data, size, INPUT_INDEX_FEATURE, 1);
     (void)file->CheckFeatures(&file->ctxNow, features, sizeof(features));
     (void)file->CheckFeatures(&file->ctxNow, nullptr, 0);
     (void)file->CheckFeatures(&file->ctxNow, features, 1);
 
     file->ctxNow.transferBegin = Base::GetRuntimeMSec();
-    file->ctxNow.fileSize = GetByte(data, size, 8, 0);
+    file->ctxNow.fileSize = GetByte(data, size, INPUT_INDEX_TRANSFER_SIZE, 0);
     file->ctxNow.indexIO = file->ctxNow.fileSize;
     file->TransferSummary(&file->ctxNow);
 
@@ -410,9 +446,9 @@ void ExerciseFileMode()
     HdcFile *file = g_env->file;
     ResetFile();
     HdcTransferBase::FileMode mode {};
-    mode.perm = 0600;
-    mode.uId = 1000;
-    mode.gId = 1000;
+    mode.perm = FUZZ_FILE_PERMISSION;
+    mode.uId = FUZZ_FILE_UID;
+    mode.gId = FUZZ_FILE_GID;
     mode.context = "u:object_r:app_data_file:s0";
     mode.fullName = "dir/file";
     string serialized = SerialStruct::SerializeToString(mode);
@@ -432,14 +468,14 @@ void ExercisePayload(const uint8_t *data, size_t size)
     CreateSafeFile(SAFE_FILE);
     ResetFile();
     uv_fs_t openReq {};
-    int fd = uv_fs_open(nullptr, &openReq, SAFE_FILE, O_RDWR | O_TRUNC, 0600, nullptr);
+    int fd = uv_fs_open(nullptr, &openReq, SAFE_FILE, O_RDWR | O_TRUNC, FUZZ_FILE_PERMISSION, nullptr);
     uv_fs_req_cleanup(&openReq);
     if (fd < 0) {
         RemoveSafeFile(SAFE_FILE);
         return;
     }
 
-    size_t dataSize = DEFAULT_PAYLOAD_SIZE + GetByte(data, size, 9, 0) % 32;
+    size_t dataSize = DEFAULT_PAYLOAD_SIZE + GetByte(data, size, INPUT_INDEX_PAYLOAD_SIZE, 0) % PAYLOAD_SIZE_RANGE;
     std::vector<uint8_t> payload(HdcTransferBase::payloadPrefixReserve + dataSize, 0);
     HdcTransferBase::TransferPayload payloadHead {};
     payloadHead.index = 0;

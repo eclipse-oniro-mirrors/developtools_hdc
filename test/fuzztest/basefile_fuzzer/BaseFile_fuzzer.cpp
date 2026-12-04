@@ -20,8 +20,8 @@
 #include <string>
 #include <vector>
 
-#include <uv.h>
 #include <sys/stat.h>
+#include <uv.h>
 
 #include "base.h"
 #include "define.h"
@@ -45,6 +45,11 @@ namespace {
 constexpr char SUBSERVER_LIMIT_ENV[] = "OHOS_HDC_SUBSERVER_LOG_FILE";
 constexpr char CMD_LOG_ENV[] = "OHOS_HDC_CMD_RECORD";
 constexpr char SAFE_FILE_CONTENT[] = "hdc-base-file-fuzz\n";
+constexpr int FILE_SIZE_BOUNDARY = 16;
+constexpr int FILE_SIZE_LARGE = 1024;
+constexpr size_t MAX_CONTROL_FILE_COUNT = 2;
+constexpr size_t MAX_BINARY_FILE_SIZE = 256;
+constexpr char LOWERCASE_LETTER_COUNT = 26;
 
 std::string g_root;
 
@@ -228,10 +233,10 @@ void ExerciseFileSizes()
     const std::string missingFile = SafePath("hdc_fuzz_basefile_missing_file");
     const std::string regularFile = SafePath("hdc_fuzz_basefile_regular");
     RemoveFile(missingFile);
-    (void)Base::IsFileSizeLessThan(missingFile, 16);
+    (void)Base::IsFileSizeLessThan(missingFile, FILE_SIZE_BOUNDARY);
     (void)Base::IsFileSizeLessThan(regularFile, 0);
     (void)Base::IsFileSizeLessThan(regularFile, 1);
-    (void)Base::IsFileSizeLessThan(regularFile, 1024);
+    (void)Base::IsFileSizeLessThan(regularFile, FILE_SIZE_LARGE);
 }
 
 void ExerciseDirectoryListingAndControl()
@@ -241,11 +246,8 @@ void ExerciseDirectoryListingAndControl()
     (void)CreateDirectory(directory);
     const std::string directoryWithSeparator = directory + "/";
     const char *files[] = {
-        "hdc_fuzz_item_000.log",
-        "hdc_fuzz_item_001.log",
-        "hdc_fuzz_item_002.log",
-        "hdc_fuzz_item_003.tmp",
-        "other_000.log",
+        "hdc_fuzz_item_000.log", "hdc_fuzz_item_001.log", "hdc_fuzz_item_002.log",
+        "hdc_fuzz_item_003.tmp", "other_000.log",
     };
     for (const char *file : files) {
         (void)WriteFile(directoryWithSeparator + file, SAFE_FILE_CONTENT);
@@ -258,7 +260,7 @@ void ExerciseDirectoryListingAndControl()
     (void)Base::GetDirFileNameFromPath(SafePath("hdc_fuzz_basefile_absent_dir") + "/", "x", "y");
     (void)Base::GetDirFileNameFromPath(directoryWithSeparator, "hdc_fuzz_item_", ".tmp");
 
-    Base::ControlFilesByRegex(directoryWithSeparator, "hdc_fuzz_item_", ".log", 2);
+    Base::ControlFilesByRegex(directoryWithSeparator, "hdc_fuzz_item_", ".log", MAX_CONTROL_FILE_COUNT);
     Base::ControlFilesByRegex(directoryWithSeparator, "hdc_fuzz_item_", ".log", 0);
     Base::ControlFilesByRegex(SafePath("hdc_fuzz_basefile_absent_dir") + "/", "x", "y", 0);
 }
@@ -272,7 +274,7 @@ void ExerciseBinaryFileIO(const uint8_t *data, size_t size)
 
     RemoveFile(path);
     RemoveFile(emptyPath);
-    std::vector<uint8_t> content(data, data + std::min<size_t>(size, 256));
+    std::vector<uint8_t> content(data, data + std::min<size_t>(size, MAX_BINARY_FILE_SIZE));
     if (content.empty()) {
         content.push_back(0x5a);
     }
@@ -288,8 +290,7 @@ void ExerciseBinaryFileIO(const uint8_t *data, size_t size)
     (void)Base::WriteBinFile(path.c_str(), content.data(), content.size(), false);
     const size_t expectedSize = content.size() * 2;
     std::vector<uint8_t> staticBuffer(expectedSize, 0);
-    (void)Base::ReadBinFile(path.c_str(), reinterpret_cast<void **>(staticBuffer.data()),
-                            staticBuffer.size());
+    (void)Base::ReadBinFile(path.c_str(), reinterpret_cast<void **>(staticBuffer.data()), staticBuffer.size());
     std::vector<uint8_t> smallBuffer(std::max<size_t>(content.size() - 1, 1), 0);
     (void)Base::ReadBinFile(path.c_str(), reinterpret_cast<void **>(smallBuffer.data()), smallBuffer.size());
     void *dynamicBuffer = nullptr;
@@ -318,8 +319,7 @@ void ExerciseProgramMutex()
         return;
     }
 #endif
-    const std::string mutexPath =
-        std::string(mutexDir) + Base::GetPathSep() + "." + SERVER_NAME + ".pid";
+    const std::string mutexPath = std::string(mutexDir) + Base::GetPathSep() + "." + SERVER_NAME + ".pid";
     mode_t oldMask = umask(0);
     int firstResult = Base::ProgramMutex(true);
     int secondResult = -1;
@@ -389,7 +389,7 @@ void ExerciseSubserverLogs(const uint8_t *data, size_t size)
     Base::InitSubserverLogging("/hdc_fuzz_absolute.log");
     Base::InitSubserverLogging("nested/hdc_fuzz.log");
     std::string validName = "hdc_fuzz_subserver_";
-    validName += size > 1 ? static_cast<char>('a' + (data[1] % 26)) : 'a';
+    validName += size > 1 ? static_cast<char>('a' + (data[1] % LOWERCASE_LETTER_COUNT)) : 'a';
     validName += ".log";
     Base::InitSubserverLogging(validName);
 

@@ -25,9 +25,10 @@
 namespace Hdc {
 namespace {
 constexpr size_t SELECTOR_SIZE = 1;
+constexpr uint64_t DEFAULT_FILE_PERMISSIONS = 0644;
+constexpr size_t RESERVED_STRING_LENGTH = 256;
 
-template<class T>
-void ParseAndSerialize(const std::string &input)
+template <class T> void ParseAndSerialize(const std::string &input)
 {
     T value {};
     if (!SerialStruct::ParseFromString(value, input)) {
@@ -38,14 +39,13 @@ void ParseAndSerialize(const std::string &input)
     (void)SerialStruct::ParseFromString(parsedAgain, serialized);
 }
 
-template<class T>
-void RunSerializedSeed(const T &value)
+template <class T> void RunSerializedSeed(const T &value)
 {
     std::string serialized = SerialStruct::SerializeToString(value);
     ParseAndSerialize<T>(serialized);
 }
 
-void RunSeedBank()
+void RunTransferSeeds()
 {
     HdcTransferBase::TransferConfig config = {};
     config.fileSize = UINT64_MAX;
@@ -62,7 +62,7 @@ void RunSeedBank()
     RunSerializedSeed(config);
 
     HdcTransferBase::FileMode mode = {};
-    mode.perm = 0644;
+    mode.perm = DEFAULT_FILE_PERMISSIONS;
     mode.uId = UINT64_MAX;
     mode.gId = UINT64_MAX;
     mode.context = "u:object_r:app_data_file:s0";
@@ -75,7 +75,10 @@ void RunSeedBank()
     payload.compressSize = UINT32_MAX;
     payload.uncompressSize = UINT32_MAX;
     RunSerializedSeed(payload);
+}
 
+void RunSessionSeeds()
+{
     HdcSessionBase::SessionHandShake handshake = {};
     handshake.banner = HANDSHAKE_MESSAGE;
     handshake.authType = HdcSessionBase::AUTH_SSL_TLS_PSK;
@@ -94,9 +97,12 @@ void RunSeedBank()
 
     HdcSessionBase::HeartbeatMsg heartbeat = {};
     heartbeat.heartbeatCount = UINT64_MAX;
-    heartbeat.reserved = std::string(256, 'x');
+    heartbeat.reserved = std::string(RESERVED_STRING_LENGTH, 'x');
     RunSerializedSeed(heartbeat);
+}
 
+void RunMalformedSeeds()
+{
     static const std::vector<std::string> malformed = {
         "", "{}", "1", "1=a", "1=a\n2=b", "\0\1\2", std::string(4096, 'x'),
     };
@@ -108,6 +114,13 @@ void RunSeedBank()
         ParseAndSerialize<HdcSessionBase::PayloadProtect>(input);
         ParseAndSerialize<HdcSessionBase::HeartbeatMsg>(input);
     }
+}
+
+void RunSeedBank()
+{
+    RunTransferSeeds();
+    RunSessionSeeds();
+    RunMalformedSeeds();
 }
 
 void RunSeedBankOnce()

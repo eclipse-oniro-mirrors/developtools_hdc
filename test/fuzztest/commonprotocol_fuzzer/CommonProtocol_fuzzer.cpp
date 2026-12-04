@@ -40,6 +40,23 @@ namespace {
 constexpr size_t MAX_BODY_SIZE = 256;
 constexpr uint32_t TEST_CHANNEL_ID = 0x10203040;
 constexpr uint32_t TEST_SESSION_ID = 0x50607080;
+constexpr int UNKNOWN_METHOD_TYPE = 10000;
+constexpr size_t INVALID_STRING_INDEX_OFFSET = 8;
+constexpr int SMALL_NUMBER = 12345;
+constexpr int SMALL_PADDING = 3;
+constexpr int LARGE_PADDING = 4;
+constexpr size_t DRAIN_ROUNDS = 16;
+constexpr size_t SMALL_BUFFER_SIZE = 32;
+constexpr size_t BUFFER_SIZE = 64;
+constexpr size_t COMMAND_DATA_SIZE = 8;
+constexpr size_t CONNECTED_COMMAND_DATA_SIZE = 16;
+constexpr size_t CONNECTED_DRAIN_ROUNDS = 8;
+constexpr int CONNECTED_DRAIN_ROUND_MAX = 64;
+constexpr int UDP_BUFFER_SIZE = 1024;
+constexpr size_t SHORT_PAYLOAD_SIZE = 3;
+constexpr size_t ADDRESS_COUNT = 6;
+constexpr int HANDSHAKE_STEP_MAX = 16;
+constexpr size_t RSA_OUTPUT_SIZE = 64;
 
 void InitLogger()
 {
@@ -71,7 +88,7 @@ void FreeCredentialBody(const CredentialMessage &message)
     delete[] body.first;
 }
 
-void ExerciseCredentialMessage(const uint8_t *data, size_t size)
+void ExerciseCredentialConstructors(size_t size)
 {
     CredentialMessage empty;
     (void)empty.GetMessageVersion();
@@ -90,7 +107,7 @@ void ExerciseCredentialMessage(const uint8_t *data, size_t size)
     empty.SetMessageBody(nullptr, 1);
     empty.SetMessageBody("", 0);
     empty.SetMessageBody(std::string(MESSAGE_STR_MAX_LEN + 1, 'a'));
-    empty.SetMessageBody("valid", 5);
+    empty.SetMessageBody("valid", sizeof("valid") - 1);
 
     CredentialMessage initializedEmpty("");
     CredentialMessage initializedShort("1");
@@ -101,7 +118,10 @@ void ExerciseCredentialMessage(const uint8_t *data, size_t size)
     CredentialMessage zeroLength("1001000000");
     CredentialMessage oversizedLength("1001409700");
     CredentialMessage truncated("1001000400");
+}
 
+void ExerciseCredentialInput(const uint8_t *data, size_t size)
+{
     std::string body = InputBody(data, size);
     std::string message = SplicMessageStr(body, METHOD_ENCRYPT, METHOD_CRYPTO_KEY);
     CredentialMessage parsed(message);
@@ -116,9 +136,13 @@ void ExerciseCredentialMessage(const uint8_t *data, size_t size)
     (void)setters.Construct();
     setters.SetMessageBodyLen(-1);
     (void)setters.Construct();
-    setters.SetMessageMethodType(10000);
+    setters.SetMessageMethodType(UNKNOWN_METHOD_TYPE);
     (void)setters.Construct();
+}
 
+void ExerciseCredentialUtilities(const uint8_t *data, size_t size)
+{
+    std::string body = InputBody(data, size);
     (void)IsNumeric("");
     (void)IsNumeric("12345");
     (void)IsNumeric("12x");
@@ -128,9 +152,9 @@ void ExerciseCredentialMessage(const uint8_t *data, size_t size)
     (void)StripLeadingZeros("000123");
     (void)StripLeadingZeros("012x");
     (void)String2Uint8(body, 0);
-    (void)String2Uint8(body, body.size() + 8);
-    (void)IntToStringWithPadding(1, 3);
-    (void)IntToStringWithPadding(12345, 4);
+    (void)String2Uint8(body, body.size() + INVALID_STRING_INDEX_OFFSET);
+    (void)IntToStringWithPadding(1, SMALL_PADDING);
+    (void)IntToStringWithPadding(SMALL_NUMBER, LARGE_PADDING);
 
     std::vector<std::string> parts;
     SplitString("a,b,,c", ",", parts);
@@ -139,9 +163,17 @@ void ExerciseCredentialMessage(const uint8_t *data, size_t size)
     SplitString("abc", "", parts);
 
     (void)SplicMessageStr("", METHOD_ENCRYPT, METHOD_CRYPTO_KEY);
-    (void)SplicMessageStr(body, 10000, METHOD_CRYPTO_KEY);
+    (void)SplicMessageStr(body, UNKNOWN_METHOD_TYPE, METHOD_CRYPTO_KEY);
     (void)SplicMessageStr(std::string(MESSAGE_STR_MAX_LEN, 'x'), METHOD_ENCRYPT, METHOD_CRYPTO_KEY);
+}
 
+void ExerciseCredentialMessage(const uint8_t *data, size_t size)
+{
+    ExerciseCredentialConstructors(size);
+    ExerciseCredentialInput(data, size);
+    ExerciseCredentialUtilities(data, size);
+    std::string body = InputBody(data, size);
+    std::string message = SplicMessageStr(body, METHOD_ENCRYPT, METHOD_CRYPTO_KEY);
     char credential[MESSAGE_STR_MAX_LEN] = {};
     (void)GetCredential(message, nullptr, sizeof(credential));
     (void)GetCredential(message, credential, MESSAGE_STR_MAX_LEN - 1);
@@ -236,7 +268,7 @@ bool OpenConnectedTcpPair(int fds[2])
         return false;
     }
 
-    for (int fd : {client, server}) {
+    for (int fd : { client, server }) {
         int flags = fcntl(fd, F_GETFL, 0);
         if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
             close(client);
@@ -257,10 +289,9 @@ void DrainLoopFor(uv_loop_t *loop, int rounds)
     }
 }
 
-HChannel MakeTestChannel(HdcChannelBase *owner, uv_loop_t *loop, uint32_t channelId, uint32_t sessionId,
-                         bool initChild)
+HChannel MakeTestChannel(HdcChannelBase *owner, uv_loop_t *loop, uint32_t channelId, uint32_t sessionId, bool initChild)
 {
-    HChannel channel = new(std::nothrow) HdcChannel();
+    HChannel channel = new (std::nothrow) HdcChannel();
     if (channel == nullptr) {
         return nullptr;
     }
@@ -289,18 +320,8 @@ HChannel MakeTestChannel(HdcChannelBase *owner, uv_loop_t *loop, uint32_t channe
     return channel;
 }
 
-HChannel MakeConnectedTestChannel(HdcChannelBase *owner, uv_loop_t *loop, uint32_t channelId, uint32_t sessionId)
+void InitConnectedChannelFields(HdcChannel channel, HdcChannelBase *owner, uint32_t channelId, uint32_t sessionId)
 {
-    int fds[2] = {-1, -1};
-    if (!OpenConnectedTcpPair(fds)) {
-        return nullptr;
-    }
-    HChannel channel = new(std::nothrow) HdcChannel();
-    if (channel == nullptr) {
-        close(fds[0]);
-        close(fds[1]);
-        return nullptr;
-    }
     channel->clsChannel = owner;
     channel->channelId = channelId;
     channel->targetSessionId = sessionId;
@@ -314,6 +335,21 @@ HChannel MakeConnectedTestChannel(HdcChannelBase *owner, uv_loop_t *loop, uint32
     channel->ioBuf = nullptr;
     channel->bufSize = 0;
     channel->availTailIndex = 0;
+}
+
+HChannel MakeConnectedTestChannel(HdcChannelBase *owner, uv_loop_t *loop, uint32_t channelId, uint32_t sessionId)
+{
+    int fds[2] = { -1, -1 };
+    if (!OpenConnectedTcpPair(fds)) {
+        return nullptr;
+    }
+    HChannel channel = new (std::nothrow) HdcChannel();
+    if (channel == nullptr) {
+        close(fds[0]);
+        close(fds[1]);
+        return nullptr;
+    }
+    InitConnectedChannelFields(channel, owner, channelId, sessionId);
     if (uv_tcp_init(loop, &channel->hWorkTCP) != 0) {
         close(fds[1]);
         delete channel;
@@ -356,7 +392,7 @@ void CloseTcpHandle(uv_tcp_t *handle)
 
 void DrainLoop(uv_loop_t *loop)
 {
-    for (int round = 0; round < 16; ++round) {
+    for (int round = 0; round < DRAIN_ROUNDS; ++round) {
         uv_run(loop, UV_RUN_NOWAIT);
         if (!uv_loop_alive(loop)) {
             break;
@@ -366,11 +402,14 @@ void DrainLoop(uv_loop_t *loop)
 
 void CloseAllHandles(uv_loop_t *loop)
 {
-    uv_walk(loop, [](uv_handle_t *handle, void *) {
-        if (!uv_is_closing(handle)) {
-            uv_close(handle, nullptr);
-        }
-    }, nullptr);
+    uv_walk(
+        loop,
+        [](uv_handle_t *handle, void *) {
+            if (!uv_is_closing(handle)) {
+                uv_close(handle, nullptr);
+            }
+        },
+        nullptr);
     DrainLoop(loop);
 }
 
@@ -418,29 +457,21 @@ void ExerciseAdminChannel(TestChannel &channel, uv_loop_t *loop)
     delete updateChannel;
 }
 
-void ExerciseChannelDataPaths(TestChannel &channel, uv_loop_t *loop)
+void ExerciseAllocationCallbacks(HChannel rawChannel)
 {
+    uv_buf_t allocated = {};
     uv_handle_t emptyHandle = {};
     emptyHandle.data = nullptr;
-    uv_buf_t allocated = {};
-    HdcChannelBase::AllocCallback(&emptyHandle, 64, &allocated);
+    HdcChannelBase::AllocCallback(&emptyHandle, BUFFER_SIZE, &allocated);
 
-    HChannel rawChannel = MakeTestChannel(&channel, loop, TEST_CHANNEL_ID + 2, TEST_SESSION_ID, false);
-    if (rawChannel == nullptr) {
-        return;
-    }
-    rawChannel->ioBuf = new(std::nothrow) uint8_t[64]();
-    rawChannel->bufSize = 64;
-    rawChannel->availTailIndex = 0;
     uv_handle_t channelHandle = {};
     channelHandle.data = rawChannel;
-    HdcChannelBase::AllocCallback(&channelHandle, 32, &allocated);
-    if (rawChannel->ioBuf != nullptr) {
-        delete[] rawChannel->ioBuf;
-        rawChannel->ioBuf = nullptr;
-    }
+    HdcChannelBase::AllocCallback(&channelHandle, SMALL_BUFFER_SIZE, &allocated);
+}
 
-    uint8_t commandData[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+void ExerciseRawChannelSends(TestChannel &channel, HChannel rawChannel)
+{
+    uint8_t commandData[COMMAND_DATA_SIZE] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     channel.SendWithCmd(rawChannel->channelId, CMD_KERNEL_ECHO, commandData, sizeof(commandData));
     channel.SendWithCmd(rawChannel->channelId, 0, nullptr, -1);
     channel.SendForTest(rawChannel->channelId, commandData, sizeof(commandData));
@@ -449,15 +480,18 @@ void ExerciseChannelDataPaths(TestChannel &channel, uv_loop_t *loop)
     channel.SendChannelWithCmdForTest(rawChannel, CMD_KERNEL_ECHO, commandData, sizeof(commandData));
     channel.SendChannelWithCmdForTest(rawChannel, CMD_KERNEL_ECHO, commandData, -1);
     channel.EchoToClientForTest(rawChannel, commandData, sizeof(commandData));
+}
 
-    rawChannel->ioBuf = new(std::nothrow) uint8_t[64]();
-    rawChannel->bufSize = 64;
+void ExerciseRawChannelReads(TestChannel &channel, HChannel rawChannel)
+{
+    rawChannel->ioBuf = new (std::nothrow) uint8_t[BUFFER_SIZE]();
+    rawChannel->bufSize = BUFFER_SIZE;
     rawChannel->availTailIndex = 0;
     uv_stream_t *stream = reinterpret_cast<uv_stream_t *>(&rawChannel->hWorkTCP);
-    uv_buf_t readBuf = uv_buf_init(reinterpret_cast<char *>(rawChannel->ioBuf), 64);
+    uv_buf_t readBuf = uv_buf_init(reinterpret_cast<char *>(rawChannel->ioBuf), BUFFER_SIZE);
     HdcChannelBase::ReadStream(stream, UV_ENOBUFS, &readBuf);
     HdcChannelBase::ReadStream(stream, 0, &readBuf);
-    HdcChannelBase::ReadStream(stream, 3, &readBuf);
+    HdcChannelBase::ReadStream(stream, SHORT_PAYLOAD_SIZE, &readBuf);
     if (rawChannel->ioBuf != nullptr) {
         uint32_t networkSize = htonl(1);
         (void)memcpy_s(rawChannel->ioBuf, rawChannel->bufSize, &networkSize, sizeof(networkSize));
@@ -470,7 +504,26 @@ void ExerciseChannelDataPaths(TestChannel &channel, uv_loop_t *loop)
         rawChannel->keepAlive = true;
         HdcChannelBase::ReadStream(stream, sizeof(networkSize) + 1, &readBuf);
     }
+}
 
+void ExerciseChannelDataPaths(TestChannel &channel, uv_loop_t *loop)
+{
+    HChannel rawChannel = MakeTestChannel(&channel, loop, TEST_CHANNEL_ID + 2, TEST_SESSION_ID, false);
+    if (rawChannel == nullptr) {
+        return;
+    }
+    rawChannel->ioBuf = new (std::nothrow) uint8_t[BUFFER_SIZE]();
+    rawChannel->bufSize = BUFFER_SIZE;
+    rawChannel->availTailIndex = 0;
+    ExerciseAllocationCallbacks(rawChannel);
+    if (rawChannel->ioBuf != nullptr) {
+        delete[] rawChannel->ioBuf;
+        rawChannel->ioBuf = nullptr;
+    }
+
+    uint8_t commandData[COMMAND_DATA_SIZE] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    ExerciseRawChannelSends(channel, rawChannel);
+    ExerciseRawChannelReads(channel, rawChannel);
     channel.PushAsyncMessage(0xffffffff, 0, commandData, sizeof(commandData));
     channel.PushAsyncMessage(0xffffffff, ASYNC_FREE_CHANNEL, nullptr, 0);
     channel.PushAsyncMessage(0xffffffff, 0, nullptr, sizeof(commandData));
@@ -494,7 +547,7 @@ void ExerciseConnectedChannel(TestChannel &channel, uv_loop_t *loop)
     }
     (void)channel.AdminChannel(OP_ADD, connected->channelId, connected);
 
-    uint8_t commandData[16] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint8_t commandData[CONNECTED_COMMAND_DATA_SIZE] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     channel.SendWithCmd(connected->channelId, CMD_KERNEL_ECHO, commandData, sizeof(commandData));
     channel.SendForTest(connected->channelId, commandData, sizeof(commandData));
     channel.SendChannelForTest(connected, commandData, sizeof(commandData), CMD_FILE_DATA);
@@ -502,19 +555,19 @@ void ExerciseConnectedChannel(TestChannel &channel, uv_loop_t *loop)
     channel.SendChannelWithCmdForTest(connected, CMD_FILE_DATA, commandData, sizeof(commandData));
     channel.EchoToClientForTest(connected, commandData, sizeof(commandData));
 
-    for (int round = 0; round < 64 && connected->ref.load() != 0; ++round) {
+    for (int round = 0; round < CONNECTED_DRAIN_ROUND_MAX && connected->ref.load() != 0; ++round) {
         uv_run(loop, UV_RUN_NOWAIT);
         uv_sleep(1);
     }
     CloseTcpHandle(&connected->hChildWorkTCP);
-    DrainLoopFor(loop, 8);
+    DrainLoopFor(loop, CONNECTED_DRAIN_ROUNDS);
     constexpr int cleanupRoundMax = 512;
     const uint32_t channelId = connected->channelId;
     channel.FreeChannel(channelId);
     for (int round = 0; round < cleanupRoundMax; ++round) {
         uv_run(loop, UV_RUN_NOWAIT);
         if (channel.AdminChannel(OP_QUERY, channelId, nullptr) == nullptr) {
-            DrainLoopFor(loop, 8);
+            DrainLoopFor(loop, CONNECTED_DRAIN_ROUNDS);
             break;
         }
         uv_sleep(1);
@@ -528,13 +581,8 @@ void ExerciseChannel(const uint8_t *data, size_t size)
         return;
     }
     {
-        std::array<std::string, 6> addresses = {
-            "127.0.0.1:5055",
-            "::1:5055",
-            "127.0.0.1:0",
-            "127.0.0.1:not-a-port",
-            "",
-            "missing-port",
+        std::array<std::string, ADDRESS_COUNT> addresses = {
+            "127.0.0.1:5055", "::1:5055", "127.0.0.1:0", "127.0.0.1:not-a-port", "", "missing-port",
         };
         const std::string &address = addresses[size % addresses.size()];
         TestChannel channel((size & 1) == 0, address, &loop);
@@ -544,7 +592,7 @@ void ExerciseChannel(const uint8_t *data, size_t size)
 
         HChannel allocated = nullptr;
 #ifdef HOST_OHOS
-        allocated = new(std::nothrow) HdcChannel();
+        allocated = new (std::nothrow) HdcChannel();
         if (allocated == nullptr) {
             return;
         }
@@ -570,15 +618,15 @@ public:
     {
     }
 
-    static void RecvUDPForTest(uv_udp_t *handle, ssize_t nread, const uv_buf_t *buffer,
-                               const struct sockaddr *address, unsigned flags)
+    static void RecvUDPForTest(
+        uv_udp_t *handle, ssize_t nread, const uv_buf_t *buffer, const struct sockaddr *address, unsigned flags)
     {
         RecvUDP(handle, nread, buffer, address, flags);
     }
 
     static void AllocUDPForTest(uv_buf_t *buffer)
     {
-        AllocStreamUDP(nullptr, 1024, buffer);
+        AllocStreamUDP(nullptr, UDP_BUFFER_SIZE, buffer);
     }
 
     static void SendUDPFinishForTest(uv_udp_send_t *request, int status)
@@ -603,7 +651,7 @@ public:
 void ExerciseTCP()
 {
     TestTCP tcp(true, nullptr);
-    uint8_t data[8] = {};
+    uint8_t data[COMMAND_DATA_SIZE] = {};
     int count = 0;
     uv_tcp_t tcpHandle = {};
     int invalidCount = -1;
@@ -641,10 +689,10 @@ void ExerciseTCP()
         TestTCP::RecvUDPForTest(&udp, 4, nullptr, nullptr, 0);
         uv_buf_t nullBase = uv_buf_init(nullptr, 0);
         TestTCP::RecvUDPForTest(&udp, 4, &nullBase, nullptr, 0);
-        std::array<char, 64> receive = {};
+        std::array<char, BUFFER_SIZE> receive = {};
         uv_buf_t shortBuffer = uv_buf_init(receive.data(), receive.size());
-        (void)memcpy_s(receive.data(), receive.size(), "bad", 3);
-        TestTCP::RecvUDPForTest(&udp, 3, &shortBuffer, nullptr, 0);
+        (void)memcpy_s(receive.data(), receive.size(), "bad", SHORT_PAYLOAD_SIZE);
+        TestTCP::RecvUDPForTest(&udp, SHORT_PAYLOAD_SIZE, &shortBuffer, nullptr, 0);
         (void)memcpy_s(receive.data(), receive.size(), HANDSHAKE_MESSAGE.c_str(), HANDSHAKE_MESSAGE.size());
         TestTCP::RecvUDPForTest(&udp, HANDSHAKE_MESSAGE.size(), &shortBuffer, nullptr, 0);
         if (!uv_is_closing(reinterpret_cast<uv_handle_t *>(&udp))) {
@@ -662,8 +710,11 @@ public:
     {
     }
 
-    static unsigned int ClientCallbackForTest(SSL *ssl, const char *hint, char *identity,
-                                              unsigned int maxIdentityLength, unsigned char *psk,
+    static unsigned int ClientCallbackForTest(SSL *ssl,
+                                              const char *hint,
+                                              char *identity,
+                                              unsigned int maxIdentityLength,
+                                              unsigned char *psk,
                                               unsigned int maxPskLength)
     {
         return PskClientCallback(ssl, hint, identity, maxIdentityLength, psk, maxPskLength);
@@ -703,7 +754,9 @@ public:
     {
     }
 
-    static unsigned int ServerCallbackForTest(SSL *ssl, const char *identity, unsigned char *psk,
+    static unsigned int ServerCallbackForTest(SSL *ssl,
+                                              const char *identity,
+                                              unsigned char *psk,
                                               unsigned int maxPskLength)
     {
         return PskServerCallback(ssl, identity, psk, maxPskLength);
@@ -756,17 +809,17 @@ void ExercisePskCallbacks()
         SSL *clientSSL = SSL_new(clientContext);
         SSL *serverSSL = SSL_new(serverContext);
         if (clientSSL != nullptr) {
-            (void)TestClientSSL::ClientCallbackForTest(clientSSL, nullptr, identity.data(), identity.size(),
-                                                       output.data(), output.size());
-            (void)TestClientSSL::ClientCallbackForTest(clientSSL, nullptr, identity.data(), 0,
-                                                       output.data(), output.size());
-            (void)TestClientSSL::ClientCallbackForTest(clientSSL, nullptr, identity.data(), identity.size(),
-                                                       output.data(), 0);
+            (void)TestClientSSL::ClientCallbackForTest(
+                clientSSL, nullptr, identity.data(), identity.size(), output.data(), output.size());
+            (void)TestClientSSL::ClientCallbackForTest(
+                clientSSL, nullptr, identity.data(), 0, output.data(), output.size());
+            (void)TestClientSSL::ClientCallbackForTest(
+                clientSSL, nullptr, identity.data(), identity.size(), output.data(), 0);
             SSL_free(clientSSL);
         }
         if (serverSSL != nullptr) {
-            (void)TestServerSSL::ServerCallbackForTest(serverSSL, STR_PSK_IDENTITY.c_str(), output.data(),
-                                                       output.size());
+            (void)TestServerSSL::ServerCallbackForTest(
+                serverSSL, STR_PSK_IDENTITY.c_str(), output.data(), output.size());
             (void)TestServerSSL::ServerCallbackForTest(serverSSL, "invalid", output.data(), output.size());
             (void)TestServerSSL::ServerCallbackForTest(serverSSL, STR_PSK_IDENTITY.c_str(), output.data(), 0);
             SSL_free(serverSSL);
@@ -791,7 +844,8 @@ bool TransferHandshake(HdcSSLBase &from, HdcSSLBase &to)
 
 bool CompleteHandshake(TestClientSSL &client, TestServerSSL &server)
 {
-    for (int step = 0; step < 16 && (!client.IsHandshakeFinish() || !server.IsHandshakeFinish()); ++step) {
+    for (int step = 0; step < HANDSHAKE_STEP_MAX && (!client.IsHandshakeFinish() || !server.IsHandshakeFinish());
+         ++step) {
         bool progressed = false;
         if (!client.IsHandshakeFinish()) {
             progressed = TransferHandshake(client, server) || progressed;
@@ -806,26 +860,15 @@ bool CompleteHandshake(TestClientSSL &client, TestServerSSL &server)
     return client.IsHandshakeFinish() && server.IsHandshakeFinish();
 }
 
-void ExerciseTLS(const uint8_t *data, size_t size)
+void ExerciseTLSInputHandling(const uint8_t *data, size_t size, HdcSSLInfo &clientInfo)
 {
-    HdcSSLInfo clientInfo = {};
-    HdcSSLInfo serverInfo = {};
-    HdcSession clientSession = {};
-    HdcSession serverSession = {};
-    clientSession.serverOrDaemon = false;
-    serverSession.serverOrDaemon = true;
-    clientSession.sessionId = TEST_SESSION_ID;
-    serverSession.sessionId = TEST_SESSION_ID + 1;
-    HdcSSLBase::SetSSLInfo(&clientInfo, &clientSession);
-    HdcSSLBase::SetSSLInfo(&serverInfo, &serverSession);
-
     (void)HdcSSLBase::GetSSLBufLen(0);
     (void)HdcSSLBase::GetSSLBufLen(1);
     (void)HdcSSLBase::GetSSLBufLen(BUF_SIZE_DEFAULT16);
     (void)HdcSSLBase::GetSSLBufLen(static_cast<int>(size));
-    std::array<unsigned char, 64> rsaOutput = {};
-    (void)HdcSSLBase::RsaPrikeyDecrypt(data, static_cast<int>(std::min(size, rsaOutput.size())),
-                                       rsaOutput.data(), rsaOutput.size());
+    std::array<unsigned char, RSA_OUTPUT_SIZE> rsaOutput = {};
+    (void)HdcSSLBase::RsaPrikeyDecrypt(
+        data, static_cast<int>(std::min(size, rsaOutput.size())), rsaOutput.data(), rsaOutput.size());
 
     TestClientSSL callbackFailure(&clientInfo);
     callbackFailure.failCallback = true;
@@ -833,9 +876,10 @@ void ExerciseTLS(const uint8_t *data, size_t size)
     TestClientSSL methodFailure(&clientInfo);
     methodFailure.failMethod = true;
     (void)methodFailure.InitSSL();
+}
 
-    TestClientSSL client(&clientInfo);
-    TestServerSSL server(&serverInfo);
+void PrepareTLSPsk(TestClientSSL &client, TestServerSSL &server, const uint8_t *data, size_t size)
+{
     std::array<unsigned char, BUF_SIZE_PSK> psk = {};
     for (size_t index = 0; index < psk.size(); ++index) {
         psk[index] = data != nullptr && size > 0 ? data[index % size] : static_cast<uint8_t>(index);
@@ -848,12 +892,17 @@ void ExerciseTLS(const uint8_t *data, size_t size)
     (void)client.InputPsk(psk.data(), psk.size());
     (void)server.GenPsk();
     (void)server.InputPsk(psk.data(), psk.size());
+}
 
+void ExerciseTLSHandshake(TestClientSSL &client,
+                          TestServerSSL &server,
+                          HdcSession &clientSession,
+                          HdcSession &serverSession)
+{
     int beforeIndex = 0;
     (void)server.DoHandshake();
     int shortPskBuffer = 0;
-    (void)client.GetPskEncrypt(reinterpret_cast<unsigned char *>(&shortPskBuffer),
-                              sizeof(shortPskBuffer), "invalid");
+    (void)client.GetPskEncrypt(reinterpret_cast<unsigned char *>(&shortPskBuffer), sizeof(shortPskBuffer), "invalid");
 
     if (client.InitSSL() == RET_SUCCESS && server.InitSSL() == RET_SUCCESS) {
         (void)server.Decrypt(0, 0, nullptr, beforeIndex);
@@ -878,7 +927,26 @@ void ExerciseTLS(const uint8_t *data, size_t size)
             }
         }
     }
+}
 
+void ExerciseTLS(const uint8_t *data, size_t size)
+{
+    HdcSSLInfo clientInfo = {};
+    HdcSSLInfo serverInfo = {};
+    HdcSession clientSession = {};
+    HdcSession serverSession = {};
+    clientSession.serverOrDaemon = false;
+    serverSession.serverOrDaemon = true;
+    clientSession.sessionId = TEST_SESSION_ID;
+    serverSession.sessionId = TEST_SESSION_ID + 1;
+    HdcSSLBase::SetSSLInfo(&clientInfo, &clientSession);
+    HdcSSLBase::SetSSLInfo(&serverInfo, &serverSession);
+    ExerciseTLSInputHandling(data, size, clientInfo);
+
+    TestClientSSL client(&clientInfo);
+    TestServerSSL server(&serverInfo);
+    PrepareTLSPsk(client, server, data, size);
+    ExerciseTLSHandshake(client, server, clientSession, serverSession);
     ExercisePskCallbacks();
 }
 #endif
@@ -886,7 +954,7 @@ void ExerciseTLS(const uint8_t *data, size_t size)
 
 bool FuzzCommonProtocolInternal(const uint8_t *data, size_t size)
 {
-    static const uint8_t emptyInput[1] = {0};
+    static const uint8_t emptyInput[1] = { 0 };
     if (data == nullptr) {
         data = emptyInput;
         size = 0;
