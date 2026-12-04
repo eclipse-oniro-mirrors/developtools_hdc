@@ -51,7 +51,7 @@ HWTEST_F(ConnectValidationTest, RsaSignAndBase64_InvalidPem_ReturnsFalse, TestSi
 {
     std::string buf = "hdc-ut-token";
     std::string badPem = "not a pem";
-    EXPECT_FALSE(HdcValidation::RsaSignAndBase64(buf, Hdc::AuthVerifyType::RSA_2048, badPem));
+    EXPECT_FALSE(HdcValidation::RsaSignAndBase64(buf, Hdc::AuthVerifyType::RSA_3072_SHA512, badPem));
 }
 
 // RsaSignAndBase64：空 PEM → 返回 false
