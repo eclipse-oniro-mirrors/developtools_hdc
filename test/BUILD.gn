@@ -938,8 +938,7 @@ ohos_fuzztest("ForwardCmdDispatchFuzzTest") {
   fuzz_config_file = "${hdc_path}/test/fuzztest/forwardcmddispatch_fuzzer"
   configs = [ ":hdc_test_config" ]
   cflags = fuzz_cflags
-  sources =
-      [ "fuzztest/forwardcmddispatch_fuzzer/ForwardCommandDispatch_fuzzer.cpp" ]
+  sources = [ "fuzztest/forwardcmddispatch_fuzzer/ForwardCommandDispatch_fuzzer.cpp" ]
   deps = [ ":hdc_common" ]
   subsystem_name = "developtools"
   part_name = "hdc"
@@ -1743,8 +1742,7 @@ ohos_fuzztest("DaemonFetchCommandFuzzTest") {
     "MEMORY_POOL_ENABLE",
     "OPENSSL_SUPPRESS_DEPRECATED",
   ]
-  sources =
-      [ "fuzztest/daemonfetchcommand_fuzzer/DaemonFetchCommand_fuzzer.cpp" ]
+  sources = [ "fuzztest/daemonfetchcommand_fuzzer/DaemonFetchCommand_fuzzer.cpp" ]
   deps = [ ":hdc_daemon" ]
   subsystem_name = "developtools"
   part_name = "hdc"
