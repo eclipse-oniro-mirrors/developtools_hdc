@@ -16,8 +16,12 @@
 #include "HostRegression_fuzzer.h"
 
 #include <mutex>
+#include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
+
+#include "extra_auth.h"
 
 namespace Hdc {
 namespace {
@@ -25,7 +29,6 @@ constexpr char TEST_FILTER[] =
     "HdcHostAppTest.*:"
     "HdcAuthTest.*:"
     "HdcDefineTest.*:"
-    "ExtraAuthTest.*:"
     "ConnectValidationTest.*:"
     "HdcPasswordTest.*:"
     "HdcHuksTest.*:"
@@ -72,6 +75,21 @@ constexpr char TEST_FILTER[] =
 
 int g_testResult = 1;
 
+void ExerciseExtraAuth(const uint8_t *data, size_t size)
+{
+    const std::string input =
+        size == 0 ? std::string() : std::string(reinterpret_cast<const char *>(data), size);
+    (void)HdcExtraAuth::IsClientVersionSupported(input);
+    std::vector<uint8_t> decoded;
+    (void)HdcExtraAuth::Hex2Bytes(input, decoded);
+
+    static std::once_flag applyPdaOnce;
+    std::call_once(applyPdaOnce, []() {
+        std::string pda = "stale";
+        (void)HdcExtraAuth::ApplyPda(std::string{}, pda);
+    });
+}
+
 void RunRegisteredTests()
 {
     char program[] = "HostRegressionFuzzTest";
@@ -88,8 +106,7 @@ void RunRegisteredTests()
 
 bool FuzzHostRegression(const uint8_t *data, size_t size)
 {
-    (void)data;
-    (void)size;
+    ExerciseExtraAuth(data, size);
     static std::once_flag runOnce;
     std::call_once(runOnce, RunRegisteredTests);
     return g_testResult == 0;

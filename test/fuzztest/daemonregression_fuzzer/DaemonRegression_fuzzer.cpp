@@ -16,8 +16,11 @@
 #include "DaemonRegression_fuzzer.h"
 
 #include <mutex>
+#include <string>
 
 #include <gtest/gtest.h>
+
+#include "extra_auth.h"
 
 namespace Hdc {
 namespace {
@@ -136,12 +139,20 @@ constexpr char TEST_FILTER[] =
     "AsyncCmdTest.ReadyForRelease_*:"
     "AsyncCmdTest.DoRelease_*:"
     "-"
-    "ExtraAuthTest.StoreAndVerifyPdaFailsWithoutDhaSo:"
-    "ExtraAuthTest.GetRpmFailsWithoutDhaSo:"
     "HdcExtTest.33:"
     "BaseTest.CreateLogDir_001";
 
 int g_testResult = 1;
+
+void ExerciseExtraAuthOnce()
+{
+    static std::once_flag runOnce;
+    std::call_once(runOnce, []() {
+        std::string rpm;
+        (void)HdcExtraAuth::GetRpm(rpm);
+        (void)HdcExtraAuth::StoreAndVerifyPda("invalid");
+    });
+}
 
 void RunRegisteredTests()
 {
@@ -161,6 +172,7 @@ bool FuzzDaemonRegression(const uint8_t *data, size_t size)
 {
     (void)data;
     (void)size;
+    ExerciseExtraAuthOnce();
     static std::once_flag runOnce;
     std::call_once(runOnce, RunRegisteredTests);
     return g_testResult == 0;

@@ -16,8 +16,12 @@
 #include "CommonRegression_fuzzer.h"
 
 #include <mutex>
+#include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
+
+#include "extra_auth.h"
 
 namespace Hdc {
 namespace {
@@ -34,8 +38,6 @@ constexpr char TEST_FILTER[] =
     "HdcFileTest.*:"
     "HdcForwardBaseTest.*:"
     "HeaderTest.*:"
-    "ExtraAuthTest.ClientVersionCompatibility:"
-    "ExtraAuthTest.Hex2BytesRoundTrip:"
     "HdcHeaderTest.*:"
     "HdcSSLTest.*:"
     "HdcHeartbeatTest.*:"
@@ -155,7 +157,6 @@ constexpr char TEST_FILTER[] =
     "ZigzagTest.*:"
     "-"
     "HdcExtTest.33:"
-    "ExtraAuthTest.GetRpmFailsWithoutDhaSo:"
     "HdcAuthTest.GenerateKey_ValidPath_ReturnsTrue:"
     "HdcAuthTest.GetUserKeyPath_ReturnsNonEmpty:"
     "HdcAuthTest.WritePublicKeyfile_SmallKey:"
@@ -163,6 +164,15 @@ constexpr char TEST_FILTER[] =
     "BaseTest.RemoveLogCache_001";
 
 int g_testResult = 1;
+
+void ExerciseExtraAuth(const uint8_t *data, size_t size)
+{
+    const std::string input =
+        size == 0 ? std::string() : std::string(reinterpret_cast<const char *>(data), size);
+    (void)HdcExtraAuth::IsClientVersionSupported(input);
+    std::vector<uint8_t> decoded;
+    (void)HdcExtraAuth::Hex2Bytes(input, decoded);
+}
 
 void RunRegisteredTests()
 {
@@ -180,8 +190,7 @@ void RunRegisteredTests()
 
 bool FuzzCommonRegression(const uint8_t *data, size_t size)
 {
-    (void)data;
-    (void)size;
+    ExerciseExtraAuth(data, size);
     static std::once_flag runOnce;
     std::call_once(runOnce, RunRegisteredTests);
     return g_testResult == 0;

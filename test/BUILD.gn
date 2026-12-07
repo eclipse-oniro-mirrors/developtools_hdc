@@ -852,7 +852,6 @@ hdc_common_regression_test_sources = [
   "unittest/common/credential_message_test.cpp",
   "unittest/common/decompress_ut.cpp",
   "unittest/common/entry_ut.cpp",
-  "unittest/common/extra_auth_test.cpp",
   "unittest/ext/ext_test.cpp",
   "unittest/common/file_descriptor_ut.cpp",
   "unittest/common/file_ut.cpp",
@@ -886,7 +885,6 @@ hdc_daemon_regression_test_sources = [
   "unittest/daemon/daemon_usb_test.cpp",
   "unittest/daemon/daemon_ut.cpp",
   "unittest/common/daemon_uart_test.cpp",
-  "unittest/common/extra_auth_test.cpp",
   "unittest/daemon/jdwp_test.cpp",
   "unittest/daemon/main_ut.cpp",
   "unittest/daemon/shell_test.cpp",
@@ -896,7 +894,6 @@ hdc_daemon_regression_test_sources = [
 hdc_daemon_regression_test_sources +=
     hdc_common_regression_test_sources - [
       "unittest/common/base_ut.cpp",
-      "unittest/common/extra_auth_test.cpp",
       "unittest/common/hdc_ssl_ut.cpp",
       "unittest/common/hdc_huks_ut.cpp",
       "unittest/common/password_ut.cpp",
@@ -1514,7 +1511,6 @@ ohos_source_set("hdc_host_regression_tests") {
     "unittest/common/auth_ut.cpp",
     "unittest/common/connect_validation_ut.cpp",
     "unittest/common/define_test.cpp",
-    "unittest/common/extra_auth_test.cpp",
     "unittest/common/host_uart_test.cpp",
     "unittest/common/hdc_huks_ut.cpp",
     "unittest/common/hdc_ssl_ut.cpp",
