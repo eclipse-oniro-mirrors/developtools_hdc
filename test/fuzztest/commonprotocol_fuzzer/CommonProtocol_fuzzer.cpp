@@ -321,7 +321,7 @@ HChannel MakeTestChannel(HdcChannelBase *owner, uv_loop_t *loop, uint32_t channe
     return channel;
 }
 
-void InitConnectedChannelFields(HdcChannel channel, HdcChannelBase *owner, uint32_t channelId, uint32_t sessionId)
+void InitConnectedChannelFields(HChannel channel, HdcChannelBase *owner, uint32_t channelId, uint32_t sessionId)
 {
     channel->clsChannel = owner;
     channel->channelId = channelId;
