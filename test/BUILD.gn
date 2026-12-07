@@ -900,6 +900,7 @@ hdc_daemon_regression_test_sources +=
       "unittest/common/hdc_ssl_ut.cpp",
       "unittest/common/hdc_huks_ut.cpp",
       "unittest/common/password_ut.cpp",
+      "unittest/ext/ext_test.cpp",
     ]
 
 ohos_fuzztest("JdwpReadStreamFuzzTest") {
@@ -1499,6 +1500,9 @@ ohos_source_set("hdc_host_regression_tests") {
     "MEMORY_POOL_ENABLE",
     "OPENSSL_SUPPRESS_DEPRECATED",
     "private=public",
+
+    # Keep the upstream unit-test source unchanged in the fuzz-only host suite.
+    "RSA_2048=RSA_3072_SHA512",
   ]
   if (hdc_feature_support_credential) {
     defines += [ "HDC_FEATURE_SUPPORT_CREDENTIAL" ]

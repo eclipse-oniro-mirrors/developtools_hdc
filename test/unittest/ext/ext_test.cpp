@@ -230,11 +230,9 @@ HWTEST_F(HdcExtTest, 9, TestSize.Level0)
  */
 HWTEST_F(HdcExtTest, 10, TestSize.Level0)
 {
-#ifndef HDC_HILOG
     std::string fileName = "test.log";
     std::string compressedName = Base::GetCompressLogFileName(fileName);
     EXPECT_EQ(compressedName, fileName + LOG_FILE_COMPRESS_SUFFIX);
-#endif
 }
 
 /**
@@ -243,12 +241,10 @@ HWTEST_F(HdcExtTest, 10, TestSize.Level0)
  */
 HWTEST_F(HdcExtTest, 11, TestSize.Level0)
 {
-#ifndef HDC_HILOG
     std::vector<std::string> files = {"file1.log", "file2.log"};
     uint64_t limitDirSize = 1024; // 1KB
     uint32_t overCount = Base::GetLogOverCount(files, limitDirSize);
     EXPECT_GE(overCount, 0);
-#endif
 }
 
 /**
