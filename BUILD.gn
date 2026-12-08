@@ -139,6 +139,10 @@ template("hdcd_source_set") {
       defines += [ "HDC_NO_ACCOUNT" ]
     }
 
+    if (erofs_enable) {
+      defines += [ "EROFS_SUPPORT" ]
+    }
+
     if (hdc_debug) {
       defines += [ "HDC_DEBUG" ]
     }
@@ -433,6 +437,10 @@ if (product_name == "ohos-sdk") {
     if (is_mac) {
       defines += [ "HOST_MAC" ]
     }
+    if (erofs_enable) {
+      defines += [ "EROFS_SUPPORT" ]
+    }
+
     if (hdc_debug) {
       defines += [ "HDC_DEBUG" ]
     }

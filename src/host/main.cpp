@@ -61,6 +61,9 @@ int IsRegisterCommand(string &outCommand, const char *cmd, const char *cmdnext)
         CMDSTR_TRACK_JDWP, CMDSTR_FLASHD_UPDATE,
         CMDSTR_FLASHD_FLASH, CMDSTR_FLASHD_ERASE,
         CMDSTR_FLASHD_FORMAT,
+#ifdef EROFS_SUPPORT
+        CMDSTR_EROFS_MOUNT, CMDSTR_EROFS_UMOUNT,
+#endif
 #ifndef HOST_OHOS
         CMDSTR_SPAWN_SUB, CMDSTR_KILLALL_SUB,
 #endif

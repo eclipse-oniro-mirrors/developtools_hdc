@@ -18,6 +18,10 @@
 #include <sys/wait.h>
 #include "hdc_statistic_reporter.h"
 
+#ifdef EROFS_SUPPORT
+#include "parameter.h"
+#endif
+
 #ifndef UPDATER_MODE
 #include "daemon_base.h"
 #endif
@@ -283,6 +287,78 @@ bool HdcDaemonUnity::CallRemount()
     return true;
 }
 
+#ifdef EROFS_SUPPORT
+
+namespace {
+/* The init module reads this request during pre-init: "enable" mounts the
+ * overlay store, anything else leaves the system partitions read-only. */
+constexpr const char *OVERLAY_PARAM_KEY = "persist.overlay.mount.request";
+constexpr const char *OVERLAY_REQUEST_ON = "enable";
+constexpr const char *OVERLAY_REQUEST_OFF = "disable";
+constexpr int PARAM_BUFFER_LEN = 16;
+
+bool CheckRootPermission()
+{
+    if (getuid() != 0) {
+        WRITE_LOG(LOG_FATAL, "Operate need running as root");
+        return false;
+    }
+    return true;
+}
+}  // namespace
+
+bool HdcDaemonUnity::ErofsMountDevice()
+{
+    if (!CheckRootPermission()) {
+        LogMsg(MSG_FAIL, "Operate need running as root");
+        return false;
+    }
+
+    char paramOutBuf[PARAM_BUFFER_LEN] = {0};
+    int ret = GetParameter(OVERLAY_PARAM_KEY, "", paramOutBuf, PARAM_BUFFER_LEN);
+    if (ret < 0) {
+        WRITE_LOG(LOG_FATAL, "GetParameter %s fail!", OVERLAY_PARAM_KEY);
+        LogMsg(MSG_FAIL, "Failed to read the overlay request");
+        return false;
+    }
+    if (strcmp(paramOutBuf, OVERLAY_REQUEST_ON) == 0) {
+        WRITE_LOG(LOG_INFO, "overlay request is already enable");
+        LogMsg(MSG_OK, "EROFS overlay enable request is already set. Please reboot the device manually.");
+        return true;
+    }
+
+    // Init applies the request after /data and persisted parameters are available.
+    if (SetParameter(OVERLAY_PARAM_KEY, OVERLAY_REQUEST_ON) != 0) {
+        WRITE_LOG(LOG_FATAL, "Failed to set overlay request");
+        LogMsg(MSG_FAIL, "Failed to submit the overlay request");
+        return false;
+    }
+
+    LogMsg(MSG_OK, "EROFS overlay enable request submitted. Please reboot the device manually to apply it.");
+    WRITE_LOG(LOG_INFO, "Erofs remount request submitted");
+    return true;
+}
+
+bool HdcDaemonUnity::ErofsUmountDevice()
+{
+    if (!CheckRootPermission()) {
+        LogMsg(MSG_FAIL, "Operate need running as root");
+        return false;
+    }
+
+    if (SetParameter(OVERLAY_PARAM_KEY, OVERLAY_REQUEST_OFF) != 0) {
+        WRITE_LOG(LOG_FATAL, "Disable overlay request failed");
+        LogMsg(MSG_FAIL, "Failed to disable the overlay request");
+        return false;
+    }
+
+    LogMsg(MSG_OK, "EROFS overlay disable request submitted. Please reboot the device manually to apply it.");
+    WRITE_LOG(LOG_INFO, "Erofs umount request submitted");
+    return true;
+}
+
+#endif
+
 bool HdcDaemonUnity::RemountDevice()
 {
     string debugMode;
@@ -448,6 +524,18 @@ bool HdcDaemonUnity::CommandDispatch(const uint16_t command, uint8_t *payload, c
             }
             break;
         }
+#ifdef EROFS_SUPPORT
+        case CMD_EROFS_MOUNT: {
+            ret = false;
+            (void)ErofsMountDevice();
+            break;
+        }
+        case CMD_EROFS_UMOUNT: {
+            ret = false;
+            (void)ErofsUmountDevice();
+            break;
+        }
+#endif
         case CMD_UNITY_REMOUNT: {
             ret = false;
             RemountDevice();

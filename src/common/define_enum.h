@@ -219,6 +219,11 @@ enum HdcCommand {
 
     // Spawn-sub commands
     CMD_SPAWN_SUB = 6000,
+
+#ifdef EROFS_SUPPORT
+    CMD_EROFS_MOUNT,
+    CMD_EROFS_UMOUNT,
+#endif
 };
 
 enum UsbProtocolOption {

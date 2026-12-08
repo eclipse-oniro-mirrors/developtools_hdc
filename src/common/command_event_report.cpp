@@ -217,6 +217,10 @@ bool CommandEventReport::GetCommandFromInputRaw(const char* inputRaw, std::strin
     std::vector<std::string> Compare = {
         CMDSTR_SOFTWARE_VERSION, CMDSTR_TARGET_MOUNT, CMDSTR_LIST_JDWP, CMDSTR_SHELL
     };
+#ifdef EROFS_SUPPORT
+    Compare.push_back(CMDSTR_EROFS_MOUNT);
+    Compare.push_back(CMDSTR_EROFS_UMOUNT);
+#endif
     std::vector<std::string> nCompare = {
         CMDSTR_SOFTWARE_HELP, CMDSTR_LIST_TARGETS, CMDSTR_SERVICE_KILL,
         CMDSTR_CHECK_SERVER, CMDSTR_SERVER_LOG_LEVEL, CMDSTR_CHECK_DEVICE, CMDSTR_HILOG,
