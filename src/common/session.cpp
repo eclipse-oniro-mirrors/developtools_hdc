@@ -747,6 +747,7 @@ void HdcSessionBase::FreeSessionOpeate(uv_timer_t *handle)
         };
         Base::TimerUvTask(&thisClass->loopMain, hSession, callbackCheckFreeSessionContinue);
     } else {
+        Base::TryCloseChildLoop(&hSession->childLoop, "FreeSessionOpeate close childUV");
         thisClass->FreeSessionContinue(hSession);
     }
     Base::TryCloseHandle((uv_handle_t *)handle, Base::CloseTimerCallback);
