@@ -26,7 +26,6 @@ COMMANDS = ["AT", "AT VERSION", "AT MEMINFO", "AT CPUINFO", "AT TASKALLOC",
 # CRLF-boundary echo cases (payload 176/177/255): 176/177 give reply
 # content 190/191 with the "+HELLO: hello " prefix, fitting inside
 # AT_CFG_TEXT_MAX(192) with OK on its own line; 255 makes the whole
-# input line ("AT HELLO=" is 9 chars, 9 + 255 = 264) exceed
 # AT_CFG_LINE_MAX(256), so it is dropped with a standalone ERROR.
 BOUNDARY_ECHO_SIZES = [176, 177, 255]
 REPLY_TIMEOUT = 2.0
