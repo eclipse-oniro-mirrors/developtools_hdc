@@ -407,6 +407,7 @@ ohos_unittest("hdc_host_base_unittest") {
     "unittest/host/host_shell_option_test.cpp",
     "unittest/host/host_translate_test.cpp",
     "unittest/host/common_test.cpp",
+    "unittest/host/host_notify_session_free_test.cpp",
   ]
 
   configs = [
