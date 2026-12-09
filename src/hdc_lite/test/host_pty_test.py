@@ -23,12 +23,12 @@ DEFAULT_BIN = "/tmp/at_core"
 BAUD = "115200"
 COMMANDS = ["AT", "AT VERSION", "AT MEMINFO", "AT CPUINFO", "AT TASKALLOC",
             "AT TIME", "AT HIDUMPER=", "AT HELLO=ok", "AT+HELP", "AT+XXX"]
-# CRLF-boundary echo cases: payload sizes right around AT_CFG_TEXT_MAX(192)
-# minus the "+HELLO: hello " prefix (14) — 176/177 exercise reply content
-# lengths of 190/191 (fits, OK on its own line); 255 makes the whole input
-# line exceed AT_CFG_LINE_MAX(256) and must be dropped with a standalone
-# ERROR ("AT HELLO=" is 9 chars, 9 + 255 = 264 > 256).
-BOUNDARY_ECHO_SIZES = [190 - 14, 191 - 14, 255]
+# CRLF-boundary echo cases (payload 176/177/255): 176/177 give reply
+# content 190/191 with the "+HELLO: hello " prefix, fitting inside
+# AT_CFG_TEXT_MAX(192) with OK on its own line; 255 makes the whole
+# input line ("AT HELLO=" is 9 chars, 9 + 255 = 264) exceed
+# AT_CFG_LINE_MAX(256), so it is dropped with a standalone ERROR.
+BOUNDARY_ECHO_SIZES = [176, 177, 255]
 REPLY_TIMEOUT = 2.0
 
 
