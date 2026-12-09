@@ -40,7 +40,7 @@
 | V13 | 二进制乱码（0x00/0xFF/0xFE）：容错不崩溃，通道存活 | PASS |
 | V14 | 非法端口：`-d /dev/nonexistent` → 初始化失败日志，退出码 1 | PASS |
 | V15 | HIDUMPER：`=`/`-dm`/`-dc`/`-dt` 委托应答（主机桩回显）；`-df` 无数据源 + `ERROR`；`?` 废除拼写回 usage + `ERROR` | PASS |
-| V16 | 厂商命令：`AT PING=hello world` 回显，`AT DEVINFO` 输出平台信息（`+<命令名>:` 前缀） | PASS |
+| V16 | 厂商命令：`AT HELLO=oh` 问候、`AT HELLO?` 计数、`AT DEVINFO` 平台信息（`+<命令名>:` 前缀；未编译时自动跳过） | PASS |
 | V17 | `AT TIME` 输出日历时间 `YYYY-MM-DD HH:MM:SS` | PASS |
 | V18 | 兼容形式：`AT+VERSION` 与 `AT VERSION` 等价 | PASS |
 

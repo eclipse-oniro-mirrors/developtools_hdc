@@ -85,7 +85,10 @@ def case_plus_form(s):
 
 def case_help(s):
     r = s.send("AT HELP")
-    return "usage:" in r and "AT^HELP" in r and "AT^RAMSTAT" in r and r.endswith("OK")
+    # 10 entries by default; 12 more lines when the vendor command file
+    # is compiled in (HELLO/DEVINFO).
+    return ("usage:" in r and "AT^HELP" in r and "AT^RAMSTAT" in r
+            and r.endswith("OK"))
 
 
 def case_version(s):
@@ -132,14 +135,25 @@ def case_logpause_invalid(s):
 
 
 def case_devinfo(s):
+    if not vendor_enabled(s):
+        print("        vendor commands not compiled in, skipped")
+        return True
     return s.send("AT DEVINFO").startswith("+DEVINFO: ")
 
 
-def case_ping(s):
-    return s.send("AT PING=hello world") == "+PING: hello world\r\nOK"
+def vendor_enabled(s):
+    """Vendor commands compile in only with hdc_lite_feature_vendor=true.
+
+    Probe with AT HELLO?: an unknown-command ERROR means the vendor file
+    is not compiled in and the vendor cases below are skipped.
+    """
+    return field(s.send("AT HELLO?"), r"\+HELLO: called=(\d+)") is not None
 
 
 def case_hello(s):
+    if not vendor_enabled(s):
+        print("        vendor commands not compiled in, skipped")
+        return True
     if s.send("AT HELLO=oh") != "+HELLO: hello oh\r\nOK":
         return False
     return field(s.send("AT HELLO?"), r"\+HELLO: called=(\d+)") is not None
@@ -214,9 +228,8 @@ CASES = [
     ("T09", "AT TIME uptime", case_time),
     ("T10", "SETLOGPAUSE set/query/restore", case_logpause_cycle),
     ("T11", "SETLOGPAUSE invalid param -> ERROR", case_logpause_invalid),
-    ("T12", "vendor AT DEVINFO", case_devinfo),
-    ("T13", "vendor AT PING echo", case_ping),
-    ("T14", "vendor AT HELLO + call count", case_hello),
+    ("T12", "vendor AT DEVINFO (needs feature_vendor)", case_devinfo),
+    ("T14", "vendor AT HELLO + call count (needs feature_vendor)", case_hello),
     ("T15", "HIDUMPER= three sections", case_hidumper_all),
     ("T16", "unknown cmd -> ERROR", case_unknown),
     ("T17", "non-AT input -> ERROR", case_not_at),

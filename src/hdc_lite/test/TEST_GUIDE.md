@@ -68,7 +68,7 @@ python3 developtools/hdc/src/hdc_lite/test/device_test.py -p /dev/ttyUSB0 -b 115
 | T06/T07/T08/T09 | MEMINFO / CPUINFO / TASKALLOC / TIME | 数据行 + `OK`，字段可解析 |
 | T10 | SETLOGPAUSE=1 → ? → =0 | paused 状态 1→1→0 闭环 |
 | T11 | `AT SETLOGPAUSE=2` | 非法参数回 `ERROR` |
-| T12/T13 | DEVINFO / PING（厂商示例） | 正常应答，扩展接口可用 |
+| T12/T14 | DEVINFO / HELLO（厂商示例，需 `hdc_lite_feature_vendor=true`；默认固件自动跳过） | 正常应答，扩展接口可用 |
 | T14 | `AT HELLO=oh` + `AT HELLO?` | 回显问候；查询返回调用计数 `called=N` |
 | T15 | `AT HIDUMPER=` | cpu usage → mem usage → task info 三段 + `OK` |
 | T16/T17/T18 | 未知命令 / 非 AT 输入 / 300 字节超长行 | 分别回 `ERROR`，超长后通道仍存活 |

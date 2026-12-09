@@ -52,12 +52,6 @@ static int CmdHello(const AtCmdCtx *ctx)
     return AT_OK;
 }
 
-static int CmdPing(const AtCmdCtx *ctx)
-{
-    (void)AtRespPrintf("+PING: %s", (ctx->params != NULL) ? ctx->params : "");
-    return AT_OK;
-}
-
 static int CmdDevInfo(const AtCmdCtx *ctx)
 {
     (void)ctx;
@@ -71,7 +65,6 @@ static int CmdDevInfo(const AtCmdCtx *ctx)
 
 static const AtCmdEntry g_vendorCmds[] = {
     {"HELLO", CmdHello, "vendor test command (=name|? call count)"},
-    {"PING", CmdPing, "echo back the parameters"},
     {"DEVINFO", CmdDevInfo, "show board/platform information"},
 };
 

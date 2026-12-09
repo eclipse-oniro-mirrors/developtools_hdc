@@ -22,12 +22,13 @@ import time
 DEFAULT_BIN = "/tmp/at_core"
 BAUD = "115200"
 COMMANDS = ["AT", "AT VERSION", "AT MEMINFO", "AT CPUINFO", "AT TASKALLOC",
-            "AT TIME", "AT HIDUMPER=", "AT PING=ok", "AT+HELP", "AT+XXX"]
+            "AT TIME", "AT HIDUMPER=", "AT HELLO=ok", "AT+HELP", "AT+XXX"]
 # CRLF-boundary echo cases: payload sizes right around AT_CFG_TEXT_MAX(192)
-# minus the "+PING: " prefix (7) — 183/184/248 exercise content lengths of
-# 190/191/255 to confirm every reply line keeps a complete CRLF terminator
-# and the trailing OK never glues onto the payload line.
-BOUNDARY_ECHO_SIZES = [190 - 7, 191 - 7, 255 - 7]
+# minus the "+HELLO: hello " prefix (14) — 176/177 exercise reply content
+# lengths of 190/191 (fits, OK on its own line); 255 makes the whole input
+# line exceed AT_CFG_LINE_MAX(256) and must be dropped with a standalone
+# ERROR ("AT HELLO=" is 9 chars, 9 + 255 = 264 > 256).
+BOUNDARY_ECHO_SIZES = [190 - 14, 191 - 14, 255]
 REPLY_TIMEOUT = 2.0
 
 
@@ -78,16 +79,16 @@ def main():
             results[cmd] = reply
             print("\n>>> %s" % cmd)
             print(reply if reply else "[test] NO REPLY")
-        # CRLF boundary cases: reply must contain "+PING: ...\r\nOK\r\n"
-        # with OK on its own line (no glued "payloadOK"). The 255-byte
+        # CRLF boundary cases: reply must contain "+HELLO: hello ...\r\nOK\r\n"
+        # with OK on its own line (no glued "payloadOK"). The oversized
         # case exceeds the line buffer (AT_CFG_LINE_MAX=256 chars for the
         # whole line) and must be dropped with a standalone ERROR.
         for size in BOUNDARY_ECHO_SIZES:
-            cmd = "AT PING=" + "y" * size
+            cmd = "AT HELLO=" + "y" * size
             os.write(master_fd, (cmd + "\r\n").encode())
             raw = read_reply(master_fd)
             glued = b"yOK" in raw or b"y\rOK" in raw
-            if size >= 255 - 7:
+            if size >= 255:
                 ok = (not glued) and raw.strip() == b"ERROR"
             else:
                 ok = (not glued) and b"\r\nOK" in raw

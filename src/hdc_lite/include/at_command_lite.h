@@ -399,10 +399,12 @@ int AtCmdRegisterBuiltins(void);
  *
  * Vendors implement their own command registration here
  * (AtCmdRegister()/AtCmdRegisterTable()); AtTaskInit() calls it after
- * the builtin commands. Reference: vendor/at_vendor_cmd.c.
+ * the builtin commands. Reference: vendor/at_vendor_cmd.c, compiled in
+ * only when the GN argument hdc_lite_feature_vendor is enabled.
  *
  * @return AT_OK on success; other values fail AtTaskInit().
- * @note When no vendor implementation is provided, return AT_OK.
+ * @note When no vendor implementation is compiled in, the weak default
+ *       in at_cmd.c answers AT_OK (registration becomes a no-op).
  */
 int AtVendorCmdRegister(void);
 

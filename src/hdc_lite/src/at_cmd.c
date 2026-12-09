@@ -766,9 +766,23 @@ int AtCmdRegisterBuiltins(void)
     return AtCmdRegisterTable(g_builtinCmds, sizeof(g_builtinCmds) / sizeof(g_builtinCmds[0]));
 }
 
+/*
+ * Optional vendor command registration: the strong implementation lives
+ * in vendor/at_vendor_cmd.c, which is compiled in only when the GN
+ * argument hdc_lite_feature_vendor is enabled (off by default, so a
+ * product carries no vendor demo commands unless requested). This weak
+ * default keeps the registration gate linkable when that file is
+ * absent, making the vendor command set a no-op (the table stays
+ * builtin-only).
+ */
+__attribute__((weak)) int AtVendorCmdRegister(void)
+{
+    return AT_OK;
+}
+
 /**
  * @brief One-shot initialization: log backend -> builtin commands ->
- *        vendor commands -> AT UART.
+ *        vendor commands (when compiled in) -> AT UART.
  * @return AT_OK when everything succeeds; any failure logs an error
  *         and returns AT_ERROR.
  * @note Called inside the AT task (scheduler running) so failure logs
