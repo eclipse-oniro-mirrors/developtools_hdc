@@ -16,7 +16,7 @@
 #include "connect_validation.h"
 #include "crypt_params_key.h"  // CRYPT_PARAM_RSA_MD_ID/MGF1_ID/SALTLEN for the PSS ctrl below
 #ifndef TEST_HASH
-#include "hdc_hash_gen.h"
+#include "hdc_hash_gen_lite.h"
 #endif
 #include "serial_struct.h"
 #include <fstream>
