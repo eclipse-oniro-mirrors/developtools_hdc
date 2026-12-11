@@ -85,6 +85,10 @@ bool HdcDaemonApp::MakeCtxForAppCheck(uint8_t *payload, const int payloadSize)
 static void SplitCommand(uint8_t* payload, const int payloadSize, string& options, string& packages)
 {
     // This maybe has a command implanting risk, since it is a controllable device, it can be ignored
+    if (payload == nullptr || payloadSize <= 0) {
+        WRITE_LOG(LOG_FATAL, "[E005103] SplitCommand invalid payload, size:%d", payloadSize);
+        return;
+    }
     string bufString(reinterpret_cast<char *>(payload), payloadSize);
     int argc = 0;
     char **argv = Base::SplitCommandToArgs(bufString.c_str(), &argc);

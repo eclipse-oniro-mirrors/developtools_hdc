@@ -154,6 +154,10 @@ namespace Base {
     const string StringFormat(const char * const formater, ...);
     const string StringFormat(const char * const formater, va_list &vaArgs);
     // clang-format on
+    bool IsPayloadSizeValid(int32_t payloadSize, size_t requiredSize);
+    bool IsPayloadRangeValid(int32_t payloadSize, size_t offset, size_t length);
+    std::string PayloadToString(const uint8_t *payload, int32_t payloadSize, size_t offset = 0);
+
     string GetVersion();
     bool IdleUvTask(uv_loop_t *loop, void *data, uv_idle_cb cb);
     bool TimerUvTask(uv_loop_t *loop, void *data, uv_timer_cb cb, int repeatTimeout = UV_DEFAULT_INTERVAL);

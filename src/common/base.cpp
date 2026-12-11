@@ -2271,6 +2271,29 @@ static void EchoLog(string &buf)
     }
     // clang-format on
 
+    bool IsPayloadSizeValid(int32_t payloadSize, size_t requiredSize)
+    {
+        return payloadSize >= 0 && static_cast<size_t>(payloadSize) >= requiredSize;
+    }
+
+    bool IsPayloadRangeValid(int32_t payloadSize, size_t offset, size_t length)
+    {
+        return payloadSize >= 0 && static_cast<size_t>(payloadSize) >= offset &&
+            static_cast<size_t>(payloadSize) - offset >= length;
+    }
+
+    std::string PayloadToString(const uint8_t *payload, int32_t payloadSize, size_t offset)
+    {
+        if (payload == nullptr || !IsPayloadRangeValid(payloadSize, offset, 0)) {
+            return std::string();
+        }
+        const char *begin = reinterpret_cast<const char *>(payload) + offset;
+        size_t avail = static_cast<size_t>(payloadSize) - offset;
+        const char *nul = static_cast<const char *>(memchr(begin, '\0', avail));
+        size_t len = (nul == nullptr) ? avail : static_cast<size_t>(nul - begin);
+        return std::string(begin, len);
+    }
+
     string GetVersion()
     {
         const uint8_t a = 'a';
