@@ -44,8 +44,6 @@ void HdcJdwpSimulator::Disconnect()
     cv_.notify_one();
     if (cfd_ > -1) {
         shutdown(cfd_, SHUT_RDWR);
-        close(cfd_);
-        cfd_ = -1;
     }
 }
 
@@ -93,6 +91,9 @@ bool HdcJdwpSimulator::Connect2Jdwp()
         HILOG_FATAL(LOG_CORE, "socket failed errno:%{public}d", errno);
         return false;
     }
+#ifdef HDC_HILOG
+    fdsan_exchange_owner_tag(cfd_, 0, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
+#endif
     struct timeval timeout;
     timeout.tv_sec = 1;
     timeout.tv_usec = 0;
@@ -114,7 +115,7 @@ bool HdcJdwpSimulator::Connect2Jdwp()
     }
     if (rc != 0) {
         HILOG_WARN(LOG_CORE, "connect jdwp control failed after %{public}d retries, errno:%{public}d", maxRetry, err);
-        close(cfd_);
+        CloseFd(cfd_);
         cfd_ = -1;
         return false;
     }
@@ -163,12 +164,56 @@ bool HdcJdwpSimulator::Send2Jdwp()
     return false;
 }
 
-void HdcJdwpSimulator::ReadFromJdwp()
+bool HdcJdwpSimulator::HandleJdwpMessage(int rfd)
 {
     constexpr size_t size = 256;
+    constexpr ssize_t minlen = sizeof(int32_t);
+    uint8_t buf[size] = { 0 };
+    constexpr int len = CMSG_SPACE(static_cast<unsigned int>(sizeof(int)));
+    char ctlBuf[len] = { 0 };
+    struct iovec iov = { buf, size - 1 };
+    struct msghdr msg = {};
+    msg.msg_name = nullptr;
+    msg.msg_namelen = 0;
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_controllen = sizeof(ctlBuf);
+    msg.msg_control = ctlBuf;
+    ssize_t cnt = recvmsg(rfd, &msg, 0);
+    if (cnt < 0) {
+        HILOG_FATAL(LOG_CORE, "Read recvmsg rfd:%{public}d errno:%{public}d", rfd, errno);
+        return false;
+    } else if (cnt == 0) {
+        HILOG_WARN(LOG_CORE, "Read recvmsg socket peer closed rfd:%{public}d", rfd);
+        return false;
+    } else if (cnt < minlen) {
+        HILOG_WARN(LOG_CORE, "Read recvmsg cnt:%{public}zd rfd:%{public}d", cnt, rfd);
+        return true;
+    }
+    int newfd = -1;
+    int32_t fd = *reinterpret_cast<int32_t *>(buf);
+    std::string str(reinterpret_cast<char *>(buf + sizeof(int32_t)), cnt - sizeof(int32_t));
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    if (cmsg != nullptr && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS &&
+        cmsg->cmsg_len == CMSG_LEN(sizeof(int))) {
+        newfd = *(reinterpret_cast<int *>(CMSG_DATA(cmsg)));
+    }
+    HILOG_INFO(LOG_CORE, "Read fd:%{public}d newfd:%{public}d str:%{public}s", fd, newfd, str.c_str());
+    if (newfd >= 0 && cb_ != nullptr) {
+        cb_(newfd, str);
+    } else {
+        HILOG_INFO(LOG_CORE, "newfd:%{public}d or cb is nullptr", newfd);
+        if (newfd >= 0) {
+            close(newfd);
+        }
+    }
+    return true;
+}
+
+void HdcJdwpSimulator::ReadFromJdwp()
+{
     constexpr long sec = 5;
     constexpr long ms = 1000;
-    uint8_t buf[size] = { 0 };
     constexpr int maxevents = 1;
     struct epoll_event ev;
     struct epoll_event evs[maxevents];
@@ -177,18 +222,19 @@ void HdcJdwpSimulator::ReadFromJdwp()
         HILOG_FATAL(LOG_CORE, "Read epoll_create error:%{public}d", errno);
         return;
     }
+#ifdef HDC_HILOG
+    fdsan_exchange_owner_tag(efd, 0, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
+#endif
     ev.data.fd = cfd_;
     ev.events = EPOLLIN ;
     int rc = epoll_ctl(efd, EPOLL_CTL_ADD, cfd_, &ev);
     if (rc == -1) {
         HILOG_FATAL(LOG_CORE, "Read epoll_ctl add cfd:%{public}d error:%{public}d",
             cfd_, errno);
-        close(efd);
+        CloseFd(efd);
         return;
     }
     while (!disconnectFlag_) {
-        ssize_t cnt = 0;
-        ssize_t minlen = sizeof(int32_t);
         rc = epoll_wait(efd, evs, maxevents, sec * ms);
         if (rc < 0) {
             if (errno == EINTR) {
@@ -200,58 +246,29 @@ void HdcJdwpSimulator::ReadFromJdwp()
         } else if (rc == 0) {
             continue;
         }
-        int rfd = evs[0].data.fd;
-        if (memset_s(buf, sizeof(buf), 0, sizeof(buf)) != EOK) {
-            continue;
-        }
-        struct iovec iov;
-        iov.iov_base = buf;
-        iov.iov_len = size - 1;
-        struct msghdr msg;
-        msg.msg_iov = &iov;
-        msg.msg_iovlen = 1;
-        constexpr int len = CMSG_SPACE(static_cast<unsigned int>(sizeof(int)));
-        char ctlBuf[len];
-        msg.msg_controllen = sizeof(ctlBuf);
-        msg.msg_control = ctlBuf;
-        cnt = recvmsg(rfd, &msg, 0);
-        if (cnt < 0) {
-            HILOG_FATAL(LOG_CORE, "Read recvmsg rfd:%{public}d errno:%{public}d", rfd, errno);
+        if (!HandleJdwpMessage(evs[0].data.fd)) {
             break;
-        } else if (cnt == 0) {
-            HILOG_WARN(LOG_CORE, "Read recvmsg socket peer closed rfd:%{public}d", rfd);
-            break;
-        } else if (cnt < minlen) {
-            HILOG_WARN(LOG_CORE, "Read recvmsg cnt:%{public}zd rfd:%{public}d", cnt, rfd);
-            continue;
-        }
-        int32_t fd = *reinterpret_cast<int32_t *>(buf);
-        std::string str(reinterpret_cast<char *>(buf + sizeof(int32_t)), cnt - sizeof(int32_t));
-        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
-        if (cmsg == nullptr) {
-            HILOG_FATAL(LOG_CORE, "Read cmsg is nullptr");
-            continue;
-        }
-        if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS ||
-            cmsg->cmsg_len != CMSG_LEN(sizeof(int))) {
-            HILOG_INFO(LOG_CORE, "Read level:%{public}d type:%{public}d len:%{public}d",
-                cmsg->cmsg_level, cmsg->cmsg_type, cmsg->cmsg_len);
-            continue;
-        }
-        int newfd = *(reinterpret_cast<int *>(CMSG_DATA(cmsg)));
-        HILOG_INFO(LOG_CORE, "Read fd:%{public}d newfd:%{public}d str:%{public}s",
-            fd, newfd, str.c_str());
-        if (cb_) {
-            cb_(newfd, str);
         }
     }
     rc = epoll_ctl(efd, EPOLL_CTL_DEL, cfd_, nullptr);
     if (rc == -1) {
         HILOG_WARN(LOG_CORE, "Read epoll_ctl del cfd:%{public}d error:%{public}d", cfd_, errno);
     }
-    close(cfd_);
+    CloseFd(cfd_);
     cfd_ = -1;
-    close(efd);
+    CloseFd(efd);
+}
+
+void HdcJdwpSimulator::CloseFd(int fd)
+{
+    if (fd < 0) {
+        return;
+    }
+#ifdef HDC_HILOG
+    fdsan_close_with_tag(fd, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
+#else
+    close(fd);
+#endif
 }
 
 bool HdcJdwpSimulator::Connect()
@@ -259,7 +276,7 @@ bool HdcJdwpSimulator::Connect()
     while (!disconnectFlag_) {
         if (cfd_ > -1) {
             HILOG_INFO(LOG_CORE, "close cfd:%{public}d", cfd_);
-            close(cfd_);
+            CloseFd(cfd_);
             cfd_ = -1;
         }
         bool b = Connect2Jdwp();
@@ -274,6 +291,8 @@ bool HdcJdwpSimulator::Connect()
         }
         ReadFromJdwp();
     }
+    CloseFd(cfd_);
+    cfd_ = -1;
     return true;
 }
 

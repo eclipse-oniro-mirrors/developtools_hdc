@@ -47,6 +47,38 @@
 using namespace std::chrono;
 
 namespace Hdc {
+
+const string UDS_PATH = "/data/hdc/hdc_debug/hdc_server";
+const string UDS_STR = "uds";
+
+const string CMDSTR_REMOTE_PARAMETER = "remote";
+
+const string CMDSTR_SERVICE_START = "start";
+const string CMDSTR_TARGET_RECONNECT = "reconnect";
+const string CMDSTR_SPAWN_SUB = "spawn-sub";
+
+const string PACKET_FLAG = "HW";              // Must be 2 bytes, representing the abbreviation for hdc work
+const string EMPTY_ECHO = "[Empty]";
+const string MESSAGE_FAIL = "[Fail]";
+const string MESSAGE_SUCCESS = "[Success]";
+const string CMDSTR_TARGET_DISCOVER = "discover";
+const string CMDSTR_SERVER_LOG_LEVEL = "server loglevel";
+const string CMDSTR_CHECK_SERVER = "checkserver";
+const string CMDSTR_CHECK_DEVICE = "checkdevice";
+const string CMDSTR_SHELL_EX = "shell -";
+const string CMDSTR_TARGET_REBOOT = "target boot";
+const string CMDSTR_TARGET_MOUNT = "target mount";
+const string CMDSTR_TARGET_MODE = "tmode";
+const string CMDSTR_BUGREPORT = "bugreport";
+const string CMDSTR_TMODE_USB = "usb";
+const string CMDSTR_FILE_SEND = "file send";
+const string CMDSTR_FILE_RECV = "file recv";
+const string CMDSTR_FORWARD_FPORT = "fport";
+const string CMDSTR_FORWARD_RPORT = "rport";
+const string CMDSTR_APP_UNINSTALL = "uninstall";
+const string CMDSTR_APP_SIDELOAD = "sideload";
+const string CMDSTR_LIST_JDWP = "jpid";
+const string CMDSTR_TRACK_JDWP = "track-jpid";
 const string IPV4_MAPPING_PREFIX = "::ffff:";
 const string UT_TMP_PATH = "/tmp/hdc-ut";
 const string SERVER_NAME = "HDCServer";
@@ -1453,7 +1485,7 @@ static void EchoLog(string &buf)
 
     bool RunPipeComand(const char *cmdString, char *outBuf, uint16_t sizeOutBuf, bool ignoreTailLf)
     {
-        if (cmdString == nullptr || outBuf == nullptr) {
+        if (cmdString == nullptr || outBuf == nullptr || sizeOutBuf == 0) {
             return false;
         }
         FILE *pipeHandle = popen(cmdString, "r");
@@ -1462,16 +1494,20 @@ static void EchoLog(string &buf)
         }
         size_t bytesRead = 0;
         size_t bytesOnce = 0;
-        while (!feof(pipeHandle)) {
-            bytesOnce = fread(outBuf, 1, sizeOutBuf - bytesRead, pipeHandle);
+        while (bytesRead < sizeOutBuf && !feof(pipeHandle)) {
+            bytesOnce = fread(outBuf + bytesRead, 1, sizeOutBuf - bytesRead, pipeHandle);
             if (bytesOnce == 0) {
                 break;
             }
             bytesRead += bytesOnce;
         }
-        if (bytesRead > 0 && bytesRead <= sizeOutBuf && ignoreTailLf) {
-            if (outBuf[bytesRead - 1] == '\n') {
+        if (bytesRead > 0 && bytesRead <= sizeOutBuf) {
+            if (ignoreTailLf && outBuf[bytesRead - 1] == '\n') {
                 outBuf[bytesRead - 1] = '\0';
+            } else if (bytesRead < sizeOutBuf) {
+                outBuf[bytesRead] = '\0';
+            } else {
+                outBuf[sizeOutBuf - 1] = '\0';
             }
         }
         pclose(pipeHandle);
@@ -2656,7 +2692,12 @@ void CloseOpenFd(void)
             WRITE_LOG(LOG_FATAL, "get path failed, dp->d_name is %s", dp->d_name);
             break;
         }
-        int len = readlink(path, target, sizeof(target));
+        int len = readlink(path, target, sizeof(target) - 1);
+        if (len < 0) {
+            WRITE_LOG(LOG_FATAL, "readlink %s failed errno:%d", path, errno);
+            continue;
+        }
+        target[len] = '\0';
         errno = 0;
         int fd = static_cast<int>(strtol(dp->d_name, nullptr, 10));
         if (strncmp(procPath, target, len) != 0 && errno == 0) {
@@ -2965,12 +3006,7 @@ void CloseOpenFd(void)
         } else {
             return  nullptr;
         }
-        char resolvedPath[PATH_MAX] = { 0 };
-        if (realpath(fileName, resolvedPath) == nullptr) {
-            WRITE_LOG(LOG_FATAL, "realpath %s failed", Hdc::MaskString(fileName).c_str());
-            return nullptr;
-        }
-        int fd = open(resolvedPath, flags, S_IRUSR | S_IWUSR);
+        int fd = open(fileName, flags, S_IRUSR | S_IWUSR);
         if (fd < 0) {
             WRITE_LOG(LOG_FATAL, "open file %s failed", Hdc::MaskString(fileName).c_str());
             return nullptr;
