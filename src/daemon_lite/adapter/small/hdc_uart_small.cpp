@@ -19,6 +19,7 @@
 #include "hdc_uart.h"
 
 #include <thread>
+#include <pthread.h>
 #include <fcntl.h>
 #include <fstream>
 #include <iterator>
@@ -316,28 +317,37 @@ void HdcDaemonUART::DeamonWriteThread()
     return;
 }
 
+// pthread_create instead of std::thread: thread spawn errors surface as a
+// return value here, while std::thread reports failure by throwing — and this
+// target is built with -fno-exceptions, so try/catch is not compilable.
 int HdcDaemonUART::LoopUARTRead()
 {
-    try {
-        std::thread deamonReadThread([this]() { this->DeamonReadThread(); });
-        deamonReadThread.detach();
-        return 0;
-    } catch (...) {
+    pthread_t threadId;
+    auto entry = [](void *arg) -> void * {
+        static_cast<HdcDaemonUART *>(arg)->DeamonReadThread();
+        return nullptr;
+    };
+    if (pthread_create(&threadId, nullptr, entry, this) != 0) {
         WRITE_LOG(LOG_WARN, "create thread DeamonReadThread failed");
+        return -1;
     }
-    return -1;
+    pthread_detach(threadId);
+    return 0;
 }
 
 int HdcDaemonUART::LoopUARTWrite()
 {
-    try {
-        std::thread deamonWriteThread([this]() { this->DeamonWriteThread(); });
-        deamonWriteThread.detach();
-        return 0;
-    } catch (...) {
+    pthread_t threadId;
+    auto entry = [](void *arg) -> void * {
+        static_cast<HdcDaemonUART *>(arg)->DeamonWriteThread();
+        return nullptr;
+    };
+    if (pthread_create(&threadId, nullptr, entry, this) != 0) {
         WRITE_LOG(LOG_WARN, "create thread DeamonWriteThread failed");
+        return -1;
     }
-    return -1;
+    pthread_detach(threadId);
+    return 0;
 }
 
 bool HdcDaemonUART::IsSendReady(HSession hSession)

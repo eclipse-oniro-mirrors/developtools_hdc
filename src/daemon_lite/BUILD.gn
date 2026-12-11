@@ -16,7 +16,7 @@ import("//build/lite/config/component/lite_component.gni")
 import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
 
 HDC_LITE_DIR = "//developtools/hdc/src/daemon_lite"
-py_out_dir = "$root_out_dir/gen/" + rebase_path("//developtools/hdc", "//")
+py_out_dir = "$root_out_dir/gen/" + rebase_path("//developtools/hdc", "//") + "/daemon_lite"
 
 assert(hdc_lite_os == "small",
        "hdc_lite_os must be small (Linux); the mini (LiteOS) adapter was removed")

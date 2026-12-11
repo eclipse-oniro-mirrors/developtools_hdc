@@ -646,50 +646,51 @@ bool HdcDaemon::RsaSignVerify(HSession hSession, CRYPT_EAL_PkeyCtx *pubkey, cons
 {
     unsigned char tokenSha512[SHA512_DIGEST_LENGTH];
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
-    try {
-        // Base64 divides every 3 bytes(8 bits) of the original data into 4 segments(6 bits),
-        const int scaleOfEncrypt = 4;
-        const int scaleOfDecrypt = 3;
-        // Invalid base64 format
-        const int base64BlockSize = 4; // base64 string must be a multiple of 4
-        if (tokenSignBase64.empty() || tokenSignBase64.length() % base64BlockSize != 0) {
-            WRITE_LOG(LOG_FATAL, "Invalid base64 format for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-        size_t maxDecodedLen = (tokenSignBase64.length() / scaleOfEncrypt * scaleOfDecrypt);
-        std::unique_ptr<unsigned char[]> tokenRsaSign = std::make_unique<unsigned char[]>(maxDecodedLen);
-        // Get the real token sign. Base64DecodeBuf returns the decoded length —
-        // it must be captured here and passed to PkeyVerify below. (L1 bugfix:
-        // tokenRsaSignLen used to stay 0, so the RSA_3072_SHA512 verify was
-        // called with sigLen=0 and EVERY host auth failed with E000010.)
-        int tokenRsaSignLen = Base::Base64DecodeBuf(reinterpret_cast<const uint8_t *>(tokenSignBase64.c_str()),
-            static_cast<int>(tokenSignBase64.length()), tokenRsaSign.get());
-        if (tokenRsaSignLen <= 0) {
-            WRITE_LOG(LOG_FATAL, "base64 decode token sign failed for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-        uint32_t sha512Len = sizeof(tokenSha512);
-        if (CRYPT_EAL_Md(CRYPT_MD_SHA512, reinterpret_cast<const uint8_t *>(token.c_str()), token.size(),
-            tokenSha512, &sha512Len) != 0) {  // SHA-512, not SHA-384
-            WRITE_LOG(LOG_FATAL, "sha512 token failed for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-        if (!SetRsaPssPadding(pubkey, sessionIdMaskStr)) {
-            return false;
-        }
-        // ex EVP_PKEY_verify(ctx, sig, sigLen, digest, digestLen): tokenSha512 is
-        // the already-computed SHA-512 of the token, so it must go through
-        // PkeyVerifyData (method CRYPT_RSA_VerifyData, digest input). The plain
-        // PkeyVerify (CRYPT_RSA_Verify) hashes `data` with the md id AGAIN before
-        // verifying — passing the digest there double-hashed and never matched.
-        if (CRYPT_EAL_PkeyVerifyData(pubkey, tokenSha512, sizeof(tokenSha512),
-            tokenRsaSign.get(), static_cast<uint32_t>(tokenRsaSignLen)) != 0) {  // sigLen = decoded length
-            WRITE_LOG(LOG_FATAL, "verify failed for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-    } catch (std::exception &e) {
-        WRITE_LOG(LOG_FATAL, "sign verify failed for session %s with exception %s",
-            sessionIdMaskStr.c_str(), e.what());
+    // Base64 divides every 3 bytes(8 bits) of the original data into 4 segments(6 bits),
+    const int scaleOfEncrypt = 4;
+    const int scaleOfDecrypt = 3;
+    // Invalid base64 format
+    const int base64BlockSize = 4; // base64 string must be a multiple of 4
+    if (tokenSignBase64.empty() || tokenSignBase64.length() % base64BlockSize != 0) {
+        WRITE_LOG(LOG_FATAL, "Invalid base64 format for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    size_t maxDecodedLen = (tokenSignBase64.length() / scaleOfEncrypt * scaleOfDecrypt);
+    // nothrow new keeps the OOM path explicit: this target is built with
+    // -fno-exceptions, so the try/catch used by the upstream daemon is not
+    // compilable here.
+    std::unique_ptr<unsigned char[]> tokenRsaSign(new (std::nothrow) unsigned char[maxDecodedLen]);
+    if (tokenRsaSign == nullptr) {
+        WRITE_LOG(LOG_FATAL, "alloc token sign buffer failed for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    // Get the real token sign. Base64DecodeBuf returns the decoded length —
+    // it must be captured here and passed to PkeyVerify below. (L1 bugfix:
+    // tokenRsaSignLen used to stay 0, so the RSA_3072_SHA512 verify was
+    // called with sigLen=0 and EVERY host auth failed with E000010.)
+    int tokenRsaSignLen = Base::Base64DecodeBuf(reinterpret_cast<const uint8_t *>(tokenSignBase64.c_str()),
+        static_cast<int>(tokenSignBase64.length()), tokenRsaSign.get());
+    if (tokenRsaSignLen <= 0) {
+        WRITE_LOG(LOG_FATAL, "base64 decode token sign failed for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    uint32_t sha512Len = sizeof(tokenSha512);
+    if (CRYPT_EAL_Md(CRYPT_MD_SHA512, reinterpret_cast<const uint8_t *>(token.c_str()), token.size(),
+        tokenSha512, &sha512Len) != 0) {  // SHA-512, not SHA-384
+        WRITE_LOG(LOG_FATAL, "sha512 token failed for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    if (!SetRsaPssPadding(pubkey, sessionIdMaskStr)) {
+        return false;
+    }
+    // ex EVP_PKEY_verify(ctx, sig, sigLen, digest, digestLen): tokenSha512 is
+    // the already-computed SHA-512 of the token, so it must go through
+    // PkeyVerifyData (method CRYPT_RSA_VerifyData, digest input). The plain
+    // PkeyVerify (CRYPT_RSA_Verify) hashes `data` with the md id AGAIN before
+    // verifying — passing the digest there double-hashed and never matched.
+    if (CRYPT_EAL_PkeyVerifyData(pubkey, tokenSha512, sizeof(tokenSha512),
+        tokenRsaSign.get(), static_cast<uint32_t>(tokenRsaSignLen)) != 0) {  // sigLen = decoded length
+        WRITE_LOG(LOG_FATAL, "verify failed for session %s", sessionIdMaskStr.c_str());
         return false;
     }
 
