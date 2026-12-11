@@ -17,7 +17,7 @@
 #include <new>
 #include "connect_validation.h"
 #ifndef TEST_HASH
-#include "hdc_hash_gen_lite.h"
+#include "hdc_hash_gen.h"
 #endif
 #include "serial_struct.h"
 

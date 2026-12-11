@@ -79,10 +79,10 @@ action("hdc_hash_gen") {
     "//developtools/hdc/src/common/session.h",
     "//developtools/hdc/src/common/transfer.h",
   ]
-  outputs = [ "$py_out_dir/hdc_hash_gen_lite.h" ]
+  outputs = [ "$py_out_dir/hdc_hash_gen.h" ]
   args = [
     "-f",
-    "hdc_hash_gen_lite.h",
+    "hdc_hash_gen.h",
     "-i",
     rebase_path("//developtools/hdc", root_build_dir),
     "-o",
