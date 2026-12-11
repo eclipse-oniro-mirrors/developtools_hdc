@@ -323,7 +323,7 @@ void HdcDaemonUART::DeamonWriteThread()
 int HdcDaemonUART::LoopUARTRead()
 {
     pthread_t threadId;
-    auto entry = [](void *arg) -> void * {
+    auto entry = [](void* arg) -> void* {
         static_cast<HdcDaemonUART *>(arg)->DeamonReadThread();
         return nullptr;
     };
@@ -338,7 +338,7 @@ int HdcDaemonUART::LoopUARTRead()
 int HdcDaemonUART::LoopUARTWrite()
 {
     pthread_t threadId;
-    auto entry = [](void *arg) -> void * {
+    auto entry = [](void* arg) -> void* {
         static_cast<HdcDaemonUART *>(arg)->DeamonWriteThread();
         return nullptr;
     };
@@ -441,4 +441,3 @@ void UartServOnNewHandshakeOK(UartServHandle serv, uint32_t sessionId)
 }  // namespace Hdc
 
 #endif // HDC_SUPPORT_UART
-

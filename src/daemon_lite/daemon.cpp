@@ -656,14 +656,11 @@ bool HdcDaemon::RsaSignVerify(HSession hSession, CRYPT_EAL_PkeyCtx *pubkey, cons
         return false;
     }
     size_t maxDecodedLen = (tokenSignBase64.length() / scaleOfEncrypt * scaleOfDecrypt);
-    // nothrow new keeps the OOM path explicit: this target is built with
-    // -fno-exceptions, so the try/catch used by the upstream daemon is not
-    // compilable here.
-    std::unique_ptr<unsigned char[]> tokenRsaSign(new (std::nothrow) unsigned char[maxDecodedLen]);
-    if (tokenRsaSign == nullptr) {
-        WRITE_LOG(LOG_FATAL, "alloc token sign buffer failed for session %s", sessionIdMaskStr.c_str());
-        return false;
-    }
+    // G.RES.09: make_unique instead of new. This target is built with
+    // -fno-exceptions, so a failed allocation aborts rather than returning
+    // null — no nullptr check is possible here (matches the rest of the
+    // lite daemon's unique_ptr usage).
+    std::unique_ptr<unsigned char[]> tokenRsaSign = std::make_unique<unsigned char[]>(maxDecodedLen);
     // Get the real token sign. Base64DecodeBuf returns the decoded length —
     // it must be captured here and passed to PkeyVerify below. (L1 bugfix:
     // tokenRsaSignLen used to stay 0, so the RSA_3072_SHA512 verify was
