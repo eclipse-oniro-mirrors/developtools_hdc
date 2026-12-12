@@ -114,6 +114,9 @@ ohos_executable("hdcd_lite") {
     ]
     if (hdc_lite_support_encrypt_tcp) {
       defines += [ "HDC_SUPPORT_ENCRYPT_TCP" ]
+      # tls1.3 capability asserted by utils_lite/hdc_ssl.h (the openhitls
+      # prebuilt ships no public defines)
+      defines += [ "HITLS_TLS_PROTO_TLS13" ]
       sources += [
         "$HDC_LITE_DIR/daemon_ssl.cpp",
         "$HDC_LITE_DIR/utils_lite/hdc_ssl.cpp",
