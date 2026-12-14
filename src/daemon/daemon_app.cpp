@@ -82,16 +82,21 @@ bool HdcDaemonApp::MakeCtxForAppCheck(uint8_t *payload, const int payloadSize)
     return true;
 }
 
-static void SplitCommand(uint8_t* payload, const int payloadSize, string& options, string& packages)
+static bool SplitCommand(uint8_t* payload, const int payloadSize, string& options, string& packages)
 {
     // This maybe has a command implanting risk, since it is a controllable device, it can be ignored
     if (payload == nullptr || payloadSize <= 0) {
         WRITE_LOG(LOG_FATAL, "[E005103] SplitCommand invalid payload, size:%d", payloadSize);
-        return;
+        return false;
     }
     string bufString(reinterpret_cast<char *>(payload), payloadSize);
     int argc = 0;
     char **argv = Base::SplitCommandToArgs(bufString.c_str(), &argc);
+    if (argv == nullptr || argc <= 0) {
+        WRITE_LOG(LOG_FATAL, "[E005103] SplitCommand parse failed, size:%d argc:%d", payloadSize, argc);
+        delete[](reinterpret_cast<char *>(argv));
+        return false;
+    }
     for (int i = 0; i < argc; i++) {
         if (strncmp(argv[i], "-", 1) == 0) {
             if (options.size() > 0) {
@@ -106,6 +111,7 @@ static void SplitCommand(uint8_t* payload, const int payloadSize, string& option
         }
     }
     delete[](reinterpret_cast<char *>(argv));
+    return true;
 }
 
 bool HdcDaemonApp::CommandDispatch(const uint16_t command, uint8_t *payload, const int payloadSize)
@@ -145,7 +151,12 @@ bool HdcDaemonApp::CommandDispatch(const uint16_t command, uint8_t *payload, con
         case CMD_APP_UNINSTALL: {
             string options;
             string packages;
-            SplitCommand(payload, payloadSize, options, packages);
+            if (!SplitCommand(payload, payloadSize, options, packages) || packages.empty()) {
+                WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_UNINSTALL invalid command, size:%d cid:%u",
+                    payloadSize, taskInfo->channelId);
+                ret = false;
+                break;
+            }
 
             PackageShell(false, options.c_str(), packages);
             break;

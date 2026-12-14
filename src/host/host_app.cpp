@@ -222,7 +222,7 @@ bool HdcHostApp::CommandDispatch(const uint16_t command, uint8_t *payload, const
             break;
         }
         case CMD_APP_FINISH: {
-            if (!Base::IsPayloadSizeValid(payloadSize, cmdOffset)) {
+            if (payload == nullptr || !Base::IsPayloadSizeValid(payloadSize, cmdOffset)) {
                 WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_FINISH invalid payload, size:%d cid:%u",
                     payloadSize, taskInfo->channelId);
                 ret = false;
@@ -234,8 +234,21 @@ bool HdcHostApp::CommandDispatch(const uint16_t command, uint8_t *payload, const
             break;
         }
         case CMD_APP_UNINSTALL: {
+            if (payload == nullptr || !Base::IsPayloadSizeValid(payloadSize, 1)) {
+                WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_UNINSTALL invalid payload, size:%d cid:%u",
+                    payloadSize, taskInfo->channelId);
+                ret = false;
+                break;
+            }
+            string package = Base::PayloadToString(payload, payloadSize);
+            if (package.empty()) {
+                WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_UNINSTALL empty package, size:%d cid:%u",
+                    payloadSize, taskInfo->channelId);
+                ret = false;
+                break;
+            }
             SendToAnother(CMD_APP_UNINSTALL, payload, payloadSize);
-            ctxNow.taskQueue.push_back(reinterpret_cast<char *>(payload));  // just compatible
+            ctxNow.taskQueue.push_back(package);
             break;
         }
         case CMD_APP_SIDELOAD: {

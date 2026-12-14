@@ -633,17 +633,17 @@ void HdcFile::TransferNext(CtxFile *context)
 
 bool HdcFile::CommandDispatch(const uint16_t command, uint8_t *payload, const int payloadSize)
 {
-    bool ret = HdcTransferBase::CommandDispatch(command, payload, payloadSize);
     StartTraceScope("HdcFile::CommandDispatch");
-    // Reject null payload with a non-zero declared size.
-    if (payload == nullptr && payloadSize > 0) {
-        WRITE_LOG(LOG_FATAL, "[E005103] HdcFile::CommandDispatch null payload, size:%d", payloadSize);
+    // Reject null payload with a non-zero declared size before dispatching to the base class.
+    if ((payload == nullptr && payloadSize > 0) || payloadSize < 0) {
+        WRITE_LOG(LOG_FATAL, "[E005103] HdcFile::CommandDispatch invalid payload, size:%d", payloadSize);
         return false;
     }
+    bool ret = HdcTransferBase::CommandDispatch(command, payload, payloadSize);
     switch (command) {
         case CMD_FILE_INIT: {  // initial
             ctxNow.isSend = false;
-            string s = string(reinterpret_cast<char *>(payload), payloadSize);
+            string s = Base::PayloadToString(payload, payloadSize);
             ret = BeginTransfer(&ctxNow, s);
             ctxNow.transferBegin = Base::GetRuntimeMSec();
             break;
