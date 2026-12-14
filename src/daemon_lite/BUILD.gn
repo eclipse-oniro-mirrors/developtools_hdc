@@ -16,7 +16,7 @@ import("//build/lite/config/component/lite_component.gni")
 import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
 
 HDC_LITE_DIR = "//developtools/hdc/src/daemon_lite"
-py_out_dir = "$root_out_dir/gen/" + rebase_path("//developtools/hdc", "//")
+py_out_dir = "$root_out_dir/gen/" + rebase_path("//developtools/hdc", "//") + "/daemon_lite"
 
 assert(hdc_lite_os == "small",
        "hdc_lite_os must be small (Linux); the mini (LiteOS) adapter was removed")
@@ -114,6 +114,9 @@ ohos_executable("hdcd_lite") {
     ]
     if (hdc_lite_support_encrypt_tcp) {
       defines += [ "HDC_SUPPORT_ENCRYPT_TCP" ]
+      # tls1.3 capability asserted by utils_lite/hdc_ssl.h (the openhitls
+      # prebuilt ships no public defines)
+      defines += [ "HITLS_TLS_PROTO_TLS13" ]
       sources += [
         "$HDC_LITE_DIR/daemon_ssl.cpp",
         "$HDC_LITE_DIR/utils_lite/hdc_ssl.cpp",

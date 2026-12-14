@@ -71,8 +71,7 @@ std::string SanitizeHostname(const std::string& hostname)
     return result;
 }
 
-// G.CNS.02: key/pubkey material is masked with only its first half before it
-// goes into a log line; the divisor is named instead of a bare /2.
+// G.CNS.02: mask key/pubkey material to its first half in logs.
 constexpr size_t MASK_KEY_HALF_DIV = 2;
 
 }
@@ -483,11 +482,8 @@ bool HdcDaemon::HandDaemonAuthInit(HSession hSession, const uint32_t channelId, 
 {
     hSession->tokenRSA = Base::GetSecureRandomString(SHA1_DIGEST_LENGTH);
     handshake.authType = AUTH_PUBLICKEY;
-    /*
-     * If we know client support RSA_3072_SHA512 in AUTH_NONE phase
-     * Then told client that the server also support RSA_3072_SHA512 auth
-     * Notice, before here is "handshake.buf = hSession->tokenRSA", but the server not use it
-    */
+    // Advertise RSA_3072_SHA512 back if the client supports it (the tokenRSA
+    // carried in handshake.buf is unused by the server).
     if (hSession->verifyType == AuthVerifyType::RSA_3072_SHA512) {
         handshake.buf.clear();
         Base::TlvAppend(handshake.buf, TAG_AUTH_TYPE, std::to_string(AuthVerifyType::RSA_3072_SHA512));
@@ -580,17 +576,12 @@ bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId
     return true;
 }
 
-// Extracted from HandDaemonAuthPubkey (G.FUD.05 function-size rule): fire the
-// "device unauthorized" notice thread, then surface the user confirmation
-// dialog and return its verdict.
+// Fire the unauthorized-notice thread, then show the user confirm dialog.
 UserPermit HdcDaemon::ConfirmPubkeyWithUser(const string &hostname, const string &pubkey,
                                             SessionHandShake &handshake, uint32_t channelId, HSession hSession)
 {
-    // Capture by VALUE only (mirror of the L2 notice thread): &handshake and
-    // &hSession live on this stack frame, which is gone once we return into
-    // PostUIConfirm's dialog wait — the detached thread would dereference
-    // dangling references. The session is re-queried by id under the session
-    // map lock; if it was freed meanwhile the notice is simply dropped.
+    // Capture by VALUE: this stack frame is gone when the detached thread
+    // runs; re-query the session by id inside (drop if already freed).
     const uint32_t sessionId = hSession->sessionId;
     SessionHandShake handshakeCopy = handshake;
     std::thread notifymsg([this, sessionId, channelId, handshakeCopy]() {
@@ -611,14 +602,9 @@ UserPermit HdcDaemon::ConfirmPubkeyWithUser(const string &hostname, const string
     return PostUIConfirm(hostname, pubkey);
 }
 
-// RSASSA-PSS / SHA-512 verify, any salt length accepted (ex
-// EVP_PKEY_CTX_set_rsa_padding(RSA_PKCS1_PSS_PADDING) +
-// set_rsa_pss_saltlen(RSA_PSS_SALTLEN_AUTO)). OpenHiTLS's
-// CRYPT_CTRL_SET_RSA_EMSA_PSS requires an explicit BSL_Param list —
-// val==NULL returns CRYPT_NULL_INPUT (rsa_ctrl.c RsaSetPss), which is
-// what silently kept PSS unset and failed every host auth. saltLen
-// AUTO(-3) makes the verify recover the salt length from the signature
-// (the Windows host signs with RSA_PSS_SALTLEN_DIGEST, src/common/auth.cpp).
+// RSASSA-PSS/SHA-512, salt recovered from the signature (AUTO). OpenHiTLS
+// needs an explicit BSL_Param list here: val==NULL returns CRYPT_NULL_INPUT,
+// which silently left PSS unset and failed every host auth.
 static bool SetRsaPssPadding(CRYPT_EAL_PkeyCtx *pubkey, const string &sessionIdMaskStr)
 {
     int32_t pssMdId = CRYPT_MD_SHA512;
@@ -637,59 +623,46 @@ static bool SetRsaPssPadding(CRYPT_EAL_PkeyCtx *pubkey, const string &sessionIdM
     return true;
 }
 
-/*
- * tokenSignBase64 is Base64 encode of the signing from server
- * token is the source data same of server for signing
- */
+// tokenSignBase64: Base64 of the server signature; token: the signed source data.
 bool HdcDaemon::RsaSignVerify(HSession hSession, CRYPT_EAL_PkeyCtx *pubkey, const string &tokenSignBase64,
                               const string &token)
 {
     unsigned char tokenSha512[SHA512_DIGEST_LENGTH];
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
-    try {
-        // Base64 divides every 3 bytes(8 bits) of the original data into 4 segments(6 bits),
-        const int scaleOfEncrypt = 4;
-        const int scaleOfDecrypt = 3;
-        // Invalid base64 format
-        const int base64BlockSize = 4; // base64 string must be a multiple of 4
-        if (tokenSignBase64.empty() || tokenSignBase64.length() % base64BlockSize != 0) {
-            WRITE_LOG(LOG_FATAL, "Invalid base64 format for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-        size_t maxDecodedLen = (tokenSignBase64.length() / scaleOfEncrypt * scaleOfDecrypt);
-        std::unique_ptr<unsigned char[]> tokenRsaSign = std::make_unique<unsigned char[]>(maxDecodedLen);
-        // Get the real token sign. Base64DecodeBuf returns the decoded length —
-        // it must be captured here and passed to PkeyVerify below. (L1 bugfix:
-        // tokenRsaSignLen used to stay 0, so the RSA_3072_SHA512 verify was
-        // called with sigLen=0 and EVERY host auth failed with E000010.)
-        int tokenRsaSignLen = Base::Base64DecodeBuf(reinterpret_cast<const uint8_t *>(tokenSignBase64.c_str()),
-            static_cast<int>(tokenSignBase64.length()), tokenRsaSign.get());
-        if (tokenRsaSignLen <= 0) {
-            WRITE_LOG(LOG_FATAL, "base64 decode token sign failed for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-        uint32_t sha512Len = sizeof(tokenSha512);
-        if (CRYPT_EAL_Md(CRYPT_MD_SHA512, reinterpret_cast<const uint8_t *>(token.c_str()), token.size(),
-            tokenSha512, &sha512Len) != 0) {  // SHA-512, not SHA-384
-            WRITE_LOG(LOG_FATAL, "sha512 token failed for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-        if (!SetRsaPssPadding(pubkey, sessionIdMaskStr)) {
-            return false;
-        }
-        // ex EVP_PKEY_verify(ctx, sig, sigLen, digest, digestLen): tokenSha512 is
-        // the already-computed SHA-512 of the token, so it must go through
-        // PkeyVerifyData (method CRYPT_RSA_VerifyData, digest input). The plain
-        // PkeyVerify (CRYPT_RSA_Verify) hashes `data` with the md id AGAIN before
-        // verifying — passing the digest there double-hashed and never matched.
-        if (CRYPT_EAL_PkeyVerifyData(pubkey, tokenSha512, sizeof(tokenSha512),
-            tokenRsaSign.get(), static_cast<uint32_t>(tokenRsaSignLen)) != 0) {  // sigLen = decoded length
-            WRITE_LOG(LOG_FATAL, "verify failed for session %s", sessionIdMaskStr.c_str());
-            return false;
-        }
-    } catch (std::exception &e) {
-        WRITE_LOG(LOG_FATAL, "sign verify failed for session %s with exception %s",
-            sessionIdMaskStr.c_str(), e.what());
+    // Base64 divides every 3 bytes(8 bits) of the original data into 4 segments(6 bits),
+    const int scaleOfEncrypt = 4;
+    const int scaleOfDecrypt = 3;
+    // Invalid base64 format
+    const int base64BlockSize = 4; // base64 string must be a multiple of 4
+    if (tokenSignBase64.empty() || tokenSignBase64.length() % base64BlockSize != 0) {
+        WRITE_LOG(LOG_FATAL, "Invalid base64 format for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    size_t maxDecodedLen = (tokenSignBase64.length() / scaleOfEncrypt * scaleOfDecrypt);
+    // make_unique (G.RES.09): with -fno-exceptions an OOM aborts here.
+    std::unique_ptr<unsigned char[]> tokenRsaSign = std::make_unique<unsigned char[]>(maxDecodedLen);
+    // Capture the decoded length — it is the sigLen for the verify below
+    // (staying 0 made every host auth fail with E000010).
+    int tokenRsaSignLen = Base::Base64DecodeBuf(reinterpret_cast<const uint8_t *>(tokenSignBase64.c_str()),
+        static_cast<int>(tokenSignBase64.length()), tokenRsaSign.get());
+    if (tokenRsaSignLen <= 0) {
+        WRITE_LOG(LOG_FATAL, "base64 decode token sign failed for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    uint32_t sha512Len = sizeof(tokenSha512);
+    if (CRYPT_EAL_Md(CRYPT_MD_SHA512, reinterpret_cast<const uint8_t *>(token.c_str()), token.size(),
+        tokenSha512, &sha512Len) != 0) {  // SHA-512, not SHA-384
+        WRITE_LOG(LOG_FATAL, "sha512 token failed for session %s", sessionIdMaskStr.c_str());
+        return false;
+    }
+    if (!SetRsaPssPadding(pubkey, sessionIdMaskStr)) {
+        return false;
+    }
+    // tokenSha512 is the digest, so verify via PkeyVerifyData; plain PkeyVerify
+    // would hash it again and never match.
+    if (CRYPT_EAL_PkeyVerifyData(pubkey, tokenSha512, sizeof(tokenSha512),
+        tokenRsaSign.get(), static_cast<uint32_t>(tokenRsaSignLen)) != 0) {  // sigLen = decoded length
+        WRITE_LOG(LOG_FATAL, "verify failed for session %s", sessionIdMaskStr.c_str());
         return false;
     }
 
@@ -713,8 +686,7 @@ bool HdcDaemon::AuthVerifyRsaSign(HSession hSession, const string &tokenSign, co
                 Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
             break;
         }
-        // padding(PSS) / saltlen(AUTO) / signature md(SHA512) are applied inside
-        // RsaSignVerify via mbedtls_pk_verify_ext
+        // PSS / saltlen(AUTO) / SHA512 are applied inside RsaSignVerify
         signRet = RsaSignVerify(hSession, pubkey, tokenSign, token);
     } while (0);
 
@@ -728,8 +700,7 @@ bool HdcDaemon::AuthVerify(HSession hSession, const string &encryptToken, const 
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
 
     do {
-        // ex PEM_read_bio_RSA_PUBKEY: parse the PEM SubjectPublicKeyInfo directly
-        // from memory (armor strip + base64 + fixed-shape DER walk, see auth.cpp)
+        // ex PEM_read_bio_RSA_PUBKEY: parse PEM SPKI from memory (see auth.cpp)
         key = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
         if (key == nullptr || !HdcAuth::ParsePemRsaPubkey(pubkey, key)) {
             WRITE_LOG(LOG_FATAL, "rsa failed for session %s", sessionIdMaskStr.c_str());
@@ -754,9 +725,7 @@ bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, con
 {
     unsigned char tokenDecode[BUF_SIZE_DEFAULT] = { 0 };
 
-    // for rsa encrypt, the length of encryptToken can't bigger than BUF_SIZE_DEFAULT
-    // Base64 divides every 3 bytes(8 bits) of the original data into 4 segments(6 bits),
-    // each of which is then mapped to a new character.
+    // encryptToken is base64 (4/3 expansion), bounded by BUF_SIZE_DEFAULT
     const int scaleOfEncrypt = 4;
     const int scaleOfDecode = 3;
     if (encryptToken.length() > BUF_SIZE_DEFAULT / scaleOfDecode * scaleOfEncrypt) {
@@ -769,10 +738,8 @@ bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, con
         WRITE_LOG(LOG_FATAL, "base64 decode pubkey failed");
         return false;
     }
-    // ex RSA_public_decrypt(PKCS1) + compare: the client "signs" the raw token with
-    // RSA_private_encrypt(PKCS1), i.e. the v1.5 block over raw data. OpenHiTLS has
-    // no MD_NONE flavor: with NO_PADDING the verify recovers the raw block and
-    // compares it against the expected payload (same recover+compare semantics).
+    // ex RSA_public_decrypt(PKCS1)+compare: with NO_PADDING the verify recovers
+    // the raw v1.5 block the client built via RSA_private_encrypt.
     if (tbytes != static_cast<int>(CRYPT_EAL_PkeyGetKeyLen(pubkey))) {
         WRITE_LOG(LOG_FATAL, "invalid sign size %d for session %s", tbytes,
             Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
@@ -794,13 +761,9 @@ bool HdcDaemon::AuthVerifyRsa(HSession hSession, const string &encryptToken, con
 
 bool HdcDaemon::HandDaemonAuthSignature(HSession hSession, const uint32_t channelId, SessionHandShake &handshake)
 {
-    // When Host is first connected to the device, the signature authentication is inevitable, and the
-    // certificate verification must be triggered.
-    //
-    // When the certificate is verified, the client sends a public key to the device, triggered the system UI
-    // jump out dialog, and click the system, the system will store the Host public key certificate in the
-    // device locally, and the signature authentication will be correct when the subsequent connection is
-    // connected.
+    // First connection always runs signature auth and triggers the confirm UI;
+    // after approval the host pubkey is stored locally, so later connections
+    // auth silently.
     string token = GetSessionAuthToken(hSession->sessionId);
     string pubkey = GetSessionAuthPubkey(hSession->sessionId);
     if (!AuthVerify(hSession, handshake.buf, token, pubkey)) {
@@ -898,15 +861,10 @@ bool HdcDaemon::HandDaemonAuth(HSession hSession, const uint32_t channelId, Sess
     }
 }
 
-/*
- * For daemon, if server add new capability, we can parse it here
- */
+// Parse server capabilities here when new ones are added.
 void HdcDaemon::GetServerCapability(HSession &hSession, SessionHandShake &handshake)
 {
-    /*
-     * Check if server support RSA_3072_SHA512 for auth
-     * if the value not contain RSA_3072_SHA512, We treat it not support
-    */
+    // RSA_3072_SHA512 only if the server advertised it; default RSA_ENCRYPT.
     std::map<string, string> tlvMap;
     hSession->verifyType = AuthVerifyType::RSA_ENCRYPT;
     if (!Base::TlvToStringMap(handshake.buf, tlvMap)) {
@@ -952,10 +910,7 @@ void HdcDaemon::DaemonSessionHandshakeInit(HSession &hSession, SessionHandShake 
     GetServerCapability(hSession, handshake);
 }
 
-// host(  ) ---(TLS handshake client hello )--> hdcd(  ) step 1
-// host(  ) <--(TLS handshake server hello )--- hdcd(  ) step 2
-// host(ok) ---(TLS handshake change cipher)--> hdcd(  ) step 3
-// host(ok) <--(TLS handshake change cipher)--- hdcd(ok) step 4
+// TLS-PSK handshake: hello ->, <- hello, -> cipher, ok <- cipher (4 steps).
 #ifdef HDC_SUPPORT_ENCRYPT_TCP
 bool HdcDaemon::DaemonSSLHandshake(HSession hSession, const uint32_t channelId, SessionHandShake &handshake)
 {

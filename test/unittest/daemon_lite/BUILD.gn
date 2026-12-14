@@ -12,237 +12,210 @@
 # limitations under the License.
 # Unit tests for src/daemon_lite (L1 small system).
 #
-# This file is deliberately standalone: test/BUILD.gn must NOT import the lite
-# gni or depend on targets defined here, so the standard-system build graph
-# never loads this file (the hdcd_lite assert would break standard builds).
-# Referenced only through bundle.json os_level=small entries.
-#
-# Framework: lite-native unittest track. The standard-system track
-# (//build/test.gni ohos_unittest + googletest) cannot be used on the small
-# toolchain: googletest/BUILD.gn unconditionally strips the coverage config
-# (absent for lite) and its gmock output collides with the lite-world
-# //test/xts/tools/lite/hcpptest:gmock. The lite template wraps a plain
-# executable, emits the module-list (.mlf) under test_info/ for
-# xdevice/testfwk discovery, and auto-links gtest_main
-# (//test/testfwk/developer_test/third_party/lib/cpp) for linux kernels.
+# Gate standard builds load this file via their -t target list, so all
+# lite-world targets below are guarded by defined(ohos_kernel_type)
+# (undefined in standard gn gen). Lite unittest track: ohos_unittest is
+# unusable on the small toolchain (lite_ut_reports/R7).
 import("//build/lite/config/test.gni")
 import("//build/ohos.gni")
 import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
 
-hdc_lite_dir = "//developtools/hdc/src/daemon_lite"
-hdc_lite_os_dir = "$hdc_lite_dir/adapter/$hdc_lite_os"
+if (defined(ohos_kernel_type)) {
+  hdc_lite_dir = "//developtools/hdc/src/daemon_lite"
+  hdc_lite_os_dir = "$hdc_lite_dir/adapter/$hdc_lite_os"
 
-# Business sources under test. Mirrors hdcd_lite_sources in
-# src/daemon_lite/BUILD.gn (plus main.cpp — UNIT_TEST strips its int main(),
-# same pattern as the L2 hdc_daemon_unittest) — keep the two lists in sync.
-# Unlike the product target (TCP/UART default off), the UT target builds the
-# full feature matrix to maximize per-CI coverage.
-hdc_lite_ut_sources = [
-  "$hdc_lite_dir/main.cpp",
-  "$hdc_lite_dir/daemon.cpp",
-  "$hdc_lite_dir/daemon_app.cpp",
-  "$hdc_lite_dir/daemon_base.cpp",
-  "$hdc_lite_dir/daemon_unity.cpp",
-  "$hdc_lite_dir/shell.cpp",
-  "$hdc_lite_dir/daemon_tcp.cpp",
-  "$hdc_lite_dir/daemon_ssl.cpp",
-  "$hdc_lite_dir/utils_lite/async_cmd.cpp",
-  "$hdc_lite_dir/utils_lite/auth.cpp",
-  "$hdc_lite_dir/utils_lite/base.cpp",
-  "$hdc_lite_dir/utils_lite/channel.cpp",
-  "$hdc_lite_dir/utils_lite/circle_buffer.cpp",
-  "$hdc_lite_dir/utils_lite/compress.cpp",
-  "$hdc_lite_dir/utils_lite/connect_validation.cpp",
-  "$hdc_lite_dir/utils_lite/decompress.cpp",
-  "$hdc_lite_dir/utils_lite/entry.cpp",
-  "$hdc_lite_dir/utils_lite/file.cpp",
-  "$hdc_lite_dir/utils_lite/file_descriptor.cpp",
-  "$hdc_lite_dir/utils_lite/hdc_ssl.cpp",
-  "$hdc_lite_dir/utils_lite/header.cpp",
-  "$hdc_lite_dir/utils_lite/heartbeat.cpp",
-  "$hdc_lite_dir/utils_lite/memory_pool.cpp",
-  "$hdc_lite_dir/utils_lite/posix_io.cpp",
-  "$hdc_lite_dir/utils_lite/session.cpp",
-  "$hdc_lite_dir/utils_lite/task.cpp",
-  "$hdc_lite_dir/utils_lite/tcp.cpp",
-  "$hdc_lite_dir/utils_lite/tlv.cpp",
-  "$hdc_lite_dir/utils_lite/transfer.cpp",
-  "$hdc_lite_dir/utils_lite/uart.cpp",
-  "$hdc_lite_dir/utils_lite/usb.cpp",
-  "$hdc_lite_dir/utils_lite/uv_status.cpp",
-  "$hdc_lite_os_dir/hdc_property_$hdc_lite_os.cpp",
-  "$hdc_lite_os_dir/hdc_log_$hdc_lite_os.cpp",
-  "$hdc_lite_os_dir/hdc_memory_$hdc_lite_os.cpp",
-  "$hdc_lite_os_dir/hdc_app_$hdc_lite_os.cpp",
-  "$hdc_lite_os_dir/hdc_usb_$hdc_lite_os.cpp",
-  "$hdc_lite_os_dir/hdc_shell_$hdc_lite_os.cpp",
-  "$hdc_lite_os_dir/hdc_uart_$hdc_lite_os.cpp",
-]
+  # Mirrors hdcd_lite_sources in src/daemon_lite/BUILD.gn (plus main.cpp;
+  # UNIT_TEST strips its main()). UT builds the full feature matrix.
+  hdc_lite_ut_sources = [
+    "$hdc_lite_dir/daemon.cpp",
+    "$hdc_lite_dir/daemon_app.cpp",
+    "$hdc_lite_dir/daemon_base.cpp",
+    "$hdc_lite_dir/daemon_ssl.cpp",
+    "$hdc_lite_dir/daemon_tcp.cpp",
+    "$hdc_lite_dir/daemon_unity.cpp",
+    "$hdc_lite_dir/main.cpp",
+    "$hdc_lite_dir/shell.cpp",
+    "$hdc_lite_dir/utils_lite/async_cmd.cpp",
+    "$hdc_lite_dir/utils_lite/auth.cpp",
+    "$hdc_lite_dir/utils_lite/base.cpp",
+    "$hdc_lite_dir/utils_lite/channel.cpp",
+    "$hdc_lite_dir/utils_lite/circle_buffer.cpp",
+    "$hdc_lite_dir/utils_lite/compress.cpp",
+    "$hdc_lite_dir/utils_lite/connect_validation.cpp",
+    "$hdc_lite_dir/utils_lite/decompress.cpp",
+    "$hdc_lite_dir/utils_lite/entry.cpp",
+    "$hdc_lite_dir/utils_lite/file.cpp",
+    "$hdc_lite_dir/utils_lite/file_descriptor.cpp",
+    "$hdc_lite_dir/utils_lite/hdc_ssl.cpp",
+    "$hdc_lite_dir/utils_lite/header.cpp",
+    "$hdc_lite_dir/utils_lite/heartbeat.cpp",
+    "$hdc_lite_dir/utils_lite/memory_pool.cpp",
+    "$hdc_lite_dir/utils_lite/posix_io.cpp",
+    "$hdc_lite_dir/utils_lite/session.cpp",
+    "$hdc_lite_dir/utils_lite/task.cpp",
+    "$hdc_lite_dir/utils_lite/tcp.cpp",
+    "$hdc_lite_dir/utils_lite/tlv.cpp",
+    "$hdc_lite_dir/utils_lite/transfer.cpp",
+    "$hdc_lite_dir/utils_lite/uart.cpp",
+    "$hdc_lite_dir/utils_lite/usb.cpp",
+    "$hdc_lite_dir/utils_lite/uv_status.cpp",
+    "$hdc_lite_os_dir/hdc_app_$hdc_lite_os.cpp",
+    "$hdc_lite_os_dir/hdc_log_$hdc_lite_os.cpp",
+    "$hdc_lite_os_dir/hdc_memory_$hdc_lite_os.cpp",
+    "$hdc_lite_os_dir/hdc_property_$hdc_lite_os.cpp",
+    "$hdc_lite_os_dir/hdc_shell_$hdc_lite_os.cpp",
+    "$hdc_lite_os_dir/hdc_uart_$hdc_lite_os.cpp",
+    "$hdc_lite_os_dir/hdc_usb_$hdc_lite_os.cpp",
+  ]
 
-config("hdc_lite_ut_config") {
-  include_dirs = [
-    "$hdc_lite_dir",
-    "$hdc_lite_dir/utils_lite",
-    "$hdc_lite_dir/adapter/include",
-    "$hdc_lite_os_dir",
-    "//developtools/hdc/test/unittest/common/include",
-    "//developtools/hdc/test/unittest/daemon_lite/include",
+  config("hdc_lite_ut_config") {
+    include_dirs = [
+      "$hdc_lite_dir",
+      "$hdc_lite_dir/utils_lite",
+      "$hdc_lite_dir/adapter/include",
+      "$hdc_lite_os_dir",
+      "//developtools/hdc/test/unittest/common/include",
+      "//developtools/hdc/test/unittest/daemon_lite/include",
+    ]
+    cflags_cc = [
+      # cflags_cc only: the unified cxx rule drops plain cflags.
+      "-std=c++17",
+      "-fno-access-control",
+      "-g",
+      # keep frame pointers for faultloggerd backtraces (R7).
+      "-fno-omit-frame-pointer",
+    ]
+    defines = [
+      "TEST_HASH",
+      "HDC_MSG_HASH=\"TEST\"",
+      # test-support externs in utils_lite/base.h (same guard the L2 UTs use)
+      "HDC_UNIT_TEST",
+      # strips main.cpp's main() + enables its test hooks (L2 parity)
+      "UNIT_TEST",
+      # feature matrix all-on; keep in sync with hdcd_lite_ut_src defines below
+      "HARMONY_PROJECT",
+      "HDC_NO_ACCOUNT",
+      "USE_CONFIG_UV_THREADS",
+      "SIZE_THREAD_POOL=$hdc_lite_uv_thread_size",
+      "MEMORY_POOL_ENABLE",
+      "HDC_LITE_OS_SMALL",
+      "HDC_SUPPORT_TCP",
+      "HDC_SUPPORT_ENCRYPT_TCP",
+      "HITLS_TLS_PROTO_TLS13",
+      "HDC_SUPPORT_UART",
+      "HDC_LITE_UART_NODE=\"$hdc_lite_uart_node\"",
+      "HDC_LITE_UART_BAUDRATE=$hdc_lite_uart_baudrate",
+    ]
+  }
+
+  ohos_source_set("hdcd_lite_ut_src") {
+    # no testonly: the lite unittest() template does not propagate it, and GN
+    # forbids a non-testonly executable depending on a testonly source set.
+    use_exceptions = true
+    sources = hdc_lite_ut_sources
+
+    defines = [
+      "HARMONY_PROJECT",
+      "HDC_NO_ACCOUNT",
+      "USE_CONFIG_UV_THREADS",
+      "SIZE_THREAD_POOL=$hdc_lite_uv_thread_size",
+      "MEMORY_POOL_ENABLE",
+      "HDC_LITE_OS_SMALL",
+      "HDC_SUPPORT_TCP",
+      "HDC_SUPPORT_ENCRYPT_TCP",
+      "HITLS_TLS_PROTO_TLS13",
+      "HDC_SUPPORT_UART",
+      "HDC_LITE_UART_NODE=\"$hdc_lite_uart_node\"",
+      "HDC_LITE_UART_BAUDRATE=$hdc_lite_uart_baudrate",
+    ]
+
+    deps = [ "$hdc_lite_dir:hdc_hash_gen" ]
+
+    # part:module form; the compile-standard check bans third_party path deps.
+    external_deps = [
+      "bounds_checking_function:libsec_shared",
+      "lz4:liblz4_static",
+      "openhitls:openhitls_bsl",
+      "openhitls:openhitls_crypto",
+      "openhitls:openhitls_tls",
+    ]
+
+    public_configs = [ ":hdc_lite_ut_config" ]
+    subsystem_name = "developtools"
+    part_name = "hdc"
+  }
+
+  # UT case files: tier 2 = reused L2 files (zero modification), tier 0/1 =
+  # adapted copies living in this directory.
+  hdc_lite_ut_cpp_sources = [
+    "//developtools/hdc/test/unittest/common/circle_buffer_ut.cpp",
+    "//developtools/hdc/test/unittest/common/compress_ut.cpp",
+    "//developtools/hdc/test/unittest/common/decompress_ut.cpp",
+    "//developtools/hdc/test/unittest/common/entry_ut.cpp",
+    "//developtools/hdc/test/unittest/common/header_test.cpp",
+    "//developtools/hdc/test/unittest/common/heartbeat_ut.cpp",
+    "//developtools/hdc/test/unittest/common/memory_pool_ut.cpp",
+    # zigzag: upstream as-is (tier 2); robustness cases live in daemon_lite
+    "//developtools/hdc/test/unittest/common/serial_struct_define_test.cpp",
+    "//developtools/hdc/test/unittest/common/tlv_ut.cpp",
+    # usb: no uv dependencies, reused like tier 2
+    "//developtools/hdc/test/unittest/common/usb_ut.cpp",
+    # tier 0: adapter C-API + main.cpp startup helpers
+    "//developtools/hdc/test/unittest/daemon_lite/adapter_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/async_cmd_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/auth_test.cpp",
+    # tier 1: adapted copies (uv_* -> Hdc* per LIBUV_POSIX_REPLACEMENT.md)
+    "//developtools/hdc/test/unittest/daemon_lite/base_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/channel_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/file_descriptor_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/file_test.cpp",
+    # UpdataName long-path prefix boundary (R6, tier 1)
+    "//developtools/hdc/test/unittest/daemon_lite/header_prefix_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/main_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/posix_io_test.cpp",
+    # wire parsing robustness (R8, tier 1)
+    "//developtools/hdc/test/unittest/daemon_lite/serial_struct_robustness_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/session_test.cpp",
+    # ssl/auth session cases (OpenHiTLS)
+    "//developtools/hdc/test/unittest/daemon_lite/ssl_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/task_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/tcp_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/transfer_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/uart_test.cpp",
+    "//developtools/hdc/test/unittest/daemon_lite/uv_status_test.cpp",
   ]
-  cflags_cc = [
-    # NB: the unified toolchain's cxx rule consumes cflags_cc only — flags in
-    # `cflags` silently never reach the C++ compile (verified via ninja).
-    "-std=c++17",
-    "-fno-access-control",
-    "-g",
-    # 保留帧指针：崩溃时 faultloggerd 回溯依赖（R7）。ASAN 不适用于该固件：
-    # 报告路径的模块遍历在 strip 系统库上必 CHECK，详见 lite_ut_reports/R7。
-    "-fno-omit-frame-pointer",
-  ]
-  defines = [
-    "TEST_HASH",
-    "HDC_MSG_HASH=\"TEST\"",
-    # test-support externs in utils_lite/base.h (same guard the L2 UTs use)
-    "HDC_UNIT_TEST",
-    # strip main.cpp's int main() + enable its test hooks (L2 parity, see
-    # test/BUILD.gn hdc_daemon_unittest)
-    "UNIT_TEST",
-    # feature matrix all-on — the UT executable's own TUs (ssl_ut/adapter_ut/
-    # main_ut …) parse the same product headers and need the same macro set as
-    # hdcd_lite_ut_src; keep in sync with the source_set defines below.
-    "HARMONY_PROJECT",
-    "HDC_NO_ACCOUNT",
-    "USE_CONFIG_UV_THREADS",
-    "SIZE_THREAD_POOL=$hdc_lite_uv_thread_size",
-    "MEMORY_POOL_ENABLE",
-    "HDC_LITE_OS_SMALL",
-    "HDC_SUPPORT_TCP",
-    "HDC_SUPPORT_ENCRYPT_TCP",
-    "HDC_SUPPORT_UART",
-    "HDC_LITE_UART_NODE=\"$hdc_lite_uart_node\"",
-    "HDC_LITE_UART_BAUDRATE=$hdc_lite_uart_baudrate",
-  ]
+
+  # name contract "<part>_test_*": the .mlf lands under module_list_files/hdc/
+  unittest("hdc_test_lite_base") {
+    output_extension = "bin"
+    output_dir = "$root_out_dir/test/unittest/hdc"
+    sources = hdc_lite_ut_cpp_sources
+
+    # lite-world gmock (GTEST_HAS_CLONE=0); gtest_main auto-linked for linux
+    deps = [
+      ":hdcd_lite_ut_src",
+      "//test/xts/tools/lite/hcpptest:gmock",
+    ]
+
+    # lz4 headers reach these TUs only via direct external_deps (file_ut.h)
+    external_deps = [
+      "lz4:liblz4_static",
+      "openhitls:openhitls_bsl",
+      "openhitls:openhitls_crypto",
+      "openhitls:openhitls_tls",
+    ]
+
+    configs = [ ":hdc_lite_ut_config" ]
+  }
 }
 
-ohos_source_set("hdcd_lite_ut_src") {
-  # No testonly here: the lite unittest() template does not propagate it, and
-  # GN forbids a non-testonly executable depending on a testonly source set.
-  # The source set is only referenced by the unittest executable, so it never
-  # reaches image packaging either way.
-  use_exceptions = true
-  sources = hdc_lite_ut_sources
+# An image-embedded variant was tried (2026-11-21) and reverted: the UT ships
+# only via the test track. See lite_ut_reports/R7.
 
-  # feature matrix all-on (see header comment); board defaults follow the gni
-  defines = [
-    "HARMONY_PROJECT",
-    "HDC_NO_ACCOUNT",
-    "USE_CONFIG_UV_THREADS",
-    "SIZE_THREAD_POOL=$hdc_lite_uv_thread_size",
-    "MEMORY_POOL_ENABLE",
-    "HDC_LITE_OS_SMALL",
-    "HDC_SUPPORT_TCP",
-    "HDC_SUPPORT_ENCRYPT_TCP",
-    "HDC_SUPPORT_UART",
-    "HDC_LITE_UART_NODE=\"$hdc_lite_uart_node\"",
-    "HDC_LITE_UART_BAUDRATE=$hdc_lite_uart_baudrate",
-  ]
-
-  deps = [ "$hdc_lite_dir:hdc_hash_gen" ]
-
-  # external_deps (part:module) form, same as hdcd_lite: the compile-standard
-  # check hard-fails on third_party path deps (see src/daemon_lite/BUILD.gn).
-  external_deps = [
-    "bounds_checking_function:libsec_shared",
-    "lz4:liblz4_static",
-    "openhitls:openhitls_tls",
-    "openhitls:openhitls_crypto",
-    "openhitls:openhitls_bsl",
-  ]
-
-  public_configs = [ ":hdc_lite_ut_config" ]
-  subsystem_name = "developtools"
-  part_name = "hdc"
-}
-
-# UT case files, shared by the two executables below (test track + image copy).
-# Tier 2 (byte-identical modules): reused L2 case files, zero modification —
-# include_dirs in :hdc_lite_ut_config resolve the same header names to
-# utils_lite. Adapted copies (Tier 0/1) live under test/unittest/daemon_lite/.
-hdc_lite_ut_cpp_sources = [
-  "//developtools/hdc/test/unittest/common/circle_buffer_ut.cpp",
-  "//developtools/hdc/test/unittest/common/tlv_ut.cpp",
-  "//developtools/hdc/test/unittest/common/compress_ut.cpp",
-  "//developtools/hdc/test/unittest/common/decompress_ut.cpp",
-  "//developtools/hdc/test/unittest/common/entry_ut.cpp",
-  "//developtools/hdc/test/unittest/common/header_test.cpp",
-  "//developtools/hdc/test/unittest/common/heartbeat_ut.cpp",
-  "//developtools/hdc/test/unittest/common/memory_pool_ut.cpp",
-  # Zigzag 基础（上游原样,Tier 2 零修改复用;健壮性用例见 daemon_lite 侧 robustness 文件）
-  "//developtools/hdc/test/unittest/common/serial_struct_define_test.cpp",
-  # Tier 0 first batch: ssl/auth session cases (crypto round 3: OpenHiTLS)
-  "//developtools/hdc/test/unittest/daemon_lite/ssl_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/auth_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/posix_io_test.cpp",
-  # Tier 0: usb module UT has zero uv dependencies — reused like Tier 2
-  "//developtools/hdc/test/unittest/common/usb_ut.cpp",
-  # Tier 1: adapted copies (uv_* -> Hdc* per LIBUV_POSIX_REPLACEMENT.md)
-  "//developtools/hdc/test/unittest/daemon_lite/base_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/session_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/channel_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/transfer_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/tcp_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/file_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/file_descriptor_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/async_cmd_test.cpp",
-  # wire 解析健壮性（截断流终止/LimitedReader 清零,R8;Tier 0/1 adapted,
-  # 只面向 utils_lite 头——不放 common 共享文件的原因见文件头注释）
-  "//developtools/hdc/test/unittest/daemon_lite/serial_struct_robustness_test.cpp",
-  # UpdataName 长路径 prefix 边界(R6;Tier 0/1 adapted,只面向 utils_lite 头,
-  # 不放 common 共享文件的原因见文件头注释)
-  "//developtools/hdc/test/unittest/daemon_lite/header_prefix_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/uv_status_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/task_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/uart_test.cpp",
-  # Tier 0 first batch: adapter C-API (app/memory/property/shell/serv factories)
-  # + main.cpp startup helpers (UNIT_TEST build, lite deviation semantics)
-  "//developtools/hdc/test/unittest/daemon_lite/adapter_test.cpp",
-  "//developtools/hdc/test/unittest/daemon_lite/main_test.cpp",
-]
-
-# Target name follows the lite template contract "<part>_test_*" so the
-# generated .mlf lands under module_list_files/hdc/ (xdevice discovery).
-unittest("hdc_test_lite_base") {
-  output_extension = "bin"
-  output_dir = "$root_out_dir/test/unittest/hdc"
-  sources = hdc_lite_ut_cpp_sources
-
-  # lite-world gmock, built from the same googletest sources with
-  # GTEST_HAS_CLONE=0; gtest main is auto-linked by the template for linux
-  # kernels (//test/testfwk/developer_test/third_party/lib/cpp:gtest_main).
-  deps = [
-    ":hdcd_lite_ut_src",
-    "//test/xts/tools/lite/hcpptest:gmock",
-  ]
-
-  # lz4 public include dirs only propagate through direct external_deps on
-  # this target (private-dep source_set configs do not reach the UT TUs;
-  # file_ut.h includes <lz4.h>).
-  external_deps = [
-    "lz4:liblz4_static",
-    "openhitls:openhitls_tls",
-    "openhitls:openhitls_crypto",
-    "openhitls:openhitls_bsl",
-  ]
-
-  configs = [ ":hdc_lite_ut_config" ]
-}
-
-# NOTE: an image-embedded variant (ohos_executable hdc_lite_ut + in-part
-# googletest static libs) was implemented on 2026-11-21 and later REVERTED
-# by product decision — the UT ships only via the test track (make_test /
-# package_testcase), never inside the system image. See
-# lite_ut_reports/R7 for the full wiring and the revert record.
-
+# Exists unconditionally (the standard gate -t list references it); deps guarded.
 group("hdc_lite_unittest") {
   testonly = true
-  deps = [ ":hdc_test_lite_base" ]
+  if (defined(ohos_kernel_type)) {
+    deps = [ ":hdc_test_lite_base" ]
+  }
 }
