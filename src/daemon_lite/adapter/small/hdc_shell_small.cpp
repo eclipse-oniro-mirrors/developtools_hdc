@@ -127,7 +127,6 @@ void *ShellFork(void *arg)
     }
     ShellParams params = *reinterpret_cast<ShellParams *>(arg);
     int ptmParam = params.ptmParam;
-    char *devParam = params.devParam;
     pid_t pid = 0;
     pid = fork();
     if (pid < 0) {

@@ -11,22 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # Unit tests for src/daemon_lite (L1 small system).
-#
-# This file is deliberately standalone: test/BUILD.gn must NOT import the lite
-# gni or depend on targets defined here. The standard-system build graph DOES
-# load this file (bundle.json lists hdc_lite_unittest in build.test for every
-# os_level — its conditions block is not consumed by the 6.1 build loader),
-# so everything lite-specific is gated on ohos_lite and the standard world
-# only gets an empty placeholder group for the label.
-#
-# Framework: lite-native unittest track. The standard-system track
-# (//build/test.gni ohos_unittest + googletest) cannot be used on the small
-# toolchain: googletest/BUILD.gn unconditionally strips the coverage config
-# (absent for lite) and its gmock output collides with the lite-world
-# //test/xts/tools/lite/hcpptest:gmock. The lite template wraps a plain
-# executable, emits the module-list (.mlf) under test_info/ for
-# xdevice/testfwk discovery, and auto-links gtest_main
-# (//test/testfwk/developer_test/third_party/lib/cpp) for linux kernels.
+
 import("//build/ohos.gni")
 import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
 
@@ -36,11 +21,6 @@ import("//build/lite/config/test.gni")
 hdc_lite_dir = "//developtools/hdc/src/daemon_lite"
 hdc_lite_os_dir = "$hdc_lite_dir/adapter/$hdc_lite_os"
 
-# Business sources under test. Mirrors hdcd_lite_sources in
-# src/daemon_lite/BUILD.gn (plus main.cpp — UNIT_TEST strips its int main(),
-# same pattern as the L2 hdc_daemon_unittest) — keep the two lists in sync.
-# Unlike the product target (TCP/UART default off), the UT target builds the
-# full feature matrix to maximize per-CI coverage.
 hdc_lite_ut_sources = [
   "$hdc_lite_dir/main.cpp",
   "$hdc_lite_dir/daemon.cpp",
@@ -112,8 +92,6 @@ config("hdc_lite_ut_config") {
     "-std=c++17",
     "-fno-access-control",
     "-g",
-    # 保留帧指针：崩溃时 faultloggerd 回溯依赖（R7）。ASAN 不适用于该固件：
-    # 报告路径的模块遍历在 strip 系统库上必 CHECK，详见 lite_ut_reports/R7。
     "-fno-omit-frame-pointer",
   ]
   defines = [
@@ -124,9 +102,6 @@ config("hdc_lite_ut_config") {
     # strip main.cpp's int main() + enable its test hooks (L2 parity, see
     # test/BUILD.gn hdc_daemon_unittest)
     "UNIT_TEST",
-    # feature matrix all-on — the UT executable's own TUs (ssl_ut/adapter_ut/
-    # main_ut …) parse the same product headers and need the same macro set as
-    # hdcd_lite_ut_src; keep in sync with the source_set defines below.
     "HARMONY_PROJECT",
     "HDC_NO_ACCOUNT",
     "USE_CONFIG_UV_THREADS",
@@ -147,14 +122,8 @@ config("hdc_lite_ut_config") {
 }
 
 ohos_source_set("hdcd_lite_ut_src") {
-  # No testonly here: the lite unittest() template does not propagate it, and
-  # GN forbids a non-testonly executable depending on a testonly source set.
-  # The source set is only referenced by the unittest executable, so it never
-  # reaches image packaging either way.
   use_exceptions = true
   sources = hdc_lite_ut_sources
-
-  # feature matrix all-on (see header comment); board defaults follow the gni
   defines = [
     "HARMONY_PROJECT",
     "HDC_NO_ACCOUNT",
@@ -173,11 +142,7 @@ ohos_source_set("hdcd_lite_ut_src") {
   } else {
     defines += [ "HDC_SUPPORT_MBEDTLS" ]
   }
-
   deps = [ "$hdc_lite_dir:hdc_hash_gen" ]
-
-  # external_deps (part:module) form, same as hdcd_lite: the compile-standard
-  # check hard-fails on third_party path deps (see src/daemon_lite/BUILD.gn).
   external_deps = [
     "bounds_checking_function:libsec_shared",
     "lz4:liblz4_static",
@@ -191,28 +156,16 @@ ohos_source_set("hdcd_lite_ut_src") {
   } else {
     external_deps += [ "mbedtls:mbedtls_shared" ]
   }
-
   public_configs = [ ":hdc_lite_ut_config" ]
   subsystem_name = "developtools"
   part_name = "hdc"
 }
 
-# UT case files, shared by the two executables below (test track + image copy).
-# Tier 2 (byte-identical modules): reused L2 case files, zero modification —
-# include_dirs in :hdc_lite_ut_config resolve the same header names to
-# utils_lite. Adapted copies (Tier 0/1) live under test/unittest/daemon_lite/.
 hdc_lite_ut_cpp_sources = [
-  # TODO(master-sync): the six Tier-2 reuse files below were not carried over
-  # with the daemon_lite drop (circle_buffer/compress/decompress/entry/
-  # memory_pool/usb _ut.cpp are absent from test/unittest/common on this
-  # branch). Their modules are still covered indirectly by base_test.cpp and
-  # transfer_test.cpp; port dedicated Tier-2 cases before final delivery.
   "//developtools/hdc/test/unittest/common/tlv_ut.cpp",
   "//developtools/hdc/test/unittest/common/header_test.cpp",
   "//developtools/hdc/test/unittest/common/heartbeat_ut.cpp",
-  # Zigzag 基础（上游原样,Tier 2 零修改复用;健壮性用例见 daemon_lite 侧 robustness 文件）
   "//developtools/hdc/test/unittest/common/serial_struct_define_test.cpp",
-  # Tier 0 first batch: ssl/auth session cases (crypto round 3: OpenHiTLS)
   "//developtools/hdc/test/unittest/daemon_lite/ssl_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/auth_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/posix_io_test.cpp",
@@ -225,39 +178,25 @@ hdc_lite_ut_cpp_sources = [
   "//developtools/hdc/test/unittest/daemon_lite/file_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/file_descriptor_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/async_cmd_test.cpp",
-  # wire 解析健壮性（截断流终止/LimitedReader 清零,R8;Tier 0/1 adapted,
-  # 只面向 utils_lite 头——不放 common 共享文件的原因见文件头注释）
   "//developtools/hdc/test/unittest/daemon_lite/serial_struct_robustness_test.cpp",
-  # UpdataName 长路径 prefix 边界(R6;Tier 0/1 adapted,只面向 utils_lite 头,
-  # 不放 common 共享文件的原因见文件头注释)
   "//developtools/hdc/test/unittest/daemon_lite/header_prefix_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/uv_status_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/task_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/uart_test.cpp",
-  # Tier 0 first batch: adapter C-API (app/memory/property/shell/serv factories)
-  # + main.cpp startup helpers (UNIT_TEST build, lite deviation semantics)
   "//developtools/hdc/test/unittest/daemon_lite/adapter_test.cpp",
   "//developtools/hdc/test/unittest/daemon_lite/main_test.cpp",
 ]
 
-# Target name follows the lite template contract "<part>_test_*" so the
-# generated .mlf lands under module_list_files/hdc/ (xdevice discovery).
 unittest("hdc_test_lite_base") {
   output_extension = "bin"
   output_dir = "$root_out_dir/test/unittest/hdc"
   sources = hdc_lite_ut_cpp_sources
-
   # lite-world gmock, built from the same googletest sources with
   # GTEST_HAS_CLONE=0; gtest main is auto-linked by the template for linux
-  # kernels (//test/testfwk/developer_test/third_party/lib/cpp:gtest_main).
   deps = [
     ":hdcd_lite_ut_src",
     "//test/xts/tools/lite/hcpptest:gmock",
   ]
-
-  # lz4 public include dirs only propagate through direct external_deps on
-  # this target (private-dep source_set configs do not reach the UT TUs;
-  # file_ut.h includes <lz4.h>).
   external_deps = [ "lz4:liblz4_static" ]
   if (hdc_lite_crypto_backend == "openhitls") {
     external_deps += [
@@ -268,15 +207,8 @@ unittest("hdc_test_lite_base") {
   } else {
     external_deps += [ "mbedtls:mbedtls_shared" ]
   }
-
   configs = [ ":hdc_lite_ut_config" ]
 }
-
-# NOTE: an image-embedded variant (ohos_executable hdc_lite_ut + in-part
-# googletest static libs) was implemented on 2026-11-21 and later REVERTED
-# by product decision — the UT ships only via the test track (make_test /
-# package_testcase), never inside the system image. See
-# lite_ut_reports/R7 for the full wiring and the revert record.
 
 group("hdc_lite_unittest") {
   testonly = true

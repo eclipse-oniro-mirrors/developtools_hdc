@@ -1254,7 +1254,6 @@ void HdcSessionBase::WorkThreadInitSession(HSession hSession, SessionHandShake &
 bool HdcSessionBase::WorkThreadStartSession(HSession hSession)
 {
     bool regOK = false;
-    int childRet = 0;
     std::string sessionIdMaskStr = Hdc::MaskSessionIdToString(hSession->sessionId);
     if (hSession->connType == CONN_TCP) {
 #ifdef HDC_SUPPORT_TCP
@@ -1265,7 +1264,8 @@ bool HdcSessionBase::WorkThreadStartSession(HSession hSession)
             return false;
         }
         WRITE_LOG(LOG_INFO, "start tcp open fdChildWorkTCP, sid:%s", sessionIdMaskStr.c_str());
-        if ((childRet = HdcTcpOpen(&hSession->hChildWorkTCP, hSession->fdChildWorkTCP)) < 0) {
+        int childRet = HdcTcpOpen(&hSession->hChildWorkTCP, hSession->fdChildWorkTCP);
+        if (childRet < 0) {
             constexpr int bufSize = 1024;
             char buf[bufSize] = { 0 };
             HdcStrerrorR(childRet, buf, bufSize);

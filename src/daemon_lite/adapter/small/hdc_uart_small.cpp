@@ -317,41 +317,40 @@ void HdcDaemonUART::DeamonWriteThread()
     return;
 }
 
-namespace {
 // -fno-exceptions build: std::thread ctor failure would abort instead of
 // throwing, so spawn via pthread_create to keep the graceful-failure return.
-void *UartReadThreadEntry(void *arg)
-{
-    static_cast<HdcDaemonUART *>(arg)->DeamonReadThread();
-    return nullptr;
-}
-
-void *UartWriteThreadEntry(void *arg)
-{
-    static_cast<HdcDaemonUART *>(arg)->DeamonWriteThread();
-    return nullptr;
-}
-}  // namespace
-
+// The entries stay as lambdas inside the member functions on purpose: a lambda
+// defined in a member-function body has the enclosing member's access rights,
+// so it may call the private virtuals below — a file-scope entry function
+// (anonymous namespace or not) cannot, and product builds fail to compile
+// (UT builds miss it: their -fno-access-control disables access checks).
 int HdcDaemonUART::LoopUARTRead()
 {
-    pthread_t tid;
-    if (pthread_create(&tid, nullptr, UartReadThreadEntry, this) != 0) {
+    pthread_t threadId;
+    auto entry = [](void* arg) -> void* {
+        static_cast<HdcDaemonUART *>(arg)->DeamonReadThread();
+        return nullptr;
+    };
+    if (pthread_create(&threadId, nullptr, entry, this) != 0) {
         WRITE_LOG(LOG_WARN, "create thread DeamonReadThread failed");
         return -1;
     }
-    pthread_detach(tid);
+    pthread_detach(threadId);
     return 0;
 }
 
 int HdcDaemonUART::LoopUARTWrite()
 {
-    pthread_t tid;
-    if (pthread_create(&tid, nullptr, UartWriteThreadEntry, this) != 0) {
+    pthread_t threadId;
+    auto entry = [](void* arg) -> void* {
+        static_cast<HdcDaemonUART *>(arg)->DeamonWriteThread();
+        return nullptr;
+    };
+    if (pthread_create(&threadId, nullptr, entry, this) != 0) {
         WRITE_LOG(LOG_WARN, "create thread DeamonWriteThread failed");
         return -1;
     }
-    pthread_detach(tid);
+    pthread_detach(threadId);
     return 0;
 }
 
