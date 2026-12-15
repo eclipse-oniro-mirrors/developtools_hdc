@@ -633,13 +633,14 @@ void HdcFile::TransferNext(CtxFile *context)
 
 bool HdcFile::CommandDispatch(const uint16_t command, uint8_t *payload, const int payloadSize)
 {
+    bool ret = HdcTransferBase::CommandDispatch(command, payload, payloadSize);
     StartTraceScope("HdcFile::CommandDispatch");
-    // Reject null payload with a non-zero declared size before dispatching to the base class.
+    // Keep the original dispatch order; the base class now rejects null/negative frames before
+    // it processes them, and this local guard protects the command-specific switch below.
     if ((payload == nullptr && payloadSize > 0) || payloadSize < 0) {
         WRITE_LOG(LOG_FATAL, "[E005103] HdcFile::CommandDispatch invalid payload, size:%d", payloadSize);
         return false;
     }
-    bool ret = HdcTransferBase::CommandDispatch(command, payload, payloadSize);
     switch (command) {
         case CMD_FILE_INIT: {  // initial
             ctxNow.isSend = false;

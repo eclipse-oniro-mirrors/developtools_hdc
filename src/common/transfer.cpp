@@ -958,6 +958,12 @@ bool ReportFileCommandEvent(const std::string &localPath, bool master, bool serv
 bool HdcTransferBase::CommandDispatch(const uint16_t command, uint8_t *payload, const int payloadSize)
 {
     StartTraceScope("HdcTransferBase::CommandDispatch");
+    // The base class may inspect or copy the payload (for example CheckFeatures/RecvIOPayload),
+    // so it must reject a null or negative-length frame before doing any command-specific work.
+    if ((payload == nullptr && payloadSize > 0) || payloadSize < 0) {
+        WRITE_LOG(LOG_FATAL, "[E005103] HdcTransferBase::CommandDispatch invalid payload, size:%d", payloadSize);
+        return false;
+    }
     bool ret = true;
     while (true) {
         if (command == commandBegin) {

@@ -151,7 +151,7 @@ bool HdcDaemonApp::CommandDispatch(const uint16_t command, uint8_t *payload, con
         case CMD_APP_UNINSTALL: {
             string options;
             string packages;
-            if (!SplitCommand(payload, payloadSize, options, packages) || packages.empty()) {
+            if (!SplitCommand(payload, payloadSize, options, packages)) {
                 WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_UNINSTALL invalid command, size:%d cid:%u",
                     payloadSize, taskInfo->channelId);
                 ret = false;
