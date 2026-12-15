@@ -17,6 +17,7 @@
       "hdc_feature_support_credential",
       "hdc_feature_support_report_command_event",
       "hdc_feature_support_usr_symlink",
+      "hdc_lite_feature_at",
       "hdc_lite_support_tcp",
       "hdc_lite_support_encrypt_tcp",
       "hdc_lite_support_uart",
@@ -28,7 +29,8 @@
     ],
     "adapted_system_type": [
       "standard",
-      "small"
+      "small",
+      "mini"
     ],
     "rom": "1725KB",
     "ram": "1599KB",
@@ -72,6 +74,7 @@
         "//developtools/hdc:hdc_updater",
         "//developtools/hdc/sudo:sudo",
         "//developtools/hdc/credential:hdc_credential",
+        "//developtools/hdc/src/hdc_lite:hdc_lite",
         "//developtools/hdc/src/daemon_lite:hdcd_lite",
         "//developtools/hdc/src/daemon_lite:hdcd_lite_param",
         "//developtools/hdc/src/daemon_lite:hdcd_lite_cfg"
@@ -109,6 +112,9 @@
         },
         "//developtools/hdc/test/unittest/daemon_lite:hdc_lite_unittest": {
           "os_level": "small"
+        },
+        "//developtools/hdc/src/hdc_lite:hdc_lite": {
+          "os_level": "mini"
         },
         "//developtools/hdc/test:hdc_fuzztest": {
           "os_level": "standard"
