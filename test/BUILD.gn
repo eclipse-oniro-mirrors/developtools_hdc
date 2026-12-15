@@ -12,12 +12,20 @@
 # limitations under the License.
 import("//build/test.gni")
 import("//developtools/hdc/hdc.gni")
-hdc_path = "//developtools/hdc/"
-module_output_path = "developtools/hdc/"
 declare_args() {
   hdc_unit_test = true
   hdc_fuzz_test = true
 }
+
+# daemon_lite note: on small-system (ohos_lite) products none of the targets
+# below can be instantiated — they depend on standard-system parts (libuv,
+# googletest, hisysevent, ...) that are absent from the small component set.
+# bundle.json registers test:hdc_fuzztest for every os_level (its conditions
+# block is not consumed by the 6.1 build loader), so the label must stay
+# resolvable there: keep an empty group and skip the standard tests entirely.
+if (!defined(ohos_lite)) {
+hdc_path = "//developtools/hdc/"
+module_output_path = "developtools/hdc/"
 
 hdc_common_sources = [
   "${hdc_path}/src/common/async_cmd.cpp",
@@ -723,4 +731,9 @@ ohos_unittest("hdc_ext_unittest") {
     "bounds_checking_function:libsec_shared",
     "libuv:uv",
   ]
+}
+} else {
+  group("hdc_fuzztest") {
+    testonly = true
+  }
 }

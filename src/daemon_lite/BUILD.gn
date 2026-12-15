@@ -1,0 +1,254 @@
+# Copyright (C) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# daemon_lite: lightweight hdcd for small-system devices; see README.md.
+import("//build/ohos.gni")
+import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
+
+# daemon_lite is a small-system (L1) module: everything real below is wired for
+# the lite toolchain only. The standard-system build graph also loads this file
+# (bundle.json lists the labels for every os_level and its conditions block is
+# not consumed by the 6.1 build loader), so the else-branch keeps the three
+# labels resolvable there as empty groups — same dual-world idiom as
+# third_party/mbedtls and third_party/libuv.
+if (defined(ohos_lite)) {
+import("//build/lite/config/component/lite_component.gni")
+
+HDC_LITE_DIR = "//developtools/hdc/src/daemon_lite"
+#py_out_dir = "$root_out_dir/gen/" + rebase_path("//developtools/hdc", "//")
+py_out_dir = "$root_out_dir/gen/" + rebase_path("//developtools/hdc", "//") + "/daemon_lite"
+assert(hdc_lite_os == "small",
+       "hdc_lite_os must be small (Linux); the mini (LiteOS) adapter was removed")
+assert(hdc_lite_crypto_backend == "openhitls" || hdc_lite_crypto_backend == "mbedtls",
+       "hdc_lite_crypto_backend must be \"openhitls\" or \"mbedtls\"")
+HDC_LITE_OS_DIR = "$HDC_LITE_DIR/adapter/$hdc_lite_os"
+
+hdcd_lite_sources = [  # daemon business modules (OS-free: only adapter/include/hdc_*.h allowed)
+  "$HDC_LITE_DIR/daemon.cpp",
+  "$HDC_LITE_DIR/daemon_app.cpp",
+  "$HDC_LITE_DIR/daemon_base.cpp",
+  "$HDC_LITE_DIR/daemon_unity.cpp",
+  "$HDC_LITE_DIR/main.cpp",
+  "$HDC_LITE_DIR/shell.cpp",
+  "$HDC_LITE_DIR/utils_lite/async_cmd.cpp",
+  "$HDC_LITE_DIR/utils_lite/auth.cpp",
+  "$HDC_LITE_DIR/utils_lite/base.cpp",
+  "$HDC_LITE_DIR/utils_lite/channel.cpp",
+  "$HDC_LITE_DIR/utils_lite/circle_buffer.cpp",
+  "$HDC_LITE_DIR/utils_lite/connect_validation.cpp",
+  "$HDC_LITE_DIR/utils_lite/decompress.cpp",
+  "$HDC_LITE_DIR/utils_lite/entry.cpp",
+  "$HDC_LITE_DIR/utils_lite/file.cpp",
+  "$HDC_LITE_DIR/utils_lite/file_descriptor.cpp",
+  "$HDC_LITE_DIR/utils_lite/header.cpp",
+  "$HDC_LITE_DIR/utils_lite/heartbeat.cpp",
+  "$HDC_LITE_DIR/utils_lite/memory_pool.cpp",
+  "$HDC_LITE_DIR/utils_lite/posix_io.cpp",
+  "$HDC_LITE_DIR/utils_lite/session.cpp",
+  "$HDC_LITE_DIR/utils_lite/task.cpp",
+  "$HDC_LITE_DIR/utils_lite/tlv.cpp",
+  "$HDC_LITE_DIR/utils_lite/transfer.cpp",
+  "$HDC_LITE_DIR/utils_lite/usb.cpp",
+  "$HDC_LITE_DIR/utils_lite/uv_status.cpp",
+  "$HDC_LITE_OS_DIR/hdc_property_$hdc_lite_os.cpp",
+  "$HDC_LITE_OS_DIR/hdc_log_$hdc_lite_os.cpp",
+  "$HDC_LITE_OS_DIR/hdc_memory_$hdc_lite_os.cpp",
+  "$HDC_LITE_OS_DIR/hdc_app_$hdc_lite_os.cpp",
+  "$HDC_LITE_OS_DIR/hdc_usb_$hdc_lite_os.cpp",
+  "$HDC_LITE_OS_DIR/hdc_shell_$hdc_lite_os.cpp",
+]
+
+# crypto backend impl pair (auth primitives are needed on every transport:
+# publickey auth runs on USB/UART/TCP regardless of encrypt_tcp; the TLS
+# session layer is conditionally added in the encrypt_tcp block below)
+if (hdc_lite_crypto_backend == "openhitls") {
+  hdcd_lite_sources += [ "$HDC_LITE_DIR/utils_lite/auth_openhitls.cpp" ]
+} else {
+  hdcd_lite_sources += [ "$HDC_LITE_DIR/utils_lite/auth_mbedtls.cpp" ]
+}
+
+config("hdcd_lite_config") {
+  include_dirs = [
+    "$HDC_LITE_DIR",
+    "$HDC_LITE_DIR/utils_lite",
+    "$HDC_LITE_DIR/adapter/include",
+    "$HDC_LITE_DIR/adapter/$hdc_lite_os",
+    "${py_out_dir}",
+  ]
+  cflags_cc = [ "-std=c++17" ]
+}
+
+action("hdc_hash_gen") {
+  script = "//developtools/hdc/scripts/hdc_hash_gen.py"
+  sources = [
+    "//developtools/hdc/scripts/hdc_hash_gen.py",
+    "//developtools/hdc/scripts/file_path.cfg",
+    "//developtools/hdc/src/common/channel.h",
+    "//developtools/hdc/src/common/session.h",
+    "//developtools/hdc/src/common/transfer.h",
+  ]
+  outputs = [ "$py_out_dir/hdc_hash_gen.h" ]
+  args = [
+    "-f",
+    "hdc_hash_gen.h",
+    "-i",
+    rebase_path("//developtools/hdc", root_build_dir),
+    "-o",
+    rebase_path("$py_out_dir/", root_build_dir),
+  ]
+}
+
+ohos_executable("hdcd_lite") {
+  sources = hdcd_lite_sources
+
+  defines = [
+    "HARMONY_PROJECT",
+    "HDC_NO_ACCOUNT",
+    "USE_CONFIG_UV_THREADS",
+    "SIZE_THREAD_POOL=$hdc_lite_uv_thread_size",
+    "MEMORY_POOL_ENABLE",
+    "HDC_STRIP_DEBUG_LOG",
+  ]
+
+  # ---- ROM size (target ~500KB stripped): dead-code + metadata trims, no
+  # functional change. See hdcd ROM slimming notes (2026-12-02).
+  cflags = [
+    # "//build/lite/config:common" is removed below (to drop unwind tables, which
+    # config would re-add after our flags); these are its non-conflicting parts
+    # that must be kept:
+    "-D_XOPEN_SOURCE=700",
+    "-fno-common",
+    "-fno-builtin",
+    "-fno-strict-aliasing",
+    "-Wall",
+    "-fsigned-char",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fvisibility=hidden",
+    "-fno-plt",
+    # crash backtraces (exidx consumers) are traded away for ROM; keep in mind
+    # when reading crash dumps for this binary
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+  ]
+  cflags_cc = [ "-fno-rtti", "-fno-exceptions" ]
+  # removed global configs: their conflicting flags would come after target
+  # flags on the command line and win
+  remove_configs = [
+    "//build/lite/config:exceptions",
+    "//build/lite/config:common",
+    "//build/lite/config:pie_executable_config",
+  ]
+  ldflags = [
+    "-Wl,--gc-sections",
+    "-Wl,--icf=all",
+    # musl loader understands gnu.hash; drops the redundant sysv .hash table
+    "-Wl,--hash-style=gnu",
+    # fold duplicate unwind-index entries (backtraces keep working)
+    "-Wl,--merge-exidx-entries",
+    "-no-pie",
+  ]
+
+  if (hdc_lite_hilog) {
+    defines += [ "HDC_HILOG" ]
+  }
+  defines += [ "HDC_LITE_OS_SMALL" ]
+
+  if (hdc_lite_crypto_backend == "openhitls") {
+    defines += [ "HDC_SUPPORT_OPENHITLS" ]
+  } else {
+    defines += [ "HDC_SUPPORT_MBEDTLS" ]
+  }
+
+  if (hdc_lite_support_tcp) {
+    defines += [ "HDC_SUPPORT_TCP" ]
+    sources += [
+      "$HDC_LITE_DIR/daemon_tcp.cpp",
+      "$HDC_LITE_DIR/utils_lite/tcp.cpp",
+    ]
+    if (hdc_lite_support_encrypt_tcp) {
+      defines += [ "HDC_SUPPORT_ENCRYPT_TCP" ]
+      sources += [ "$HDC_LITE_DIR/daemon_ssl.cpp" ]
+      if (hdc_lite_crypto_backend == "openhitls") {
+        sources += [ "$HDC_LITE_DIR/utils_lite/hdc_ssl_openhitls.cpp" ]
+      } else {
+        sources += [ "$HDC_LITE_DIR/utils_lite/hdc_ssl_mbedtls.cpp" ]
+      }
+    }
+  }
+  if (hdc_lite_support_uart) {
+    defines += [ "HDC_SUPPORT_UART" ]
+    defines += [
+      "HDC_LITE_UART_NODE=\"$hdc_lite_uart_node\"",
+      "HDC_LITE_UART_BAUDRATE=$hdc_lite_uart_baudrate",
+    ]
+    sources += [
+      "$HDC_LITE_DIR/utils_lite/uart.cpp",
+      "$HDC_LITE_OS_DIR/hdc_uart_$hdc_lite_os.cpp",
+    ]
+  }
+
+  deps = [ ":hdc_hash_gen" ]
+  external_deps = [
+    "bounds_checking_function:libsec_shared",
+    "lz4:liblz4_static",
+  ]
+  if (hdc_lite_crypto_backend == "openhitls") {
+    external_deps += [
+      "openhitls:openhitls_crypto_lite",
+      "openhitls:openhitls_bsl",
+    ]
+  } else {
+    # mbedtls_shared is crypto+TLS in one archive; the lite public_configs
+    # propagate MBEDTLS_SSL_SRV_BUILT + the struct-layout macros when the
+    # product sets mbedtls_enable_ssl_srv=true (checked by utils_lite/hdc_ssl.h)
+    external_deps += [ "mbedtls:mbedtls_shared" ]
+  }
+  # TLS is only linked when the encrypted-TCP transport is compiled in (same
+  # condition as the daemon_ssl.cpp sources above); with TCP off, no TLS
+  # symbol is referenced and tls would only drag the full openhitls_crypto +
+  # pki archives into the link line. mbedtls needs no extra module — its TLS
+  # code lives in mbedtls_shared and --gc-sections drops the unused parts.
+  if (hdc_lite_support_tcp && hdc_lite_support_encrypt_tcp &&
+      hdc_lite_crypto_backend == "openhitls") {
+    external_deps += [ "openhitls:openhitls_tls" ]
+  }
+  if (hdc_lite_hilog) {
+    external_deps += [ "hilog_lite:hilog_shared" ]
+  }
+
+  public_configs = [ ":hdcd_lite_config" ]
+  part_name = "hdc"
+  subsystem_name = "developtools"
+  output_name = "hdcd"
+  install_enable = true
+}
+
+copy("hdcd_lite_param") {
+  sources = [ "$HDC_LITE_DIR/etc/param.cfg" ]
+  outputs = [ "$root_out_dir/etc/hdc_lite/param.cfg" ]
+}
+
+copy("hdcd_lite_cfg") {
+  sources = [ "$HDC_LITE_DIR/etc/hdcd_lite.cfg" ]
+  outputs = [ "$root_out_dir/system/etc/init/hdcd_lite.cfg" ]
+}
+} else {
+  group("hdcd_lite") {
+  }
+
+  group("hdcd_lite_param") {
+  }
+
+  group("hdcd_lite_cfg") {
+  }
+}

@@ -190,7 +190,9 @@ template("hdcd_source_set") {
   }
 }
 
-if (product_name != "ohos-sdk") {
+# serialize_structs/lib are C++-FFI + rust crates for the standard-system rust
+# hdcd / host toolchain; the lite (small-system) world has no rust support.
+if (product_name != "ohos-sdk" && !defined(ohos_lite)) {
   ohos_static_library("serialize_structs") {
     sources = [
       "hdc_rust/src/cffi/bridge.cpp",
@@ -369,6 +371,14 @@ template("build_hdc") {
   }
 }
 
+# daemon_lite note: the L2 (standard-system) modules below (hdcd_system,
+# hdcd_updater, the host-side hdc tool, hdc_register) depend on standard-system
+# parts (libuv/openssl/hilog/c_utils, rust crates) that do not exist in the
+# small-system component set. bundle.json registers their labels for every
+# os_level (its conditions block is not consumed by the 6.1 build loader), so
+# under ohos_lite they resolve to empty placeholder groups instead; the real
+# small-system daemon comes from src/daemon_lite:hdcd_lite.
+if (!defined(ohos_lite)) {
 build_hdc("system") {
 }
 
@@ -487,6 +497,16 @@ ohos_executable("hdc") {
   subsystem_name = "developtools"
   part_name = "hdc"
 }
+} else {
+  group("hdcd_system") {
+  }
+
+  group("hdcd_updater") {
+  }
+
+  group("hdc") {
+  }
+}
 
 group("hdc_target") {
   deps = [
@@ -537,6 +557,9 @@ config("hdc_register_config") {
   ]
 }
 
+# hdc_register pulls libuv/c_utils/hilog (standard-system only); keep the
+# bundle.json label resolvable on small systems with an empty group.
+if (!defined(ohos_lite)) {
 ohos_shared_library("hdc_register") {
   defines = [
     "JS_JDWP_CONNECT",
@@ -562,6 +585,10 @@ ohos_shared_library("hdc_register") {
   innerapi_tags = [ "platformsdk" ]
   subsystem_name = "developtools"
   part_name = "hdc"
+}
+} else {
+  group("hdc_register") {
+  }
 }
 
 config("hdc_updater_config") {
