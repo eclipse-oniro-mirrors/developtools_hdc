@@ -2398,10 +2398,10 @@ void CloseOpenFd(void)
         // Bundle name must consist of 0-9, a-Z, '_', '.'
         // ROM: std::regex drags in ~29KB of template machinery; a plain loop
         // validates the same character set.
-        if (std::all_of(bundleName.begin(), bundleName.end(), [](char c) {
-                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                    c == '_' || c == '.';
-            })) {
+        auto isBundleChar = [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.';
+        };
+        if (std::all_of(bundleName.begin(), bundleName.end(), isBundleChar)) {
             return true;
         }
         if (GetCaller() == Caller::CLIENT) {

@@ -44,6 +44,8 @@ namespace {
 constexpr uint32_t UT_RSA_KEY_BITS = 2048;
 // host 端真实规格 RSA-3072（MakeRsa3072Key 用；须能被 daemon 侧 DerWalkRsaSpki 接受）
 constexpr uint32_t UT_RSA3072_KEY_BITS = 3072;
+// RSA-3072 signature length in bytes (negotiated-auth component test)
+constexpr uint32_t UT_RSA3072_KEY_BYTES = UT_RSA3072_KEY_BITS / 8;
 // RSA F4 公开指数（行业标准值 0x10001；RSAPublicKey2RSA 组件验证用）
 constexpr unsigned long UT_RSA_E_F4 = 65537;
 // 负向用例：故意传错的 wordModulusSize（正确值应为 64，见 256 字节模长换算）
@@ -598,7 +600,7 @@ static void UtPssSignVerifyOpenhitls(unsigned char *tokenSha512, uint32_t digest
     // host: PSS signature over the digest via PkeySignData
     uint32_t sigLen = sigCap;
     ASSERT_EQ(CRYPT_EAL_PkeySignData(pk, tokenSha512, digestLen, sig, &sigLen), 0);
-    ASSERT_EQ(sigLen, UT_RSA3072_KEY_BITS / 8);
+    ASSERT_EQ(sigLen, UT_RSA3072_KEY_BYTES);
 
     // daemon: separate pubkey ctx + the same PSS ctrl + PkeyVerifyData
     CRYPT_EAL_PkeyCtx *pub = nullptr;
@@ -649,7 +651,6 @@ static void UtPssSignVerifyMbedtls(unsigned char *tokenSha512, uint32_t digestLe
 // daemon verifies it with an allowlist pubkey over the digest.
 HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, TestSize.Level1)
 {
-    constexpr uint32_t RSA3072_BYTES = UT_RSA3072_KEY_BITS / 8;
     constexpr uint32_t SHA512_LEN = 64;
 
     // daemon: digest first, same order as the product RsaSignVerify
@@ -662,7 +663,7 @@ HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, Te
     ASSERT_TRUE(HdcAuth::CalcSha512(token, sizeof(token), tokenSha512, &sha512Len));
     ASSERT_EQ(sha512Len, SHA512_LEN);
 
-    unsigned char sig[RSA3072_BYTES];
+    unsigned char sig[UT_RSA3072_KEY_BYTES];
 #if defined(HDC_SUPPORT_OPENHITLS)
     UtPssSignVerifyOpenhitls(tokenSha512, sizeof(tokenSha512), sig, sizeof(sig));
 #elif defined(HDC_SUPPORT_MBEDTLS)
