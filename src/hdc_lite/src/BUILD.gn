@@ -1,0 +1,180 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/lite/config/component/lite_component.gni")
+
+# hdc lite build switches (configurable, all off by default, enabled per product):
+#   hdc_lite_feature_at      AT debug command module (COM-port AT channel, mini/L0 devices)
+# When disabled the component compiles to an empty placeholder and costs no
+# ROM/RAM. The standard hdc (developtools/hdc component) is only built for
+# standard-system products; the two do not affect each other and can be
+# built independently:
+#   hb build -T //developtools/hdc/src/hdc_lite/src:hdc_lite   # build the AT module only
+declare_args() {
+  hdc_lite_feature_at = false
+
+  # Vendor board adaptation to compile when the feature is on. The
+  # current implementation ships hi3863 (ws63) only; other boards fail
+  # the assert below with a clear message instead of obscure header
+  # errors from the ws63 SDK.
+  hdc_lite_vendor = "hi3863"
+
+  # Vendor extension commands (HELLO/DEVINFO, "hidumper free" alias):
+  # compiled in only when enabled; off by default.
+  hdc_lite_feature_vendor = false
+
+  # Transport type (selected at compile time, fixed afterwards):
+  #   uart = board UART channel (the only implementation today)
+  #   tcp  = reserved, network channel not implemented yet; the build
+  #          fails immediately when selected
+  hdc_lite_feature_transport = "uart"
+
+  # Vendor UART parameter overrides (vendors/boards differ in UART wiring);
+  # 0 = follow the at_cfg.h default. Parity values align with AtUartParity:
+  # 1 = odd, 2 = even. For boards whose port is 0, edit at_cfg.h directly
+  # (0 means "no override" on the GN side).
+  hdc_lite_feature_uart_port = 0
+  hdc_lite_feature_uart_baud = 0
+  hdc_lite_feature_uart_data_bits = 0
+  hdc_lite_feature_uart_stop_bits = 0
+  hdc_lite_feature_uart_parity = 0
+}
+
+# Map the transport string to the integer id used in at_cfg.h
+# (AT_CFG_TRANSPORT_UART / _TCP).
+if (hdc_lite_feature_transport == "uart") {
+  hdc_lite_transport_id = 1
+} else if (hdc_lite_feature_transport == "tcp") {
+  hdc_lite_transport_id = 2
+} else {
+  hdc_lite_transport_id = 0
+}
+assert(hdc_lite_transport_id != 0,
+       "invalid hdc_lite_feature_transport, only \"uart\" is supported")
+assert(
+    hdc_lite_transport_id != 2,
+    "hdc_lite_feature_transport=\"tcp\" is reserved, use \"uart\" until implemented")
+
+config("hdc_lite_at_config") {
+  include_dirs = [ "//developtools/hdc/src/hdc_lite/include" ]
+  defines = []
+  if (hdc_lite_feature_uart_port != 0) {
+    defines += [ "AT_CFG_UART_PORT=$hdc_lite_feature_uart_port" ]
+  }
+  if (hdc_lite_feature_uart_baud != 0) {
+    defines += [ "AT_CFG_UART_BAUD=$hdc_lite_feature_uart_baud" ]
+  }
+  if (hdc_lite_feature_uart_data_bits != 0) {
+    defines += [ "AT_CFG_UART_DATA_BITS=$hdc_lite_feature_uart_data_bits" ]
+  }
+  if (hdc_lite_feature_uart_stop_bits != 0) {
+    defines += [ "AT_CFG_UART_STOP_BITS=$hdc_lite_feature_uart_stop_bits" ]
+  }
+  if (hdc_lite_feature_uart_parity != 0) {
+    defines += [ "AT_CFG_UART_PARITY=$hdc_lite_feature_uart_parity" ]
+  }
+  defines += [ "AT_CFG_TRANSPORT=$hdc_lite_transport_id" ]
+  if (ohos_kernel_type == "liteos_m") {
+    defines += [ "AT_CFG_TARGET_LITEOS_M=1" ]
+  }
+}
+
+# Source set for the library: real sources when the feature is on, a
+# placeholder file when off. The static library is produced in both states
+# so that stale archives from incremental builds are never linked by mistake.
+_at_sources = []
+if (hdc_lite_feature_at) {
+  # Platform-independent layer: parser, registry/dispatcher, command
+  # implementation and UART channel.
+  _at_sources = [
+    "at_cmd.c",
+    "at_dispatch.c",
+    "at_log.c",
+    "at_parse.c",
+    "at_uart.c",
+  ]
+  if (hdc_lite_feature_vendor) {
+    # Vendor extension commands (vendor/at_vendor_cmd.c: HELLO/DEVINFO
+    # and the "hidumper free" alias). Off by default: a product carries
+    # no vendor demo commands unless it asks for them. When omitted,
+    # the weak AtVendorCmdRegister() default in at_cmd.c keeps the
+    # registration gate a no-op.
+    _at_sources += [ "//developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c" ]
+  }
+  if (ohos_kernel_type == "liteos_m") {
+    assert(hdc_lite_vendor == "hi3863",
+           "hdc_lite_vendor currently supports \"hi3863\" only, " +
+               "port the UART/debug adaptation under vendor/ first")
+    _at_sources += [
+      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_debug_hi3863.c",
+      "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_port_hi3863.c",
+    ]
+  } else {
+    _at_sources += [ "at_port_posix.c" ]
+  }
+} else {
+  _at_sources = [ "at_stub.c" ]
+}
+
+if (ohos_kernel_type == "liteos_m") {
+  # liteos_m has no standalone executable: build a static library that
+  # hm_build.sh collects and links into the SDK image; SYS_RUN(AtTaskEntry)
+  # starts the AT task at boot.
+  static_library("at_core") {
+    sources = _at_sources
+    public_configs = [ ":hdc_lite_at_config" ]
+    include_dirs = [
+      "//base/iothardware/peripheral/interfaces/inner_api",
+      "//device/soc/hisilicon/ws63v100/sdk/middleware/utils/dfx/dfx_reboot/reboot/shared",
+      "//base/hiviewdfx/hidumper_lite/mini/interfaces/native/kits",
+      "//base/hiviewdfx/hilog_lite/interfaces/native/kits/hilog_lite",
+    ]
+
+    # Do not add GN deps here.  The ws63 product links at_core through
+    # libproduct.a; the runtime symbols are already provided by the SDK
+    # image's hidumper_mini/hilog_lite/iothardware libraries.  Adding GN
+    # deps here makes complete_static_lib pull duplicate archives into
+    # the final image.
+    cflags = [ "-Wall" ]
+  }
+} else if (hdc_lite_feature_at) {
+  # Host/POSIX build: termios serial port + simulated data, for testing.
+  executable("at_core") {
+    sources = _at_sources
+    public_configs = [ ":hdc_lite_at_config" ]
+    cflags = [ "-Wall" ]
+    ldflags = [ "-lpthread" ]
+  }
+} else {
+  # Feature off on a non-liteos_m build (the typical state when a
+  # standard-system product loads this file): keep the ":at_core" label
+  # resolvable so lite_component("hdc_lite") below never references a
+  # missing target even when the bundle.json gating is not honored.
+  # The empty group mirrors the at_stub.c "always produced" strategy of
+  # the liteos_m branch: the label exists in every state.
+  group("at_core") {
+  }
+  not_needed([ "_at_sources" ])
+}
+
+lite_component("hdc_lite") {
+  # ":at_core" is always resolvable: liteos_m = static library (feature
+  # on: full implementation, off: at_stub.c empty placeholder archive),
+  # other kernels = host executable when the feature is on, an empty
+  # group otherwise. The liteos_m product link lists reference
+  # libat_core.a unconditionally, and the archive exists in both states,
+  # so hdc_lite_feature_at (product config.json features or a GN argument)
+  # is the single switch to enable/disable the AT feature, with no other
+  # configuration to touch.
+  features = [ ":at_core" ]
+}
