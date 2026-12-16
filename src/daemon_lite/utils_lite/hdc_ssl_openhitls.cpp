@@ -85,14 +85,9 @@ static uint16_t GetCiphersuiteId(const string &ianaName)
     return 0;
 }
 
-// The TLS13 config factory needs two registrations:
-// 1) HITLS_CertMethodInit — cert manager (SAL_CERT_MgrIsEnable); without it
-//    NewTLS13Config returns HITLS_UNREGISTERED_CALLBACK (board-verified 2026-11-24);
-// 2) HITLS_CryptMethodInit — TLS crypt callbacks (rand/hmac/digest/aead/hkdf);
-//    without it SAL_CRYPT_Rand fails in SESSMGR_New (binlog 16704 "Rand fail"
-//    → 16577 "sessMgr new fail") and NewTLS13Config also returns NULL
-//    (board binlog 2026-11-25). openhitls crypt_self provides CRYPT_DEFAULT_*
-//    passthrough impls; one call suffices, repeats are idempotent.
+// The TLS1.3 config factory and the session manager both require the SAL
+// cert-manager and crypto-callback registrations first (board binlog
+// 16704/16577, verified 2026-11-24/25); repeats are idempotent.
 bool HdcSSLBase::SetupTLS13Config()
 {
     if (HITLS_CertMethodInit() != 0) {

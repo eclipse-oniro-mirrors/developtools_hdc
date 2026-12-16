@@ -79,70 +79,76 @@ static int GetCiphersuiteId(const string &ianaName)
     return mbedtls_ssl_get_ciphersuite_id(ianaName.c_str());
 }
 
+// ex SSL_CTX_set_ciphersuites and friends: everything between config init and
+// mbedtls_ssl_setup — the conf_* calls keep raw pointers into members
+// (ciphersuites, drbg), so this must stay a member function
+bool HdcSSLBase::SetupTLS13Config()
+{
+    // ex SSL_CTX_new(TLS_server_method()) + SSL_set_accept_state: the endpoint
+    // role is part of the config; it rides on isDaemon (SSL_ENDPOINT_SERVER
+    // == MBEDTLS_SSL_IS_SERVER, SSL_ENDPOINT_CLIENT == MBEDTLS_SSL_IS_CLIENT)
+    isClient_ = !isDaemon;
+    int endpoint = isDaemon ? SSL_ENDPOINT_SERVER : SSL_ENDPOINT_CLIENT;
+    if (mbedtls_ssl_config_defaults(&sslConf, endpoint, MBEDTLS_SSL_TRANSPORT_STREAM,
+        MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+        WRITE_LOG(LOG_FATAL, "SSL config defaults failed");
+        return false;
+    }
+    void *drbg = HdcAuth::GetCtrDrbg();
+    if (drbg == nullptr) {
+        WRITE_LOG(LOG_FATAL, "SSL rng init failed");
+        return false;
+    }
+    mbedtls_ssl_conf_rng(&sslConf, HdcAuth::RandomCb, drbg);
+    // TLS 1.3 only: the negotiated suite is TLS_AES_128_GCM_SHA256
+    mbedtls_ssl_conf_min_tls_version(&sslConf, MBEDTLS_SSL_VERSION_TLS1_3);
+    mbedtls_ssl_conf_max_tls_version(&sslConf, MBEDTLS_SSL_VERSION_TLS1_3);
+    // ex SSL_CTX_set_ciphersuites
+    int ciphersuiteId = GetCiphersuiteId(cipher);
+    if (ciphersuiteId == 0) {
+        WRITE_LOG(LOG_FATAL, "SSL ciphersuite %s unknown", cipher.c_str());
+        return false;
+    }
+    ciphersuites[0] = ciphersuiteId;
+    mbedtls_ssl_conf_ciphersuites(&sslConf, ciphersuites);
+    // ex SSL_CTX_set_psk_server_callback: the daemon already knows the PSK,
+    // so it is registered statically (conf_psk is role-agnostic: the server
+    // copies it back on identity match, the client offers it). The old
+    // SetPsk() virtual lived in daemon_ssl.cpp before the dual-backend
+    // split.
+    if (mbedtls_ssl_conf_psk(&sslConf, preSharedKey, BUF_SIZE_PSK,
+        reinterpret_cast<const unsigned char *>(STR_PSK_IDENTITY.c_str()),
+        STR_PSK_IDENTITY.size()) != 0) {
+        WRITE_LOG(LOG_FATAL, "SetPsk failed");
+        return false;
+    }
+    // TLS1.3 PSK(-only) key exchange, matching the TLS_AES_128_GCM_SHA256 suite
+    mbedtls_ssl_conf_tls13_key_exchange_modes(&sslConf, MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK);
+    return true;
+}
+
+// Init failure-path cleanup: a half-built session must not leak any mbedtls objects
+void HdcSSLBase::ReleaseInitResources()
+{
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&sslConf);
+}
+
 int HdcSSLBase::InitSSL()
 {
-    int ret = ERR_GENERIC;
-    bool confInited = false;
     mbedtls_ssl_config_init(&sslConf);
-    confInited = true;
-    do {
-        // ex SSL_CTX_new(TLS_server_method()) + SSL_set_accept_state: the endpoint
-        // role is part of the config; it rides on isDaemon (SSL_ENDPOINT_SERVER
-        // == MBEDTLS_SSL_IS_SERVER, SSL_ENDPOINT_CLIENT == MBEDTLS_SSL_IS_CLIENT)
-        isClient_ = !isDaemon;
-        int endpoint = isDaemon ? SSL_ENDPOINT_SERVER : SSL_ENDPOINT_CLIENT;
-        if (mbedtls_ssl_config_defaults(&sslConf, endpoint, MBEDTLS_SSL_TRANSPORT_STREAM,
-            MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
-            WRITE_LOG(LOG_FATAL, "SSL config defaults failed");
-            break;
-        }
-        void *drbg = HdcAuth::GetCtrDrbg();
-        if (drbg == nullptr) {
-            WRITE_LOG(LOG_FATAL, "SSL rng init failed");
-            break;
-        }
-        mbedtls_ssl_conf_rng(&sslConf, HdcAuth::RandomCb, drbg);
-        // TLS 1.3 only: the negotiated suite is TLS_AES_128_GCM_SHA256
-        mbedtls_ssl_conf_min_tls_version(&sslConf, MBEDTLS_SSL_VERSION_TLS1_3);
-        mbedtls_ssl_conf_max_tls_version(&sslConf, MBEDTLS_SSL_VERSION_TLS1_3);
-        // ex SSL_CTX_set_ciphersuites
-        int ciphersuiteId = GetCiphersuiteId(cipher);
-        if (ciphersuiteId == 0) {
-            WRITE_LOG(LOG_FATAL, "SSL ciphersuite %s unknown", cipher.c_str());
-            break;
-        }
-        ciphersuites[0] = ciphersuiteId;
-        mbedtls_ssl_conf_ciphersuites(&sslConf, ciphersuites);
-        // ex SSL_CTX_set_psk_server_callback: the daemon already knows the PSK,
-        // so it is registered statically (conf_psk is role-agnostic: the server
-        // copies it back on identity match, the client offers it). The old
-        // SetPsk() virtual lived in daemon_ssl.cpp before the dual-backend
-        // split.
-        if (mbedtls_ssl_conf_psk(&sslConf, preSharedKey, BUF_SIZE_PSK,
-            reinterpret_cast<const unsigned char *>(STR_PSK_IDENTITY.c_str()),
-            STR_PSK_IDENTITY.size()) != 0) {
-            WRITE_LOG(LOG_FATAL, "SetPsk failed");
-            break;
-        }
-        // TLS1.3 PSK(-only) key exchange, matching the TLS_AES_128_GCM_SHA256 suite
-        mbedtls_ssl_conf_tls13_key_exchange_modes(&sslConf, MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK);
-        if (mbedtls_ssl_setup(&ssl, &sslConf) != 0) {  // ex SSL_new
-            WRITE_LOG(LOG_FATAL, "SSL setup failed");
-            break;
-        }
-        // ex SSL_set_bio(ssl, inBIO, outBIO): memory buffers behind the callbacks
-        mbedtls_ssl_set_bio(&ssl, this, BioSendCb, BioRecvCb, nullptr);
-        isInited = true;
-        ret = RET_SUCCESS;
-    } while (0);
-
-    if (ret != RET_SUCCESS) {
-        mbedtls_ssl_free(&ssl);
-        if (confInited) {
-            mbedtls_ssl_config_free(&sslConf);
-        }
+    if (!SetupTLS13Config()) {
+        ReleaseInitResources();
         return ERR_GENERIC;
     }
+    if (mbedtls_ssl_setup(&ssl, &sslConf) != 0) {  // ex SSL_new
+        WRITE_LOG(LOG_FATAL, "SSL setup failed");
+        ReleaseInitResources();
+        return ERR_GENERIC;
+    }
+    // ex SSL_set_bio(ssl, inBIO, outBIO): memory buffers behind the callbacks
+    mbedtls_ssl_set_bio(&ssl, this, BioSendCb, BioRecvCb, nullptr);
+    isInited = true;
     WRITE_LOG(LOG_DEBUG, "SSL init finished for sid:%s", Hdc::MaskSessionIdToString(sessionId).c_str());
     return RET_SUCCESS;
 }

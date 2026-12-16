@@ -31,9 +31,13 @@ using namespace HdcAuth;
 namespace HdcValidation {
 
 namespace {
+// Param domain 0-255: at most 3 decimal digits, value capped at 255
+constexpr size_t MAX_VALUE_DIGITS = 3;
+constexpr int MAX_VALID_VALUE = 255;
+
 bool IsValidParamFormat(const std::string &value)
 {
-    if (value.empty() || value.size() > 3) {
+    if (value.empty() || value.size() > MAX_VALUE_DIGITS) {
         return false;
     }
     if (value.size() > 1 && value[0] == '0') {  // no leading zeros
@@ -44,7 +48,7 @@ bool IsValidParamFormat(const std::string &value)
             return false;
         }
     }
-    return std::atoi(value.c_str()) <= 255;
+    return std::atoi(value.c_str()) <= MAX_VALID_VALUE;
 }
 }  // namespace
 

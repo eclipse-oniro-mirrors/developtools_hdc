@@ -2400,7 +2400,7 @@ void CloseOpenFd(void)
         // validates the same character set.
         if (std::all_of(bundleName.begin(), bundleName.end(), [](char c) {
                 return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                       c == '_' || c == '.';
+                    c == '_' || c == '.';
             })) {
             return true;
         }

@@ -435,7 +435,8 @@ HSession HdcSessionBase::MallocSession(bool serverOrDaemon, const ConnType connT
     // before the last failure branch, and the session ref here. Takes the session by
     // reference and nulls it on return so no caller can keep using a freed pointer.
     auto releasePartialSession = [this](HSession &session) {
-        if (session->childLoop.state != nullptr) { // childLoop may already be initialized from an earlier failure branch
+        // childLoop may already be initialized from an earlier failure branch
+        if (session->childLoop.state != nullptr) {
             session->childLoopStatus.StopReportTimer();
             (void)HdcLoopClose(&session->childLoop);
         }

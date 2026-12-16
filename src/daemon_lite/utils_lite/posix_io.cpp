@@ -409,7 +409,9 @@ int HdcLoopInit(HdcLoop *loop)
     if (!loop) {
         return -EINVAL;
     }
-    loop->state = nullptr; // Clear the stale value first: pipe/open failures below must not leave the old pointer (R7: fd exhaustion crash)
+    // Clear the stale value first: pipe/open failures below must not leave the
+    // old pointer (R7: fd exhaustion crash)
+    loop->state = nullptr;
     auto s = std::make_unique<HdcLoopState>();
     if (pipe(s->wake) < 0) {
         return -errno;

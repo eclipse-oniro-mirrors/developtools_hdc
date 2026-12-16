@@ -172,6 +172,11 @@ protected:
     // mbedtls set_bio callbacks: p_bio is this, routed to inBio/outBio members
     static int BioSendCb(void *ctx, const unsigned char *buf, size_t len);
     static int BioRecvCb(void *ctx, unsigned char *buf, size_t len);
+    // InitSSL split in two (mirrors the openhitls side): the TLS1.3 config
+    // population (endpoint/rng/cipher/PSK) and failure-path cleanup of
+    // half-built resources
+    bool SetupTLS13Config();
+    void ReleaseInitResources();
     mbedtls_ssl_config sslConf = {};  // ex SSL_CTX (endpoint role via config_defaults)
     mbedtls_ssl_context ssl = {};     // ex SSL
     int ciphersuites[2] = { 0, 0 };   // conf_ciphersuites keeps the pointer, must outlive sslConf

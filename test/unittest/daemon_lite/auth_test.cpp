@@ -51,8 +51,11 @@ constexpr int UT_BAD_WORD_SIZE = 32;
 
 // RFC 1421: PEM 正文每行 64 字符（UtBuildPemSpki 换行用）
 constexpr size_t PEM_LINE_WIDTH = 64;
-// base64 尺寸上界系数：每字节集最多编 4 字符（UtBuildPemSpki 缓冲分配用）
+// base64 size upper bound: at most 4 chars per input byte (UtBuildPemSpki buffer sizing)
 constexpr size_t BASE64_UNIT_CHARS = 4;
+// RSA pubkey export buffer contract: modulus up to 4096-bit (512B), exponent up to 8B
+constexpr uint32_t UT_RSA_MODULUS_MAX_BYTES = 512;
+constexpr uint32_t UT_RSA_EXPONENT_MAX_BYTES = 8;
 
 #if defined(HDC_SUPPORT_OPENHITLS)
 // generate a 2048-bit RSA keypair (legacy hdckey modulus size) with e=65537
@@ -110,9 +113,9 @@ bool UtExportPubParts(CRYPT_EAL_PkeyCtx *ctx, unsigned char *n, uint32_t *nLen,
     CRYPT_EAL_PkeyPub pub = {};
     pub.id = CRYPT_PKEY_RSA;
     pub.key.rsaPub.n = n;
-    pub.key.rsaPub.nLen = 512;
+    pub.key.rsaPub.nLen = UT_RSA_MODULUS_MAX_BYTES;
     pub.key.rsaPub.e = e;
-    pub.key.rsaPub.eLen = 8;
+    pub.key.rsaPub.eLen = UT_RSA_EXPONENT_MAX_BYTES;
     if (CRYPT_EAL_PkeyGetPub(ctx, &pub) != 0) {
         return false;
     }
@@ -172,7 +175,7 @@ bool UtExportPubParts(HdcAuth::HdcPkeyCtx *ctx, unsigned char *n, uint32_t *nLen
         }
         size_t nSize = mbedtls_mpi_size(&N);
         size_t eSize = mbedtls_mpi_size(&E);
-        if (nSize > 512 || eSize > 8 ||
+        if (nSize > UT_RSA_MODULUS_MAX_BYTES || eSize > UT_RSA_EXPONENT_MAX_BYTES ||
             mbedtls_mpi_write_binary(&N, n, nSize) != 0 ||
             mbedtls_mpi_write_binary(&E, e, eSize) != 0) {
             break;
@@ -375,12 +378,67 @@ HWTEST_F(HdcLiteAuthTest, RsaPubkeyEncryptPsk_ShortOutBuf_Rejected, TestSize.Lev
 
 // ---------------- legacy RSAPublicKey struct -> backend ctx ----------------
 
+// Component-test body (per-backend half, split for G.FUD.05): legacy-form
+// sign, facade-param verify, then a tampered signature must fail; an ASSERT
+// failure returns from the helper, same semantics as before the split.
+#if defined(HDC_SUPPORT_OPENHITLS)
+static void UtLegacySignVerifyOpenhitls(HdcAuth::HdcPkeyCtx *pk, HdcAuth::HdcPkeyCtx *pub,
+    const uint8_t *token, unsigned char *sig, uint32_t sigCap, size_t modulusBytes)
+{
+    uint32_t sigLen = sigCap;
+    // openhitls RSA contract: Sign/Verify need the EMSA-PKCS1v15 pad ctrl set
+    // first, else PkeySign fails with CRYPT_RSA_PAD_NO_SET_ERROR; the sign
+    // input must equal the md digest length (SHA1=20 == RSA_TOKEN_SIZE).
+    int32_t signMd = CRYPT_MD_SHA1;
+    ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pk, CRYPT_CTRL_SET_RSA_EMSA_PKCSV15, &signMd, sizeof(signMd)), 0);
+
+    ASSERT_EQ(CRYPT_EAL_PkeySign(pk, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, &sigLen), 0);
+    ASSERT_EQ(static_cast<size_t>(sigLen), modulusBytes);
+    // pub ctx needs the same pad ctrl (RSAPublicKey2RSA loads the key only)
+    ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pub, CRYPT_CTRL_SET_RSA_EMSA_PKCSV15, &signMd, sizeof(signMd)), 0);
+    EXPECT_EQ(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
+
+    // tampered signature must fail (same md so this exercises the real VERIFY_FAIL path)
+    sig[0] ^= 0xFF;
+    EXPECT_NE(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
+}
+#elif defined(HDC_SUPPORT_MBEDTLS)
+static void UtLegacySignVerifyMbedtls(HdcAuth::HdcPkeyCtx *pk, HdcAuth::HdcPkeyCtx *pub,
+    const uint8_t *token, unsigned char *sig, size_t modulusBytes)
+{
+    // legacy host form: OpenSSL RSA_sign(NID_sha256, token, 20) produced a v1.5
+    // block over DigestInfo(SHA-256) || token — mbedtls enforces hashlen == md
+    // digest size, so sign the assembled DigestInfo as raw data (MD_NONE)
+    static const uint8_t digestInfoPrefix[] = {
+        0x30, 0x25, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x14
+    };
+    uint8_t digestInfo[sizeof(digestInfoPrefix) + HdcAuth::RSA_TOKEN_SIZE];
+    ASSERT_EQ(memcpy_s(digestInfo, sizeof(digestInfo), digestInfoPrefix,
+        sizeof(digestInfoPrefix)), EOK);
+    ASSERT_EQ(memcpy_s(digestInfo + sizeof(digestInfoPrefix), HdcAuth::RSA_TOKEN_SIZE,
+        token, HdcAuth::RSA_TOKEN_SIZE), EOK);
+    auto *drbg = static_cast<mbedtls_ctr_drbg_context *>(HdcAuth::GetCtrDrbg());
+    ASSERT_NE(drbg, nullptr);
+    ASSERT_EQ(mbedtls_rsa_rsassa_pkcs1_v15_sign(mbedtls_pk_rsa(*pk), HdcAuth::RandomCb, drbg,
+        MBEDTLS_MD_NONE, sizeof(digestInfo), digestInfo, sig), 0);
+    ASSERT_EQ(mbedtls_rsa_get_len(mbedtls_pk_rsa(*pub)), modulusBytes);
+    EXPECT_EQ(mbedtls_rsa_rsassa_pkcs1_v15_verify(mbedtls_pk_rsa(*pub), MBEDTLS_MD_NONE,
+        sizeof(digestInfo), digestInfo, sig), 0);
+
+    // tampered signature must fail
+    sig[0] ^= 0xFF;
+    EXPECT_NE(mbedtls_rsa_rsassa_pkcs1_v15_verify(mbedtls_pk_rsa(*pub), MBEDTLS_MD_NONE,
+        sizeof(digestInfo), digestInfo, sig), 0);
+}
+#endif
+
 HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize.Level1)
 {
     HdcAuth::HdcPkeyCtx *pk = HdcAuth::PkeyNewRsaCtx();
     ASSERT_NE(pk, nullptr);
     ASSERT_TRUE(UtGenRsaKey(pk));
-    unsigned char nBE[UT_RSA_KEY_BITS / 8]; // 2048-bit 模长 BE 字节
+    unsigned char nBE[UT_RSA_KEY_BITS / 8]; // 2048-bit modulus, big-endian bytes
     ASSERT_TRUE(UtExportModulus(pk, nBE, sizeof(nBE)));
 
     // build the legacy little-endian struct: wordModulusSize=64 (2048bit), e=65537.
@@ -406,50 +464,9 @@ HWTEST_F(HdcLiteAuthTest, RsaPublicKey2RSA_LegacyStructVerifyRoundtrip, TestSize
     }
     unsigned char sig[512] = { 0 };
 #if defined(HDC_SUPPORT_OPENHITLS)
-    uint32_t sigLen = sizeof(sig);
-    // openhitls RSA 契约:Sign/Verify 前必须用 CRYPT_CTRL_SET_RSA_EMSA_PKCSV15
-    // (val=int32_t mdId)设置 sign pad——新 ctx pad.type=0,PkeySign 直接返回
-    // CRYPT_RSA_PAD_NO_SET_ERROR(0x0103000F)。SET_SIGN_MD 只挂在 DSA/ECDSA
-    // 的 ctrl 上,RSA 走 default 返回不支持(2026-11-25 源码 + 板上实证)。
-    // PkeySign(md) 内部先按 md 哈希再走 SignData:签名输入长度必须等于
-    // pad mdId 的摘要长度(SHA1=20 == RSA_TOKEN_SIZE)。
-    int32_t signMd = CRYPT_MD_SHA1;
-    ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pk, CRYPT_CTRL_SET_RSA_EMSA_PKCSV15, &signMd, sizeof(signMd)), 0);
-
-    ASSERT_EQ(CRYPT_EAL_PkeySign(pk, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, &sigLen), 0);
-    ASSERT_EQ(static_cast<size_t>(sigLen), sizeof(nBE));
-    // 验签侧的 pub ctx 同样需要先设置 pad(RSAPublicKey2RSA 只灌了公钥)
-    ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pub, CRYPT_CTRL_SET_RSA_EMSA_PKCSV15, &signMd, sizeof(signMd)), 0);
-    EXPECT_EQ(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
-
-    // tampered signature must fail (same md so this exercises the real VERIFY_FAIL path)
-    sig[0] ^= 0xFF;
-    EXPECT_NE(CRYPT_EAL_PkeyVerify(pub, CRYPT_MD_SHA1, token, HdcAuth::RSA_TOKEN_SIZE, sig, sigLen), 0);
+    UtLegacySignVerifyOpenhitls(pk, pub, token, sig, sizeof(sig), sizeof(nBE));
 #elif defined(HDC_SUPPORT_MBEDTLS)
-    // legacy host form: OpenSSL RSA_sign(NID_sha256, token, 20) produced a v1.5
-    // block over DigestInfo(SHA-256) || token — mbedtls enforces hashlen == md
-    // digest size, so sign the assembled DigestInfo as raw data (MD_NONE)
-    static const uint8_t digestInfoPrefix[] = {
-        0x30, 0x25, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
-        0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x14
-    };
-    uint8_t digestInfo[sizeof(digestInfoPrefix) + HdcAuth::RSA_TOKEN_SIZE];
-    ASSERT_EQ(memcpy_s(digestInfo, sizeof(digestInfo), digestInfoPrefix,
-        sizeof(digestInfoPrefix)), EOK);
-    ASSERT_EQ(memcpy_s(digestInfo + sizeof(digestInfoPrefix), HdcAuth::RSA_TOKEN_SIZE,
-        token, HdcAuth::RSA_TOKEN_SIZE), EOK);
-    auto *drbg = static_cast<mbedtls_ctr_drbg_context *>(HdcAuth::GetCtrDrbg());
-    ASSERT_NE(drbg, nullptr);
-    ASSERT_EQ(mbedtls_rsa_rsassa_pkcs1_v15_sign(mbedtls_pk_rsa(*pk), HdcAuth::RandomCb, drbg,
-        MBEDTLS_MD_NONE, sizeof(digestInfo), digestInfo, sig), 0);
-    ASSERT_EQ(mbedtls_rsa_get_len(mbedtls_pk_rsa(*pub)), sizeof(nBE));
-    EXPECT_EQ(mbedtls_rsa_rsassa_pkcs1_v15_verify(mbedtls_pk_rsa(*pub), MBEDTLS_MD_NONE,
-        sizeof(digestInfo), digestInfo, sig), 0);
-
-    // tampered signature must fail
-    sig[0] ^= 0xFF;
-    EXPECT_NE(mbedtls_rsa_rsassa_pkcs1_v15_verify(mbedtls_pk_rsa(*pub), MBEDTLS_MD_NONE,
-        sizeof(digestInfo), digestInfo, sig), 0);
+    UtLegacySignVerifyMbedtls(pk, pub, token, sig, sizeof(nBE));
 #endif
 
     HdcAuth::PkeyFreeCtx(pub);
@@ -555,35 +572,18 @@ static bool MakeVerifyCtxWithPss(CRYPT_EAL_PkeyCtx *signPk, BSL_Param *pssParam,
     *outPub = pub;
     return true;
 }
-#endif
 
-// ---------------- RSA_3072_SHA512 协商认证算法(PSS/SHA512)组件验证 ----------------
-// 握手 TLV(TAG_AUTH_TYPE=1)协商出的增强算法,验签链路 = facade
-// RsaVerifyPssSha512 的产品序列:host 私钥对 token 摘要
-// PSS(SHA512, MGF1=SHA512, SALTLEN=AUTO)签名,daemon 用白名单公钥
-// 以摘要为输入验证。
-HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, TestSize.Level1)
+// Component-test body (split for G.FUD.05): host PSS sign, verify on the
+// daemon's separate pubkey ctx, then a tampered digest must fail; an ASSERT
+// failure returns from the helper, same semantics as before the split.
+static void UtPssSignVerifyOpenhitls(unsigned char *tokenSha512, uint32_t digestLen,
+    unsigned char *sig, uint32_t sigCap)
 {
-    constexpr uint32_t RSA3072_BYTES = UT_RSA3072_KEY_BITS / 8;
-    constexpr uint32_t SHA512_LEN = 64;
-
-    // daemon: CalcSha512 先算摘要(产品 RsaSignVerify 同序)
-    uint8_t token[HdcAuth::RSA_TOKEN_SIZE];
-    for (int i = 0; i < HdcAuth::RSA_TOKEN_SIZE; i++) {
-        token[i] = static_cast<uint8_t>(0x5A + i);
-    }
-    unsigned char tokenSha512[SHA512_LEN];
-    uint32_t sha512Len = sizeof(tokenSha512);
-    ASSERT_TRUE(HdcAuth::CalcSha512(token, sizeof(token), tokenSha512, &sha512Len));
-    ASSERT_EQ(sha512Len, SHA512_LEN);
-
-    unsigned char sig[RSA3072_BYTES];
-#if defined(HDC_SUPPORT_OPENHITLS)
     CRYPT_EAL_PkeyCtx *pk = CRYPT_EAL_PkeyNewCtx(CRYPT_PKEY_RSA);
     ASSERT_NE(pk, nullptr);
     ASSERT_TRUE(MakeRsa3072Key(pk));
 
-    // 产品 RsaVerifyPssSha512 的 ctrl 序列(签名侧)
+    // ctrl sequence of the product RsaVerifyPssSha512 (sign side)
     int32_t pssMdId = CRYPT_MD_SHA512;
     int32_t pssMgfId = CRYPT_MD_SHA512;  // MGF1 hash = signature hash (OpenSSL default)
     int32_t pssSaltLen = CRYPT_RSA_SALTLEN_TYPE_AUTOLEN;
@@ -595,23 +595,30 @@ HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, Te
     };
     ASSERT_EQ(CRYPT_EAL_PkeyCtrl(pk, CRYPT_CTRL_SET_RSA_EMSA_PSS, pssParam, 0), 0);
 
-    // host: PkeySignData(摘要输入)出 PSS 签名
-    uint32_t sigLen = sizeof(sig);
-    ASSERT_EQ(CRYPT_EAL_PkeySignData(pk, tokenSha512, sizeof(tokenSha512), sig, &sigLen), 0);
-    ASSERT_EQ(sigLen, RSA3072_BYTES);
+    // host: PSS signature over the digest via PkeySignData
+    uint32_t sigLen = sigCap;
+    ASSERT_EQ(CRYPT_EAL_PkeySignData(pk, tokenSha512, digestLen, sig, &sigLen), 0);
+    ASSERT_EQ(sigLen, UT_RSA3072_KEY_BITS / 8);
 
-    // daemon: 公钥独立 ctx + 同一 PSS ctrl + PkeyVerifyData
+    // daemon: separate pubkey ctx + the same PSS ctrl + PkeyVerifyData
     CRYPT_EAL_PkeyCtx *pub = nullptr;
     ASSERT_TRUE(MakeVerifyCtxWithPss(pk, pssParam, &pub));
-    EXPECT_EQ(CRYPT_EAL_PkeyVerifyData(pub, tokenSha512, sizeof(tokenSha512), sig, sigLen), 0);
+    EXPECT_EQ(CRYPT_EAL_PkeyVerifyData(pub, tokenSha512, digestLen, sig, sigLen), 0);
 
-    // 篡改摘要必须失败(与板上真实拒绝行为同构)
+    // tampered digest must fail (mirrors the on-board rejection)
     tokenSha512[0] ^= 0xFF;
-    EXPECT_NE(CRYPT_EAL_PkeyVerifyData(pub, tokenSha512, sizeof(tokenSha512), sig, sigLen), 0);
+    EXPECT_NE(CRYPT_EAL_PkeyVerifyData(pub, tokenSha512, digestLen, sig, sigLen), 0);
 
     CRYPT_EAL_PkeyFreeCtx(pub);
     CRYPT_EAL_PkeyFreeCtx(pk);
+}
 #elif defined(HDC_SUPPORT_MBEDTLS)
+// Component-test body (split for G.FUD.05): host PSS sign, product facade
+// RsaVerifyPssSha512 verify, then a tampered digest must fail; an ASSERT
+// failure returns from the helper, same semantics as before the split.
+static void UtPssSignVerifyMbedtls(unsigned char *tokenSha512, uint32_t digestLen,
+    unsigned char *sig, uint32_t sigCap)
+{
     HdcAuth::HdcPkeyCtx *pk = HdcAuth::PkeyNewRsaCtx();
     ASSERT_NE(pk, nullptr);
     ASSERT_TRUE(UtGenRsaKeyBits(pk, UT_RSA3072_KEY_BITS));
@@ -620,21 +627,46 @@ HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, Te
     mbedtls_rsa_context *rsa = mbedtls_pk_rsa(*pk);
     ASSERT_EQ(mbedtls_rsa_set_padding(rsa, MBEDTLS_RSA_PKCS_V21, MBEDTLS_MD_SHA512), 0);
 
-    // host: PSS 签名(摘要输入)
+    // host: PSS signature over the digest
     ASSERT_EQ(mbedtls_rsa_rsassa_pss_sign(rsa, HdcAuth::RandomCb, drbg, MBEDTLS_MD_SHA512,
-        sizeof(tokenSha512), tokenSha512, sig), 0);
+        digestLen, tokenSha512, sig), 0);
 
-    // daemon: 产品门面路径(pk_verify_ext, salt AUTO)
+    // daemon: product facade path (pk_verify_ext, salt AUTO)
     std::string sidMask = "ut-rsa3072";
-    EXPECT_TRUE(HdcAuth::RsaVerifyPssSha512(pk, tokenSha512, sizeof(tokenSha512),
-        sig, sizeof(sig), sidMask));
+    EXPECT_TRUE(HdcAuth::RsaVerifyPssSha512(pk, tokenSha512, digestLen, sig, sigCap, sidMask));
 
-    // 篡改摘要必须失败(与板上真实拒绝行为同构)
+    // tampered digest must fail (mirrors the on-board rejection)
     tokenSha512[0] ^= 0xFF;
-    EXPECT_FALSE(HdcAuth::RsaVerifyPssSha512(pk, tokenSha512, sizeof(tokenSha512),
-        sig, sizeof(sig), sidMask));
+    EXPECT_FALSE(HdcAuth::RsaVerifyPssSha512(pk, tokenSha512, digestLen, sig, sigCap, sidMask));
 
     HdcAuth::PkeyFreeCtx(pk);
+}
+#endif
+
+// -------- RSA_3072_SHA512 negotiated auth (PSS/SHA512) component test --------
+// Enhanced algorithm negotiated via the handshake TLV (TAG_AUTH_TYPE=1): the
+// host signs the token digest with PSS(SHA512, MGF1=SHA512, AUTO salt), the
+// daemon verifies it with an allowlist pubkey over the digest.
+HWTEST_F(HdcLiteAuthTest, Rsa3072Sha512PssSignVerify_NegotiatedAuthAlgorithm, TestSize.Level1)
+{
+    constexpr uint32_t RSA3072_BYTES = UT_RSA3072_KEY_BITS / 8;
+    constexpr uint32_t SHA512_LEN = 64;
+
+    // daemon: digest first, same order as the product RsaSignVerify
+    uint8_t token[HdcAuth::RSA_TOKEN_SIZE];
+    for (int i = 0; i < HdcAuth::RSA_TOKEN_SIZE; i++) {
+        token[i] = static_cast<uint8_t>(0x5A + i);
+    }
+    unsigned char tokenSha512[SHA512_LEN];
+    uint32_t sha512Len = sizeof(tokenSha512);
+    ASSERT_TRUE(HdcAuth::CalcSha512(token, sizeof(token), tokenSha512, &sha512Len));
+    ASSERT_EQ(sha512Len, SHA512_LEN);
+
+    unsigned char sig[RSA3072_BYTES];
+#if defined(HDC_SUPPORT_OPENHITLS)
+    UtPssSignVerifyOpenhitls(tokenSha512, sizeof(tokenSha512), sig, sizeof(sig));
+#elif defined(HDC_SUPPORT_MBEDTLS)
+    UtPssSignVerifyMbedtls(tokenSha512, sizeof(tokenSha512), sig, sizeof(sig));
 #endif
 }
 } // namespace Hdc
