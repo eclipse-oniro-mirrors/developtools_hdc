@@ -1672,6 +1672,12 @@ bool HdcSessionBase::NeedNewTaskInfo(const uint16_t command, bool &masterTask)
         masterTask = true;
         ret = true;
     }
+#ifdef EROFS_SUPPORT
+    else if (command == CMD_EROFS_MOUNT || command == CMD_EROFS_UMOUNT) {
+        // daemon's single side command for erofs
+        ret = true;
+    }
+#endif
     return ret;
 }
 

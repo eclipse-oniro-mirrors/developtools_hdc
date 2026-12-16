@@ -41,6 +41,10 @@ private:
     void RemoveJdwpTracker();
     int ExecuteShellExtend(const uint8_t *payload, const int payloadSize);
     int ExecuteOptionShell(const string &shellCommand, const string &bundleName);
+#ifdef EROFS_SUPPORT
+    bool ErofsMountDevice();
+    bool ErofsUmountDevice();
+#endif
 #ifdef UPDATER_MODE
     bool CheckbundlePath(const string &bundleName, string &mountPath);
 #endif

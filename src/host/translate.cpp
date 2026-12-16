@@ -70,6 +70,10 @@ string Usage()
             "\n"
             "service commands(on daemon):\n"
             " target mount                          - Set /system /vendor partition read-write\n"
+#ifdef EROFS_SUPPORT
+            " erofs mount                           - Enable EROFS overlay (root, manual reboot)\n"
+            " erofs umount                          - Disable EROFS overlay (root, manual reboot)\n"
+#endif
             " wait                                  - Wait for the device to become available\n"
             " target boot [-bootloader|-recovery]   - Reboot the device or boot into bootloader\\recovery.\n"
             " target boot [MODE]                    - Reboot the into MODE.\n"
@@ -580,6 +584,12 @@ string String2FormatCommand(const char *inputRaw, int sizeInputRaw, FormatComman
         } else if (strstr(input.c_str(), " -a")) {
             outCmd->parameters = "a";
         }
+#ifdef EROFS_SUPPORT
+    } else if (!strcmp(input.c_str(), CMDSTR_EROFS_MOUNT.c_str())) {
+        outCmd->cmdFlag = CMD_EROFS_MOUNT;
+    } else if (!strcmp(input.c_str(), CMDSTR_EROFS_UMOUNT.c_str())) {
+        outCmd->cmdFlag = CMD_EROFS_UMOUNT;
+#endif
     } else if (!strncmp(input.c_str(), CMDSTR_TARGET_REBOOT.c_str(), CMDSTR_TARGET_REBOOT.size())) {
         TargetReboot(input.c_str(), outCmd);
     } else if (!strncmp(input.c_str(), CMDSTR_TARGET_MODE.c_str(), CMDSTR_TARGET_MODE.size())) {

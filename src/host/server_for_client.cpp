@@ -1322,6 +1322,10 @@ bool HdcServerForClient::DoCommandRemote(HChannel hChannel, void *formatCommandI
         case CMD_UNITY_HILOG:
         case CMD_UNITY_ROOTRUN:
         case CMD_JDWP_TRACK:
+#ifdef EROFS_SUPPORT
+        case CMD_EROFS_MOUNT:
+        case CMD_EROFS_UMOUNT:
+#endif
         case CMD_JDWP_LIST: {
             if (!SendToDaemon(hChannel, formatCommand->cmdFlag,
                 reinterpret_cast<uint8_t *>(const_cast<char *>(formatCommand->parameters.c_str())), sizeSend)) {

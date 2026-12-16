@@ -311,6 +311,10 @@ bool HdcDaemon::RedirectToTask(HTaskInfo hTaskInfo, HSession /* hSession */, con
         case CMD_UNITY_BUGREPORT_INIT:
         case CMD_JDWP_LIST:
         case CMD_JDWP_TRACK:
+#ifdef EROFS_SUPPORT
+        case CMD_EROFS_MOUNT:
+        case CMD_EROFS_UMOUNT:
+#endif
         case CMD_UNITY_EXECUTE_EX:
             ret = TaskCommandDispatch<HdcDaemonUnity>(hTaskInfo, TYPE_UNITY, command, payload, payloadSize);
             break;
@@ -1251,6 +1255,10 @@ bool HdcDaemon::CheckControl(const uint16_t command)
         case CMD_UNITY_BUGREPORT_INIT:
         case CMD_JDWP_LIST:
         case CMD_JDWP_TRACK:
+#ifdef EROFS_SUPPORT
+        case CMD_EROFS_MOUNT:
+        case CMD_EROFS_UMOUNT:
+#endif
         case CMD_SHELL_INIT:
         case CMD_SHELL_DATA: {
             ret = IsExpectedParam("persist.hdc.control.shell", "true");
@@ -1315,6 +1323,10 @@ static std::map<uint16_t, std::string> DaemonReportMap = {
     {HdcCommand::CMD_UNITY_HILOG, CMDSTR_HILOG},
     {HdcCommand::CMD_JDWP_LIST, CMDSTR_LIST_JDWP},
     {HdcCommand::CMD_JDWP_TRACK, CMDSTR_TRACK_JDWP},
+#ifdef EROFS_SUPPORT
+    {HdcCommand::CMD_EROFS_MOUNT, CMDSTR_EROFS_MOUNT},
+    {HdcCommand::CMD_EROFS_UMOUNT, CMDSTR_EROFS_UMOUNT},
+#endif
     {HdcCommand::CMD_UNITY_REMOUNT, CMDSTR_TARGET_MOUNT},
     {HdcCommand::CMD_UNITY_REBOOT, CMDSTR_TARGET_REBOOT},
     {HdcCommand::CMD_UNITY_BUGREPORT_INIT, CMDSTR_BUGREPORT},

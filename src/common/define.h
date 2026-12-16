@@ -188,6 +188,10 @@ const string CMDSTR_SHELL = "shell";
 const string CMDSTR_SHELL_EX = "shell -";
 const string CMDSTR_TARGET_REBOOT = "target boot";
 const string CMDSTR_TARGET_MOUNT = "target mount";
+#ifdef EROFS_SUPPORT
+const string CMDSTR_EROFS_MOUNT = "erofs mount";
+const string CMDSTR_EROFS_UMOUNT = "erofs umount";
+#endif
 const string CMDSTR_STARTUP_MODE = "smode";
 const string CMDSTR_TARGET_MODE = "tmode";
 const string CMDSTR_BUGREPORT = "bugreport";
