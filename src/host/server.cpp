@@ -499,6 +499,14 @@ void HdcServer::NotifyInstanceSessionFree(HSession hSession, bool freeOrClear)
         return;
     }
     if (!freeOrClear) {  // step1
+        bool ownedByOtherSession = (hdiOld->hSession != nullptr && hdiOld->hSession != hSession);
+        if (ownedByOtherSession) {
+            WRITE_LOG(LOG_WARN, "NotifyInstanceSessionFree skip stale update, sid:%s connectKey:%s",
+                Hdc::MaskSessionIdToString(hSession->sessionId).c_str(),
+                Hdc::MaskString(hSession->connectKey).c_str());
+            CleanForwardMap(hSession->sessionId);
+            return;
+        }
         // update
         HdcDaemonInformation diNew = *hdiOld;
         diNew.inited = false;
