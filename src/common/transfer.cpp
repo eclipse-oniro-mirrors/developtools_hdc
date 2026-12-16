@@ -955,11 +955,33 @@ bool ReportFileCommandEvent(const std::string &localPath, bool master, bool serv
     return true;
 }
 
+bool HdcTransferBase::DispatchBeginCommand(uint8_t *payload, const int payloadSize)
+{
+    CtxFile *context = &ctxNow;
+    if (!CheckFeatures(context, payload, payloadSize)) {
+        WRITE_LOG(LOG_FATAL, "CommandDispatch CheckFeatures command:%u", commandBegin);
+        return false;
+    }
+    if (!CheckSandboxOptionCompatibility(cmdBundleName, context)) {
+        return false;
+    }
+    int ioRet = SimpleFileIO(context, context->indexIO, nullptr, (context->isStableBufSize) ?
+        Base::GetMaxBufSizeStable() * maxTransferBufFactor :
+        Base::GetMaxBufSize() * maxTransferBufFactor);
+    if (ioRet < 0) {
+        WRITE_LOG(LOG_FATAL, "CommandDispatch SimpleFileIO ioRet:%d", ioRet);
+        return false;
+    }
+    context->transferBegin = Base::GetRuntimeMSec();
+    if (!ReportFileCommandEvent(context->localPath, context->master, taskInfo->serverOrDaemon)) {
+        return false;
+    }
+    return true;
+}
+
 bool HdcTransferBase::CommandDispatch(const uint16_t command, uint8_t *payload, const int payloadSize)
 {
     StartTraceScope("HdcTransferBase::CommandDispatch");
-    // The base class may inspect or copy the payload (for example CheckFeatures/RecvIOPayload),
-    // so it must reject a null or negative-length frame before doing any command-specific work.
     if ((payload == nullptr && payloadSize > 0) || payloadSize < 0) {
         WRITE_LOG(LOG_FATAL, "[E005103] HdcTransferBase::CommandDispatch invalid payload, size:%d", payloadSize);
         return false;
@@ -967,29 +989,7 @@ bool HdcTransferBase::CommandDispatch(const uint16_t command, uint8_t *payload, 
     bool ret = true;
     while (true) {
         if (command == commandBegin) {
-            CtxFile *context = &ctxNow;
-            if (!CheckFeatures(context, payload, payloadSize)) {
-                WRITE_LOG(LOG_FATAL, "CommandDispatch CheckFeatures command:%u", command);
-                ret = false;
-                break;
-            }
-            if (!CheckSandboxOptionCompatibility(cmdBundleName, context)) {
-                ret = false;
-                break;
-            }
-            int ioRet = SimpleFileIO(context, context->indexIO, nullptr, (context->isStableBufSize) ?
-                Base::GetMaxBufSizeStable() * maxTransferBufFactor :
-                Base::GetMaxBufSize() * maxTransferBufFactor);
-            if (ioRet < 0) {
-                WRITE_LOG(LOG_FATAL, "CommandDispatch SimpleFileIO ioRet:%d", ioRet);
-                ret = false;
-                break;
-            }
-            context->transferBegin = Base::GetRuntimeMSec();
-            if (!ReportFileCommandEvent(context->localPath, context->master, taskInfo->serverOrDaemon)) {
-                ret = false;
-                break;
-            }
+            ret = DispatchBeginCommand(payload, payloadSize);
         } else if (command == commandData) {
             if (static_cast<uint32_t>(payloadSize) > HDC_BUF_MAX_BYTES || payloadSize < 0) {
                 WRITE_LOG(LOG_FATAL, "CommandDispatch payloadSize:%d", payloadSize);

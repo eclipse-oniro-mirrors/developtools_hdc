@@ -2289,8 +2289,12 @@ static void EchoLog(string &buf)
         }
         const char *begin = reinterpret_cast<const char *>(payload) + offset;
         size_t avail = static_cast<size_t>(payloadSize) - offset;
-        const char *nul = static_cast<const char *>(memchr(begin, '\0', avail));
-        size_t len = (nul == nullptr) ? avail : static_cast<size_t>(nul - begin);
+        const void *pFound = memchr(begin, '\0', avail);
+        if (pFound == nullptr) {
+            return std::string(begin, avail);
+        }
+        const char *nul = static_cast<const char *>(pFound);
+        size_t len = static_cast<size_t>(nul - begin);
         return std::string(begin, len);
     }
 
