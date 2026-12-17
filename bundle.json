@@ -18,6 +18,7 @@
       "hdc_feature_support_report_command_event",
       "hdc_feature_support_usr_symlink",
       "hdc_lite_feature_at",
+      "hdc_lite_feature_vendor",
       "hdc_lite_support_tcp",
       "hdc_lite_support_encrypt_tcp",
       "hdc_lite_support_uart",
