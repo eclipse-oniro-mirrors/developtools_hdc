@@ -55,6 +55,7 @@ public:
 
     static std::string GetExecutablePath();
     static std::string GetParentProcessName();
+    static uint64_t GetProcessStartTime(int pid);
     static uint32_t GetCurrentPid();
     static bool BuildSubserverArgs(char* buf, size_t bufSize, const char* listenString,
                                    const char* serial, const char* port);
@@ -70,6 +71,7 @@ private:
 
     static std::string GetExecutablePathImpl();
     static std::string GetParentProcessNameImpl();
+    static uint64_t GetProcessStartTimeImpl(int pid);
     static uint32_t GetCurrentPidImpl();
     static bool BuildSubserverArgsImpl(char* buf, size_t bufSize, const char* listenString,
                                        const char* serial, const char* port);

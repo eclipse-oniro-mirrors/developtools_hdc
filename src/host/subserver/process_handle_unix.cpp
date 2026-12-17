@@ -27,6 +27,8 @@
 #include <sys/file.h>
 #include <fcntl.h>
 #include <csignal>
+#include <cerrno>
+#include <cstdlib>
 #include <sstream>
 #include <fstream>
 #include <vector>
@@ -114,6 +116,53 @@ std::string ProcessHandle::GetParentProcessNameImpl()
     }
 #endif
     return parentName;
+}
+
+uint64_t ProcessHandle::GetProcessStartTimeImpl(int pid)
+{
+    if (pid <= 0) {
+        return 0;
+    }
+#ifdef __APPLE__
+    struct proc_bsdinfo bsdInfo;
+    if (proc_pidinfo(static_cast<pid_t>(pid), PROC_PIDTBSDINFO, 0, &bsdInfo, sizeof(bsdInfo)) !=
+        static_cast<int>(sizeof(bsdInfo))) {
+        return 0;
+    }
+    return bsdInfo.pbi_start_tvsec * 1000000ULL + bsdInfo.pbi_start_tvusec;
+#else
+    std::string path = "/proc/" + std::to_string(pid) + "/stat";
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        return 0;
+    }
+    std::string line;
+    std::getline(file, line);
+    file.close();
+
+    // Field 2 (comm) is wrapped in parentheses and may contain spaces or parens,
+    // so locate the last ')' and parse the fields that follow it. starttime is
+    // field 22, i.e. the 20th token after ')' (field 3 is the 1st token).
+    size_t pos = line.find_last_of(')');
+    if (pos == std::string::npos) {
+        return 0;
+    }
+    std::istringstream iss(line.substr(pos + 1));
+    std::string token;
+    constexpr int startTimeIndex = 19;
+    for (int i = 0; i <= startTimeIndex; ++i) {
+        if (!(iss >> token)) {
+            return 0;
+        }
+    }
+    errno = 0;
+    char* endPtr = nullptr;
+    unsigned long long startTime = strtoull(token.c_str(), &endPtr, 10);
+    if (errno == ERANGE || endPtr == token.c_str() || *endPtr != '\0') {
+        return 0;
+    }
+    return static_cast<uint64_t>(startTime);
+#endif
 }
 
 bool ProcessHandle::BuildSubserverArgsImpl(char* buf, size_t bufSize, const char* listenString,

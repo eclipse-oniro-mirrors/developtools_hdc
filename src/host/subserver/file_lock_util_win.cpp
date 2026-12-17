@@ -43,8 +43,9 @@ FileLockGuard::~FileLockGuard()
 bool FileLockGuard::WithLock(const std::string& path, std::function<bool(FileLockGuard&)> callback)
 {
     FileLockGuard guard;
-    guard.lockImpl_->hFile = CreateFile(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-                                        NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    guard.lockImpl_->hFile = CreateFile(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (guard.lockImpl_->hFile == INVALID_HANDLE_VALUE) {
         WRITE_LOG(LOG_WARN, "CreateFile failed, path: %s, error: %lu",
                   path.c_str(), static_cast<unsigned long>(GetLastError()));
@@ -98,10 +99,18 @@ bool FileLockGuard::Rewrite(const std::string& content)
         return false;
     }
 
-    OVERLAPPED overlapped = {0};
-    overlapped.Offset = 0;
-    overlapped.OffsetHigh = 0;
-    SetEndOfFile(lockImpl_->hFile);
+    LARGE_INTEGER offset;
+    offset.QuadPart = 0;
+    if (!SetFilePointerEx(lockImpl_->hFile, offset, NULL, FILE_BEGIN)) {
+        WRITE_LOG(LOG_WARN, "Rewrite seek failed, error: %lu",
+                  static_cast<unsigned long>(GetLastError()));
+        return false;
+    }
+    if (!SetEndOfFile(lockImpl_->hFile)) {
+        WRITE_LOG(LOG_WARN, "Rewrite truncate failed, error: %lu",
+                  static_cast<unsigned long>(GetLastError()));
+        return false;
+    }
 
     if (content.empty()) {
         return true;

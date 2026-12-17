@@ -143,6 +143,29 @@ std::string ProcessHandle::GetParentProcessNameImpl()
     return parentName;
 }
 
+uint64_t ProcessHandle::GetProcessStartTimeImpl(int pid)
+{
+    if (pid <= 0) {
+        return 0;
+    }
+    HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (hProcess == nullptr) {
+        return 0;
+    }
+    FILETIME creationTime;
+    FILETIME exitTime;
+    FILETIME kernelTime;
+    FILETIME userTime;
+    uint64_t startTime = 0;
+    constexpr uint8_t len = 32;
+    if (GetProcessTimes(hProcess, &creationTime, &exitTime, &kernelTime, &userTime)) {
+        startTime = (static_cast<uint64_t>(creationTime.dwHighDateTime) << len) |
+                    static_cast<uint64_t>(creationTime.dwLowDateTime);
+    }
+    CloseHandle(hProcess);
+    return startTime;
+}
+
 bool ProcessHandle::BuildSubserverArgsImpl(char* buf, size_t bufSize, const char* listenString,
                                            const char* serial, const char* port)
 {

@@ -14,6 +14,9 @@
  */
 
 #include <gtest/gtest.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <csignal>
 #include <string>
 #include <limits>
 
@@ -82,6 +85,30 @@ HWTEST_F(SubserverManagerTest, ParsePid_WithWhitespace, TestSize.Level1)
 {
     EXPECT_EQ(SubserverManager::ParsePid(" 123"), 123);
     EXPECT_EQ(SubserverManager::ParsePid("  123"), 123);
+}
+
+HWTEST_F(SubserverManagerTest, ParseStartTime_Success, TestSize.Level0)
+{
+    EXPECT_EQ(SubserverManager::ParseStartTime("0"), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("12345"), 12345ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("130000000000000000"), 130000000000000000ULL);
+}
+
+HWTEST_F(SubserverManagerTest, ParseStartTime_InvalidFormat, TestSize.Level0)
+{
+    EXPECT_EQ(SubserverManager::ParseStartTime(""), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("abc"), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("12a"), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("a12"), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("-1"), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("12 34"), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime(" 123"), 0ULL);
+}
+
+HWTEST_F(SubserverManagerTest, ParseStartTime_Overflow, TestSize.Level0)
+{
+    EXPECT_EQ(SubserverManager::ParseStartTime("18446744073709551616"), 0ULL);
+    EXPECT_EQ(SubserverManager::ParseStartTime("99999999999999999999999"), 0ULL);
 }
 
 HWTEST_F(SubserverManagerTest, Instance_Singleton, TestSize.Level1)
@@ -275,4 +302,83 @@ HWTEST_F(SubserverManagerTest, HandleCommand_NotSubserverMode, TestSize.Level0)
     EXPECT_TRUE(manager.CheckClientParam(validParams));
 
     config.isSubserver = originalValue;
+}
+
+static pid_t SpawnSleepChild()
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        constexpr unsigned int second = 30;
+        sleep(second);
+        _exit(0);
+    }
+    return pid;
+}
+
+HWTEST_F(SubserverManagerTest, IsHdcProcess_StartTimeMatch_ReturnsTrue, TestSize.Level1)
+{
+    uint64_t startTime = ProcessHandle::GetProcessStartTime(getpid());
+    EXPECT_TRUE(SubserverManager::IsHdcProcess(getpid(), startTime));
+}
+
+HWTEST_F(SubserverManagerTest, IsHdcProcess_StartTimeMismatch_ReturnsFalse, TestSize.Level1)
+{
+    uint64_t startTime = ProcessHandle::GetProcessStartTime(getpid());
+    EXPECT_FALSE(SubserverManager::IsHdcProcess(getpid(), startTime + 1));
+}
+
+HWTEST_F(SubserverManagerTest, KillSubserverByRecord_MatchStartTime_ChildKilled, TestSize.Level1)
+{
+    pid_t child = SpawnSleepChild();
+    ASSERT_GT(child, 0);
+
+    uint64_t startTime = ProcessHandle::GetProcessStartTime(child);
+    SubserverManager::KillSubserverByRecord(std::to_string(child) + " " + std::to_string(startTime));
+
+    int status = 0;
+    EXPECT_EQ(waitpid(child, &status, 0), child);
+    EXPECT_TRUE(WIFSIGNALED(status));
+    EXPECT_EQ(WTERMSIG(status), SIGKILL);
+}
+
+HWTEST_F(SubserverManagerTest, KillSubserverByRecord_MismatchStartTime_ChildSurvives, TestSize.Level1)
+{
+    pid_t child = SpawnSleepChild();
+    ASSERT_GT(child, 0);
+
+    uint64_t startTime = ProcessHandle::GetProcessStartTime(child);
+    SubserverManager::KillSubserverByRecord(std::to_string(child) + " " + std::to_string(startTime + 1));
+
+    int status = 0;
+    EXPECT_EQ(waitpid(child, &status, WNOHANG), 0);
+
+    kill(child, SIGKILL);
+    waitpid(child, nullptr, 0);
+}
+
+HWTEST_F(SubserverManagerTest, KillSubserverByRecord_InvalidStartTime_ChildSurvives, TestSize.Level1)
+{
+    pid_t child = SpawnSleepChild();
+    ASSERT_GT(child, 0);
+
+    SubserverManager::KillSubserverByRecord(std::to_string(child) + " abc");
+
+    int status = 0;
+    EXPECT_EQ(waitpid(child, &status, WNOHANG), 0);
+
+    kill(child, SIGKILL);
+    waitpid(child, nullptr, 0);
+}
+
+HWTEST_F(SubserverManagerTest, KillSubserverByRecord_LegacyPidOnly_ChildKilled, TestSize.Level1)
+{
+    pid_t child = SpawnSleepChild();
+    ASSERT_GT(child, 0);
+
+    SubserverManager::KillSubserverByRecord(std::to_string(child));
+
+    int status = 0;
+    EXPECT_EQ(waitpid(child, &status, 0), child);
+    EXPECT_TRUE(WIFSIGNALED(status));
+    EXPECT_EQ(WTERMSIG(status), SIGKILL);
 }

@@ -137,6 +137,12 @@ std::string ProcessHandle::GetParentProcessNameImpl()
     return "hdc";
 }
 
+uint64_t ProcessHandle::GetProcessStartTimeImpl(int pid)
+{
+    constexpr uint64_t mockStartTime = 130000000000000000ULL;
+    return mockStartTime;
+}
+
 uint32_t ProcessHandle::GetCurrentPidImpl()
 {
     return getpid();

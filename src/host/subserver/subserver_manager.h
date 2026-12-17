@@ -21,6 +21,7 @@
 #include <atomic>
 #include <mutex>
 #include <memory>
+#include <cstdint>
 
 #include "define_plus.h"
 #include "subserver_process_info.h"
@@ -66,7 +67,9 @@ private:
     bool CheckPurePort(const char* portStr);
     bool CheckIpPort(char* buf, char* colonPos);
     static int ParsePid(const std::string& str);
-    static bool IsHdcProcess(int pid);
+    static uint64_t ParseStartTime(const std::string& str);
+    static bool IsHdcProcess(int pid, uint64_t recordedStartTime);
+    static void KillSubserverByRecord(const std::string& record);
 
     SubserverManager() = default;
     ~SubserverManager() = default;

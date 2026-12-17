@@ -27,6 +27,11 @@ std::string ProcessHandle::GetParentProcessName()
     return GetParentProcessNameImpl();
 }
 
+uint64_t ProcessHandle::GetProcessStartTime(int pid)
+{
+    return GetProcessStartTimeImpl(pid);
+}
+
 uint32_t ProcessHandle::GetCurrentPid()
 {
     return GetCurrentPidImpl();
