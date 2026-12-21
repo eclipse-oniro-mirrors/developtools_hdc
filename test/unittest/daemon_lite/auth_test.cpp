@@ -40,18 +40,18 @@ using namespace testing;
 namespace Hdc {
 namespace {
 
-// legacy hdckey modulus size (2048-bit); UtExportModulus 的 outLen 契约与之对应
+// legacy hdckey modulus size (2048-bit); UtExportModulus's outLen contract matches it
 constexpr uint32_t UT_RSA_KEY_BITS = 2048;
-// host 端真实规格 RSA-3072（MakeRsa3072Key 用；须能被 daemon 侧 DerWalkRsaSpki 接受）
+// real host-side spec RSA-3072 (used by MakeRsa3072Key; must be accepted by the daemon's DerWalkRsaSpki)
 constexpr uint32_t UT_RSA3072_KEY_BITS = 3072;
 // RSA-3072 signature length in bytes (negotiated-auth component test)
 constexpr uint32_t UT_RSA3072_KEY_BYTES = UT_RSA3072_KEY_BITS / 8;
-// RSA F4 公开指数（行业标准值 0x10001；RSAPublicKey2RSA 组件验证用）
+// RSA F4 public exponent (industry-standard 0x10001; for RSAPublicKey2RSA component testing)
 constexpr unsigned long UT_RSA_E_F4 = 65537;
-// 负向用例：故意传错的 wordModulusSize（正确值应为 64，见 256 字节模长换算）
+// negative case: a deliberately wrong wordModulusSize (the correct value is 64, per the 256-byte modulus conversion)
 constexpr int UT_BAD_WORD_SIZE = 32;
 
-// RFC 1421: PEM 正文每行 64 字符（UtBuildPemSpki 换行用）
+// RFC 1421: 64 chars per PEM body line (UtBuildPemSpki line wrapping)
 constexpr size_t PEM_LINE_WIDTH = 64;
 // base64 size upper bound: at most 4 chars per input byte (UtBuildPemSpki buffer sizing)
 constexpr size_t BASE64_UNIT_CHARS = 4;
@@ -93,8 +93,9 @@ bool UtGenRsaKeyBits(CRYPT_EAL_PkeyCtx *ctx, uint32_t bits)
 bool UtExportModulus(CRYPT_EAL_PkeyCtx *ctx, unsigned char *out, uint32_t outLen)
 {
     CRYPT_EAL_PkeyPub pub = {};
-    pub.id = CRYPT_PKEY_RSA;  // openhitls 校验 pub.id == pkey->id,零初始化会 ALGID 失败
-    unsigned char nBuf[512];   // 4096-bit 上限;openhitls 契约:调用方预分配,库写入并回填 useLen
+    pub.id = CRYPT_PKEY_RSA;  // openhitls checks pub.id == pkey->id; zero-init fails with ALGID
+    // 4096-bit cap; openhitls contract: caller pre-allocates, the lib writes and reports useLen
+    unsigned char nBuf[512];
     unsigned char eBuf[8];
     pub.key.rsaPub.n = nBuf;
     pub.key.rsaPub.nLen = sizeof(nBuf);
@@ -209,8 +210,8 @@ std::string UtBuildPemSpki(const unsigned char *n, uint32_t nLen, unsigned char 
         }
     };
     std::vector<uint8_t> der;
-    // inner RSAPublicKey SEQUENCE(必须包住两个 INTEGER,产品 DerWalkRsaSpki 按
-    // 标准 SPKI 找这个 SEQ;缺了它会读到 0x02 并报 SPKI walk failed)
+    // inner RSAPublicKey SEQUENCE (must wrap the two INTEGERs; the product DerWalkRsaSpki
+    // looks for this SEQ per standard SPKI — without it, it reads 0x02 and reports SPKI walk failed)
     std::vector<uint8_t> intTlv;
     intTlv.push_back(0x02);
     putLen(intTlv, nLen);
@@ -272,12 +273,12 @@ class HdcLiteAuthTest : public testing::Test {
 public:
     static void SetUpTestCase(void) {}
     static void TearDownTestCase(void) {}
-    // RSA keygen/PkeySign 依赖后端全局随机数初始化后才 working;单测过滤跑批时
-    // 前面的 SecureRandom 用例可能不执行,这里统一触发初始化
+    // RSA keygen/PkeySign only work after the backend's global RNG is initialized; when the
+    // suite is filtered, earlier SecureRandom cases may not run, so initialize here uniformly
     void SetUp() override
     {
 #if defined(HDC_SUPPORT_OPENHITLS)
-        EXPECT_EQ(HITLS_CertMethodInit(), 0);  // TLS13 配置工厂依赖证书管理器
+        EXPECT_EQ(HITLS_CertMethodInit(), 0);  // the TLS13 config factory needs the cert manager
 #endif
         unsigned char seedProbe[4];
         EXPECT_TRUE(HdcAuth::SecureRandom(seedProbe, sizeof(seedProbe)));
@@ -305,7 +306,7 @@ HWTEST_F(HdcLiteAuthTest, RsaPubkeyEncryptPsk_OaepRoundtrip, TestSize.Level1)
     ASSERT_TRUE(UtGenRsaKey(pk));
 #if defined(HDC_SUPPORT_OPENHITLS)
     // OAEP context (the encrypt helper sets it too; set here for the decrypt half)
-    // OpenHiTLS 的 OAEP ctrl 不接受 nullptr,需 BSL_Param(MD_ID + MGF1_ID)
+    // OpenHiTLS's OAEP ctrl does not accept nullptr; it needs BSL_Param(MD_ID + MGF1_ID)
     int32_t oaepMd = CRYPT_MD_SHA1;
     int32_t oaepMgf = CRYPT_MD_SHA1;
     BSL_Param oaepParams[3];
@@ -539,15 +540,16 @@ HWTEST_F(HdcLiteAuthTest, KeylistIncrement_NullEntry_StopsIteration, TestSize.Le
     EXPECT_FALSE(HdcAuth::KeylistIncrement(&keys, index, &out));
 }
 
-// G.FUD.05:主用例拆出的两个阶段 helper(各 <50 行;ASSERT 语义以返回值传递)
+// G.FUD.05: two stage helpers split from the main case (each <50 lines; ASSERT semantics carried via return values)
 #if defined(HDC_SUPPORT_OPENHITLS)
-// 生成 RSA3072 密钥(e=65537)
+// generate an RSA3072 key (e=65537)
 static bool MakeRsa3072Key(CRYPT_EAL_PkeyCtx *pk)
 {
     return UtGenRsaKeyBits(pk, UT_RSA3072_KEY_BITS);
 }
 
-// 从签名 ctx 导出公钥 → 独立验签 ctx(产品 RSAPublicKey2RSA 形态)→ 施加同一 PSS ctrl
+// export the pubkey from the signing ctx -> an independent verify ctx (the product
+// RSAPublicKey2RSA shape) -> apply the same PSS ctrl
 static bool MakeVerifyCtxWithPss(CRYPT_EAL_PkeyCtx *signPk, BSL_Param *pssParam,
                                  CRYPT_EAL_PkeyCtx **outPub)
 {

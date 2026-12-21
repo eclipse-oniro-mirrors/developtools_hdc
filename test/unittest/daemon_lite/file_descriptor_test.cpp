@@ -55,20 +55,20 @@ void HdcFileDescriptorTest::TearDown()
 static bool DummyReadCb(const void *, uint8_t *, const int) { return true; }
 static bool DummyFinishCb(const void *, const bool, const string) { return true; }
 
-// 构造/析构：以 pipe 读端为 fd，不崩溃
+// Ctor/dtor: with the pipe read end as fd, must not crash
 HWTEST_F(HdcFileDescriptorTest, ConstructorDestructor_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false));
 }
 
-// ReadyForRelease：初始 refCount=0 → true（覆盖初始状态分支）
+// ReadyForRelease: initial refCount=0 -> true (covers the initial-state branch)
 HWTEST_F(HdcFileDescriptorTest, ReadyForRelease_Initial_True, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
     EXPECT_TRUE(fd.ReadyForRelease());
 }
 
-// Write：向 fd 写入小数据，返回写入字节数 >=0（覆盖正常写分支）
+// Write: small data to the fd, returns bytes written >=0 (covers the normal write branch)
 HWTEST_F(HdcFileDescriptorTest, Write_SmallData, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -77,7 +77,7 @@ HWTEST_F(HdcFileDescriptorTest, Write_SmallData, TestSize.Level0)
     EXPECT_GE(rc, 0);
 }
 
-// Write：size=0 → 走 0 长度分支
+// Write: size=0 -> the zero-length branch
 HWTEST_F(HdcFileDescriptorTest, Write_ZeroSize, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -86,7 +86,7 @@ HWTEST_F(HdcFileDescriptorTest, Write_ZeroSize, TestSize.Level0)
     EXPECT_EQ(rc, -1);
 }
 
-// WriteWithMem：写入小数据，不崩溃
+// WriteWithMem: writes small data, must not crash
 HWTEST_F(HdcFileDescriptorTest, WriteWithMem_SmallData, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -94,20 +94,20 @@ HWTEST_F(HdcFileDescriptorTest, WriteWithMem_SmallData, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(fd.WriteWithMem(data, sizeof(data)));
 }
 
-// 无效 fd（-1）构造：不崩溃
+// Ctor with an invalid fd (-1): must not crash
 HWTEST_F(HdcFileDescriptorTest, Constructor_InvalidFd_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcFileDescriptor fd(&loop, -1, this, DummyReadCb, DummyFinishCb, false));
 }
 
-// Write：data 为 nullptr → 返回 -1（覆盖 null data 校验分支）
+// Write: null data -> returns -1 (covers the null data check branch)
 HWTEST_F(HdcFileDescriptorTest, Write_NullData_ReturnsNegative, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
     EXPECT_EQ(fd.Write(nullptr, 16), -1);
 }
 
-// Write：size 为负 → 返回 -1（覆盖 size<=0 分支）
+// Write: negative size -> returns -1 (covers the size<=0 branch)
 HWTEST_F(HdcFileDescriptorTest, Write_NegativeSize_ReturnsNegative, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -115,7 +115,7 @@ HWTEST_F(HdcFileDescriptorTest, Write_NegativeSize_ReturnsNegative, TestSize.Lev
     EXPECT_EQ(fd.Write(&d, -1), -1);
 }
 
-// Write：size 较大但合法 → 正常写入（覆盖大 size 分支，不触发 clamp）
+// Write: a larger but valid size -> normal write (covers the large-size branch, clamp not triggered)
 HWTEST_F(HdcFileDescriptorTest, Write_LargeData_NoCrash, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -127,7 +127,7 @@ HWTEST_F(HdcFileDescriptorTest, Write_LargeData_NoCrash, TestSize.Level0)
     delete[] data;
 }
 
-// WriteWithMem：size = 0 → 返回 0（覆盖零长度分支）
+// WriteWithMem: size = 0 -> returns 0 (covers the zero-length branch)
 HWTEST_F(HdcFileDescriptorTest, WriteWithMem_ZeroSize_ReturnsZero, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -135,7 +135,7 @@ HWTEST_F(HdcFileDescriptorTest, WriteWithMem_ZeroSize_ReturnsZero, TestSize.Leve
     EXPECT_EQ(fd.WriteWithMem(buf, 0), 0);
 }
 
-// WriteWithMem：size 为负 → 返回 size（负值，覆盖负长度分支）
+// WriteWithMem: negative size -> returns size (the negative value, covers the negative-length branch)
 HWTEST_F(HdcFileDescriptorTest, WriteWithMem_NegativeSize_ReturnsSize, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -144,14 +144,15 @@ HWTEST_F(HdcFileDescriptorTest, WriteWithMem_NegativeSize_ReturnsSize, TestSize.
     delete[] buf;
 }
 
-// WriteWithMem：data 为 nullptr，size = 0 → 不崩溃
+// WriteWithMem: null data with size = 0 -> must not crash
 HWTEST_F(HdcFileDescriptorTest, WriteWithMem_NullDataZeroSize_NoCrash, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
     EXPECT_NO_FATAL_FAILURE(fd.WriteWithMem(nullptr, 0));
 }
 
-// Write：交互模式（isInteractive=true）写入小数据 → 不崩溃（ioWriteThread 后台处理）
+// Write: interactive mode (isInteractive=true) with small data -> must not crash
+// (ioWriteThread handles the write in the background)
 HWTEST_F(HdcFileDescriptorTest, Write_InteractiveMode_NoCrash, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[1], this, DummyReadCb, DummyFinishCb, true);
@@ -159,7 +160,7 @@ HWTEST_F(HdcFileDescriptorTest, Write_InteractiveMode_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(fd.Write(data, sizeof(data)));
 }
 
-// Write：交互模式 size=0 → 走零长度分支
+// Write: interactive mode with size=0 -> the zero-length branch
 HWTEST_F(HdcFileDescriptorTest, Write_InteractiveZeroSize_NoCrash, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[1], this, DummyReadCb, DummyFinishCb, true);
@@ -167,14 +168,14 @@ HWTEST_F(HdcFileDescriptorTest, Write_InteractiveZeroSize_NoCrash, TestSize.Leve
     EXPECT_NO_FATAL_FAILURE(fd.Write(data, 0));
 }
 
-// ReadyForRelease：非交互模式初始 refIO=0 → true
+// ReadyForRelease: non-interactive mode with initial refIO=0 -> true
 HWTEST_F(HdcFileDescriptorTest, ReadyForRelease_NonInteractive_True, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
     EXPECT_TRUE(fd.ReadyForRelease());
 }
 
-// StopWorkOnThread：tryCloseFdIo=false → 不调用 callback
+// StopWorkOnThread: tryCloseFdIo=false -> the callback is not invoked
 HWTEST_F(HdcFileDescriptorTest, StopWorkOnThread_TryCloseFalse_NoCrash, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -183,7 +184,7 @@ HWTEST_F(HdcFileDescriptorTest, StopWorkOnThread_TryCloseFalse_NoCrash, TestSize
     EXPECT_FALSE(called);
 }
 
-// StopWorkOnThread：tryCloseFdIo=true 但 refIO=0 → 不调用 callback
+// StopWorkOnThread: tryCloseFdIo=true but refIO=0 -> the callback is not invoked
 HWTEST_F(HdcFileDescriptorTest, StopWorkOnThread_TryCloseTrueZeroRef_NoCallback, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
@@ -192,21 +193,21 @@ HWTEST_F(HdcFileDescriptorTest, StopWorkOnThread_TryCloseTrueZeroRef_NoCallback,
     EXPECT_FALSE(called);
 }
 
-// StopWorkOnThread：无 callback → 不崩溃
+// StopWorkOnThread: no callback -> must not crash
 HWTEST_F(HdcFileDescriptorTest, StopWorkOnThread_NullCallback_NoCrash, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
     EXPECT_NO_FATAL_FAILURE(fd.StopWorkOnThread(true, nullptr));
 }
 
-// StartWorkOnThread：返回 true（后台线程读 pipe，测试后立即 StopWorkOnThread）
+// StartWorkOnThread: returns true (a background thread reads the pipe; StopWorkOnThread right after the test)
 HWTEST_F(HdcFileDescriptorTest, StartWorkOnThread_ReturnsTrue, TestSize.Level0)
 {
     HdcFileDescriptor fd(&loop, fds[0], this, DummyReadCb, DummyFinishCb, false);
     EXPECT_TRUE(fd.StartWorkOnThread());
-    // 关闭写端使读端收到 EOF，后台线程退出
+    // Close the write end so the read end sees EOF and the background thread exits
     fd.StopWorkOnThread(true, [this]() { close(fds[1]); fds[1] = -1; });
-    // 给后台线程一点退出时间
+    // Give the background thread a moment to exit
     usleep(200 * 1000);
 }
 }  // namespace Hdc

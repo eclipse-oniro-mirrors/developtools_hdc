@@ -10,12 +10,15 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# Unit tests for src/daemon_lite (L1 small system).
+# Unit tests for src/daemon_lite (L1 small system, Linux kernel only; ohos_lite
+# alone would also match mini/liteos_m, which has its own port).
+# The standard gen loads this file too: top-level imports must stay gn-gen
+# self-contained, and lite-only imports must stay inside the world guard.
 
 import("//build/ohos.gni")
 import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
 
-if (defined(ohos_lite)) {
+if (defined(ohos_lite) && ohos_kernel_type == "linux") {
 import("//build/lite/config/test.gni")
 
 hdc_lite_dir = "//developtools/hdc/src/daemon_lite"
@@ -215,7 +218,8 @@ group("hdc_lite_unittest") {
   deps = [ ":hdc_test_lite_base" ]
 }
 } else {
-  # standard-system world: label-only placeholder, see header comment
+  # non-lite-Linux worlds (standard system, mini): label-only placeholder,
+  # see header comment
   group("hdc_lite_unittest") {
     testonly = true
   }

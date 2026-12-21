@@ -14,10 +14,11 @@
  */
 #ifndef LITE_UT_PROP_HELPER_H
 #define LITE_UT_PROP_HELPER_H
-// adapter/small 的 PropertyGet/PropertySet 读写固定路径 /etc/hdc_lite/param.cfg
-// （路径不可注入）。用例通过本守卫获得“文件可写则控制内容、不可写则优雅跳过”
-// 的能力：构造时备份既有文件，析构时删除测试写入并恢复备份，保证对宿主/设备
-// 环境零残留。仅 POSIX 调用（无 std::filesystem，兼容老工具链）。
+// adapter/small's PropertyGet/PropertySet read and write the fixed path /etc/hdc_lite/param.cfg
+// (the path is not injectable). This guard gives cases "control the content when the file is
+// writable, skip gracefully when not": the ctor backs up any existing file, the dtor removes
+// test writes and restores the backup, leaving zero residue on host or device. POSIX-only calls
+// (no std::filesystem, friendly to old toolchains).
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -37,7 +38,7 @@ public:
         hadBackup_ = ::rename(PROP_FILE, PROP_FILE_BAK) == 0;
         writable_ = TryTouch();
         if (!writable_) {
-            // 目录不可写（如设备只读 /etc）：恢复原状并让用例走跳过分支
+            // Directory not writable (e.g. read-only /etc on a device): restore and let cases take the skip branch
             RestoreBackup();
         }
     }
@@ -46,7 +47,8 @@ public:
         ::unlink(PROP_FILE);
         RestoreBackup();
     }
-    // /etc/hdc_lite 可写（宿主 root 常见；受限环境为 false，写类用例应跳过）
+    // /etc/hdc_lite is writable (common for host root; false in restricted environments, where
+    // write cases should skip)
     bool Writable() const
     {
         return writable_;

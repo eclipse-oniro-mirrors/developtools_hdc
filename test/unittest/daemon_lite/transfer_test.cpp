@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -42,9 +42,9 @@ private:
         if (hTaskInfo == nullptr) {
             return nullptr;
         }
-        // loop/status 用 fixture 成员承载：不能指向本函数的栈局部变量——
-        // BuildPTask 返回后它们销毁，runLoop/runLoopStatus 悬空，后续用例
-        // 经 runLoop 触碰即 SIGSEGV（见 lite_ut_reports/R7 附录）
+        // loop/status live in fixture members: they must not point at this function's stack
+        // locals — those die once BuildPTask returns, runLoop/runLoopStatus dangle, and any
+        // later case touching runLoop SIGSEGVs (see lite_ut_reports/R7 appendix)
         HdcLoopInit(&loopTask);
         loopStatus = new (std::nothrow) LoopStatus(&loopTask, "not support");
         if (loopStatus == nullptr) {
@@ -85,8 +85,8 @@ private:
 
     HTaskInfo hTaskInfo;
     MockHdcTransfer *mockHdcdTransfer;
-    // loop/status 挂 fixture 成员：生命周期与用例一致（原实现指向 BuildPTask
-    // 的栈局部变量，返回后悬空 → 后续用例经 runLoop 触碰即 SIGSEGV）
+    // loop/status as fixture members: lifetime matches the cases (the original pointed at
+    // BuildPTask stack locals, dangling after return -> later cases SIGSEGV via runLoop)
     HdcLoop loopTask{};
     LoopStatus *loopStatus = nullptr;
 };
@@ -336,8 +336,8 @@ HWTEST_F(HdcTransferTest, TestProcressFileIO, TestSize.Level0)
 HWTEST_F(HdcTransferTest, TestIODelayed, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
-    // 4KB 固定大小：原 rand() 无上界（可达 ~2GB），在 128MB 设备上必然
-    // 分配失败（OOM/抛异常）——见 lite_ut_reports/R7 附录 TestIODelayed 节
+    // Fixed 4KB size: the original unbounded rand() could reach ~2GB, which always fails to
+    // allocate on a 128MB device (OOM/throw) — see lite_ut_reports/R7 appendix, TestIODelayed
     uint64_t bytes = 4096;
     HdcTransferBase::CtxFileIO *ioContext = new (std::nothrow) HdcTransferBase::CtxFileIO();
     ASSERT_NE(ioContext, nullptr);
@@ -387,7 +387,7 @@ HWTEST_F(HdcTransferTest, TestRecvIOPayload, TestSize.Level0)
     ASSERT_EQ(result, false);
 }
 
-// RecvIOPayload：空 payload → false
+// RecvIOPayload: empty payload -> false
 HWTEST_F(HdcTransferTest, TestRecvIOPayload_NullPayload, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -395,7 +395,7 @@ HWTEST_F(HdcTransferTest, TestRecvIOPayload_NullPayload, TestSize.Level0)
     EXPECT_FALSE(result);
 }
 
-// RecvIOPayload：size=0 → false
+// RecvIOPayload: size=0 -> false
 HWTEST_F(HdcTransferTest, TestRecvIOPayload_ZeroSize, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -404,7 +404,7 @@ HWTEST_F(HdcTransferTest, TestRecvIOPayload_ZeroSize, TestSize.Level0)
     EXPECT_FALSE(result);
 }
 
-// CheckFeatures：返回 bool 不崩溃
+// CheckFeatures: returns bool without crashing
 HWTEST_F(HdcTransferTest, TestCheckFeatures_NoCrash, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -412,7 +412,7 @@ HWTEST_F(HdcTransferTest, TestCheckFeatures_NoCrash, TestSize.Level0)
     EXPECT_TRUE(context.isStableBufSize);
 }
 
-// CommandDispatch：command==commandBegin，payloadSize==0（走 default feature 分支）
+// CommandDispatch: command==commandBegin, payloadSize==0 (default feature branch)
 HWTEST_F(HdcTransferTest, CommandDispatch_BeginPayloadZero, TestSize.Level0)
 {
     mockHdcdTransfer->commandBegin = CMD_FILE_BEGIN;
@@ -425,7 +425,7 @@ HWTEST_F(HdcTransferTest, CommandDispatch_BeginPayloadZero, TestSize.Level0)
     EXPECT_FALSE(mockHdcdTransfer->CommandDispatch(CMD_FILE_BEGIN, payload, 0));
 }
 
-// CommandDispatch：command==commandBegin，payloadSize==FEATURE_FLAG_MAX_SIZE
+// CommandDispatch: command==commandBegin, payloadSize==FEATURE_FLAG_MAX_SIZE
 HWTEST_F(HdcTransferTest, CommandDispatch_BeginPayloadMax, TestSize.Level0)
 {
     mockHdcdTransfer->commandBegin = CMD_FILE_BEGIN;
@@ -434,7 +434,7 @@ HWTEST_F(HdcTransferTest, CommandDispatch_BeginPayloadMax, TestSize.Level0)
     EXPECT_FALSE(mockHdcdTransfer->CommandDispatch(CMD_FILE_BEGIN, payload, FEATURE_FLAG_MAX_SIZE));
 }
 
-// CommandDispatch：command==commandData，payloadSize > HDC_BUF_MAX_BYTES
+// CommandDispatch: command==commandData, payloadSize > HDC_BUF_MAX_BYTES
 HWTEST_F(HdcTransferTest, CommandDispatch_DataSizeTooLarge, TestSize.Level0)
 {
     mockHdcdTransfer->commandBegin = CMD_FILE_BEGIN;
@@ -444,7 +444,7 @@ HWTEST_F(HdcTransferTest, CommandDispatch_DataSizeTooLarge, TestSize.Level0)
                                                     static_cast<int>(HDC_BUF_MAX_BYTES) + 1));
 }
 
-// CommandDispatch：command==commandData，payloadSize < 0
+// CommandDispatch: command==commandData, payloadSize < 0
 HWTEST_F(HdcTransferTest, CommandDispatch_DataSizeNegative, TestSize.Level0)
 {
     mockHdcdTransfer->commandBegin = CMD_FILE_BEGIN;
@@ -453,7 +453,7 @@ HWTEST_F(HdcTransferTest, CommandDispatch_DataSizeNegative, TestSize.Level0)
     EXPECT_FALSE(mockHdcdTransfer->CommandDispatch(CMD_FILE_DATA, payload, -1));
 }
 
-// CommandDispatch：command==commandData，RecvIOPayload 失败（payloadSize 小于 reserve）
+// CommandDispatch: command==commandData, RecvIOPayload fails (payloadSize below the reserve)
 HWTEST_F(HdcTransferTest, CommandDispatch_DataRecvFail, TestSize.Level0)
 {
     mockHdcdTransfer->commandBegin = CMD_FILE_BEGIN;
@@ -462,7 +462,7 @@ HWTEST_F(HdcTransferTest, CommandDispatch_DataRecvFail, TestSize.Level0)
     EXPECT_FALSE(mockHdcdTransfer->CommandDispatch(CMD_FILE_DATA, payload, 10));
 }
 
-// CommandDispatch：未知 command → 走 else 分支返回 true
+// CommandDispatch: unknown command -> else branch returns true
 HWTEST_F(HdcTransferTest, CommandDispatch_UnknownCmd, TestSize.Level0)
 {
     mockHdcdTransfer->commandBegin = CMD_FILE_BEGIN;
@@ -471,7 +471,7 @@ HWTEST_F(HdcTransferTest, CommandDispatch_UnknownCmd, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->CommandDispatch(9999, payload, 10));
 }
 
-// CommandDispatch：null payload + payloadSize=0 → CheckFeatures payloadSize==0
+// CommandDispatch: null payload + payloadSize=0 -> CheckFeatures payloadSize==0
 HWTEST_F(HdcTransferTest, CommandDispatch_BeginNullPayload, TestSize.Level0)
 {
     mockHdcdTransfer->commandBegin = CMD_FILE_BEGIN;
@@ -479,7 +479,7 @@ HWTEST_F(HdcTransferTest, CommandDispatch_BeginNullPayload, TestSize.Level0)
     EXPECT_FALSE(mockHdcdTransfer->CommandDispatch(CMD_FILE_BEGIN, nullptr, 0));
 }
 
-// ExtractRelativePath：绝对路径不拼接
+// ExtractRelativePath: absolute path is not concatenated
 HWTEST_F(HdcTransferTest, ExtractRelativePath_AbsPath, TestSize.Level0)
 {
     string cwd = "/data/local/tmp/";
@@ -488,7 +488,7 @@ HWTEST_F(HdcTransferTest, ExtractRelativePath_AbsPath, TestSize.Level0)
     EXPECT_EQ(path, "/abs/path");
 }
 
-// ExtractRelativePath：相对路径拼接 cwd
+// ExtractRelativePath: relative path is concatenated with cwd
 HWTEST_F(HdcTransferTest, ExtractRelativePath_RelPath, TestSize.Level0)
 {
     string cwd = "/data/local/tmp/";
@@ -497,7 +497,7 @@ HWTEST_F(HdcTransferTest, ExtractRelativePath_RelPath, TestSize.Level0)
     EXPECT_EQ(path, "/data/local/tmp/rel/path");
 }
 
-// ExtractRelativePath：空 cwd + 相对路径
+// ExtractRelativePath: empty cwd with a relative path
 HWTEST_F(HdcTransferTest, ExtractRelativePath_EmptyCwd, TestSize.Level0)
 {
     string cwd = "";
@@ -506,7 +506,7 @@ HWTEST_F(HdcTransferTest, ExtractRelativePath_EmptyCwd, TestSize.Level0)
     EXPECT_EQ(path, "rel/path");
 }
 
-// ExtractRelativePath：空 path
+// ExtractRelativePath: empty path
 HWTEST_F(HdcTransferTest, ExtractRelativePath_EmptyPath, TestSize.Level0)
 {
     string cwd = "/data/local/tmp/";
@@ -515,7 +515,7 @@ HWTEST_F(HdcTransferTest, ExtractRelativePath_EmptyPath, TestSize.Level0)
     EXPECT_EQ(path, "/data/local/tmp/");
 }
 
-// RemoveSandboxRootPath：bundleName 非法 → 直接返回
+// RemoveSandboxRootPath: invalid bundleName -> returns directly
 HWTEST_F(HdcTransferTest, RemoveSandboxRootPath_InvalidBundle, TestSize.Level0)
 {
     string srcStr = "/some/path/file.txt";
@@ -524,7 +524,7 @@ HWTEST_F(HdcTransferTest, RemoveSandboxRootPath_InvalidBundle, TestSize.Level0)
     EXPECT_EQ(srcStr, original);
 }
 
-// RemoveSandboxRootPath：serverOrDaemon=true → 直接返回
+// RemoveSandboxRootPath: serverOrDaemon=true -> returns directly
 HWTEST_F(HdcTransferTest, RemoveSandboxRootPath_ServerMode, TestSize.Level0)
 {
     bool oldServer = mockHdcdTransfer->taskInfo->serverOrDaemon;
@@ -536,7 +536,7 @@ HWTEST_F(HdcTransferTest, RemoveSandboxRootPath_ServerMode, TestSize.Level0)
     mockHdcdTransfer->taskInfo->serverOrDaemon = oldServer;
 }
 
-// AddFeatures：isStableBuf=true → hugeBuf=false
+// AddFeatures: isStableBuf=true -> hugeBuf=false
 HWTEST_F(HdcTransferTest, AddFeatures_StableBuf, TestSize.Level0)
 {
     mockHdcdTransfer->isStableBuf = true;
@@ -546,7 +546,7 @@ HWTEST_F(HdcTransferTest, AddFeatures_StableBuf, TestSize.Level0)
     EXPECT_EQ(f.bits.reserveBits1, 1);
 }
 
-// AddFeatures：isStableBuf=false → hugeBuf=true
+// AddFeatures: isStableBuf=false -> hugeBuf=true
 HWTEST_F(HdcTransferTest, AddFeatures_NotStableBuf, TestSize.Level0)
 {
     mockHdcdTransfer->isStableBuf = false;
@@ -556,7 +556,7 @@ HWTEST_F(HdcTransferTest, AddFeatures_NotStableBuf, TestSize.Level0)
     EXPECT_EQ(f.bits.reserveBits1, 1);
 }
 
-// CheckFeatures：payloadSize == 0 → 默认 feature
+// CheckFeatures: payloadSize == 0 -> default feature
 HWTEST_F(HdcTransferTest, CheckFeatures_PayloadZero, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -567,7 +567,7 @@ HWTEST_F(HdcTransferTest, CheckFeatures_PayloadZero, TestSize.Level0)
     EXPECT_EQ(context.isOtherSideSandboxSupported, false);
 }
 
-// CheckFeatures：payloadSize == FEATURE_FLAG_MAX_SIZE
+// CheckFeatures: payloadSize == FEATURE_FLAG_MAX_SIZE
 HWTEST_F(HdcTransferTest, CheckFeatures_PayloadMax, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -577,7 +577,7 @@ HWTEST_F(HdcTransferTest, CheckFeatures_PayloadMax, TestSize.Level0)
     EXPECT_TRUE(result);
 }
 
-// CheckFeatures：payloadSize 为其它值 → false
+// CheckFeatures: any other payloadSize -> false
 HWTEST_F(HdcTransferTest, CheckFeatures_PayloadOther, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -586,7 +586,7 @@ HWTEST_F(HdcTransferTest, CheckFeatures_PayloadOther, TestSize.Level0)
     EXPECT_FALSE(result);
 }
 
-// CheckSandboxOptionCompatibility：非 sandboxMode → true
+// CheckSandboxOptionCompatibility: not sandboxMode -> true
 HWTEST_F(HdcTransferTest, CheckSandbox_NotSandboxMode, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -595,7 +595,7 @@ HWTEST_F(HdcTransferTest, CheckSandbox_NotSandboxMode, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->CheckSandboxOptionCompatibility("-b", &context));
 }
 
-// CheckSandboxOptionCompatibility：sandboxMode 但 isOtherSideSandboxSupported=true → true
+// CheckSandboxOptionCompatibility: sandboxMode but isOtherSideSandboxSupported=true -> true
 HWTEST_F(HdcTransferTest, CheckSandbox_SandboxSupported, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -604,7 +604,7 @@ HWTEST_F(HdcTransferTest, CheckSandbox_SandboxSupported, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->CheckSandboxOptionCompatibility("-b", &context));
 }
 
-// CheckSandboxOptionCompatibility：sandboxMode 且不支持 且 option==cmdBundleName → false
+// CheckSandboxOptionCompatibility: sandboxMode unsupported and option==cmdBundleName -> false
 HWTEST_F(HdcTransferTest, CheckSandbox_NotSupported, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -614,7 +614,7 @@ HWTEST_F(HdcTransferTest, CheckSandbox_NotSupported, TestSize.Level0)
     EXPECT_FALSE(mockHdcdTransfer->CheckSandboxOptionCompatibility(mockHdcdTransfer->cmdBundleName, &context));
 }
 
-// CheckSandboxOptionCompatibility：option != cmdBundleName → true
+// CheckSandboxOptionCompatibility: option != cmdBundleName -> true
 HWTEST_F(HdcTransferTest, CheckSandbox_DiffOption, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -623,7 +623,7 @@ HWTEST_F(HdcTransferTest, CheckSandbox_DiffOption, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->CheckSandboxOptionCompatibility("-other", &context));
 }
 
-// ResetCtx：full=false → 只重置部分字段
+// ResetCtx: full=false -> resets only some fields
 HWTEST_F(HdcTransferTest, ResetCtx_Partial, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -632,11 +632,11 @@ HWTEST_F(HdcTransferTest, ResetCtx_Partial, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->ResetCtx(&context, false));
     EXPECT_EQ(context.openFd, -1);
     EXPECT_EQ(context.ioFinish, false);
-    // full=false 不清空所有字段
+    // full=false does not clear every field
     EXPECT_EQ(context.localPath, "/test/path");
 }
 
-// ResetCtx：full=true → 清空所有字段
+// ResetCtx: full=true -> clears every field
 HWTEST_F(HdcTransferTest, ResetCtx_FullClear, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -648,7 +648,7 @@ HWTEST_F(HdcTransferTest, ResetCtx_FullClear, TestSize.Level0)
     EXPECT_EQ(context.transferConfig.fileSize, 0ULL);
 }
 
-// SimpleFileIO：bytes<0 → -1
+// SimpleFileIO: bytes<0 -> -1
 HWTEST_F(HdcTransferTest, SimpleFileIO_NegativeBytes, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -656,7 +656,7 @@ HWTEST_F(HdcTransferTest, SimpleFileIO_NegativeBytes, TestSize.Level0)
     EXPECT_EQ(mockHdcdTransfer->SimpleFileIO(&context, 0, nullptr, -1), -1);
 }
 
-// SimpleFileIO：bytes 超过 bufMaxSize → -1
+// SimpleFileIO: bytes over bufMaxSize -> -1
 HWTEST_F(HdcTransferTest, SimpleFileIO_TooLarge, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -665,7 +665,7 @@ HWTEST_F(HdcTransferTest, SimpleFileIO_TooLarge, TestSize.Level0)
     EXPECT_EQ(mockHdcdTransfer->SimpleFileIO(&context, 0, nullptr, tooLarge), -1);
 }
 
-// SimpleFileIO：ioFinish=true → -1
+// SimpleFileIO: ioFinish=true -> -1
 HWTEST_F(HdcTransferTest, SimpleFileIO_IOFinish, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -675,7 +675,7 @@ HWTEST_F(HdcTransferTest, SimpleFileIO_IOFinish, TestSize.Level0)
     EXPECT_EQ(mockHdcdTransfer->SimpleFileIO(&context, 0, nullptr, bufLen), -1);
 }
 
-// SimpleFileIO：master=true, openFd=-1 → HdcFsRead 失败
+// SimpleFileIO: master=true, openFd=-1 -> HdcFsRead fails
 HWTEST_F(HdcTransferTest, SimpleFileIO_MasterReadFail, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -686,7 +686,7 @@ HWTEST_F(HdcTransferTest, SimpleFileIO_MasterReadFail, TestSize.Level0)
     EXPECT_EQ(mockHdcdTransfer->SimpleFileIO(&context, 0, nullptr, bufLen), -1);
 }
 
-// SimpleFileIO：master=false, memcpy 失败（sendBuf=nullptr, bytes>0）
+// SimpleFileIO: master=false, memcpy fails (sendBuf=nullptr, bytes>0)
 HWTEST_F(HdcTransferTest, SimpleFileIO_SlaveMemcpyFail, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -697,7 +697,7 @@ HWTEST_F(HdcTransferTest, SimpleFileIO_SlaveMemcpyFail, TestSize.Level0)
     EXPECT_EQ(mockHdcdTransfer->SimpleFileIO(&context, 0, nullptr, bufLen), -1);
 }
 
-// SimpleFileIO：非 stable buf 也走类似分支
+// SimpleFileIO: a non-stable buf takes a similar branch
 HWTEST_F(HdcTransferTest, SimpleFileIO_NotStableBuf, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -708,7 +708,7 @@ HWTEST_F(HdcTransferTest, SimpleFileIO_NotStableBuf, TestSize.Level0)
     EXPECT_EQ(mockHdcdTransfer->SimpleFileIO(&context, 0, nullptr, bufLen), -1);
 }
 
-// InitTransferPayload：不同 compressType
+// InitTransferPayload: different compressType values
 HWTEST_F(HdcTransferTest, InitTransferPayload_None, TestSize.Level0)
 {
     HdcTransferBase::TransferPayload payloadHead;
@@ -719,7 +719,7 @@ HWTEST_F(HdcTransferTest, InitTransferPayload_None, TestSize.Level0)
     EXPECT_EQ(payloadHead.index, 42ULL);
 }
 
-// InitTransferPayload：compressType=LZ4
+// InitTransferPayload: compressType=LZ4
 HWTEST_F(HdcTransferTest, InitTransferPayload_LZ4, TestSize.Level0)
 {
     HdcTransferBase::TransferPayload payloadHead;
@@ -743,7 +743,7 @@ HWTEST_F(HdcTransferTest, SendIOPayload_ZeroSize, TestSize.Level0)
     delete[] buf;
 }
 
-// ProcressFileIOWrite：indexIO >= fileSize → finished
+// ProcressFileIOWrite: indexIO >= fileSize -> finished
 HWTEST_F(HdcTransferTest, ProcressFileIOWrite_IndexExceeds, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -758,7 +758,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIOWrite_IndexExceeds, TestSize.Level0)
     EXPECT_EQ(context.closeNotify, true);
 }
 
-// ProcressFileIOWrite：req->result == 0 → finished
+// ProcressFileIOWrite: req->result == 0 -> finished
 HWTEST_F(HdcTransferTest, ProcressFileIOWrite_ResultZero, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -773,7 +773,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIOWrite_ResultZero, TestSize.Level0)
     EXPECT_EQ(context.closeNotify, true);
 }
 
-// ProcressFileIOWrite：正常进行中 → false
+// ProcressFileIOWrite: normally in progress -> false
 HWTEST_F(HdcTransferTest, ProcressFileIOWrite_InProgress, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -787,7 +787,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIOWrite_InProgress, TestSize.Level0)
     EXPECT_FALSE(result);
 }
 
-// ProcressFileIOIsSuccess：req->result < 0 → false
+// ProcressFileIOIsSuccess: req->result < 0 -> false
 HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_ResultNeg, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -797,7 +797,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_ResultNeg, TestSize.Level0)
     EXPECT_NE(context.lastErrno, 0u);
 }
 
-// ProcressFileIOIsSuccess：master=true → true（即使 bytes 不匹配）
+// ProcressFileIOIsSuccess: master=true -> true (even when bytes mismatch)
 HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_Master, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -807,7 +807,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_Master, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->ProcressFileIOIsSuccess(&req, &context, 100));
 }
 
-// ProcressFileIOIsSuccess：非 master，bytes == req->result → true
+// ProcressFileIOIsSuccess: non-master, bytes == req->result -> true
 HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_BytesMatch, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -817,7 +817,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_BytesMatch, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->ProcressFileIOIsSuccess(&req, &context, 100));
 }
 
-// ProcressFileIOIsSuccess：非 master，bytes != req->result → 查 statfs
+// ProcressFileIOIsSuccess: non-master, bytes != req->result -> checks statfs
 HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_BytesMismatch, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -825,12 +825,12 @@ HWTEST_F(HdcTransferTest, ProcressFileIOIsSuccess_BytesMismatch, TestSize.Level0
     context.localPath = "/tmp";
     HdcFsRequest req;
     req.result = 50;
-    // statfs 调用会执行，结果取决于 /tmp 的可用空间
+    // The statfs call does execute; the result depends on the free space of /tmp
     bool result = mockHdcdTransfer->ProcressFileIOIsSuccess(&req, &context, 100);
     EXPECT_FALSE(result);
 }
 
-// ProcressFileIO：ioFinish=true → 直接返回 true
+// ProcressFileIO: ioFinish=true -> returns true directly
 HWTEST_F(HdcTransferTest, ProcressFileIO_AlreadyFinish, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -842,7 +842,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIO_AlreadyFinish, TestSize.Level0)
                                                    (HdcTransferBase *)context.thisClass, 0));
 }
 
-// ProcressFileIO：!IsSuccess，非 master → CommandDispatch(CMD_FILE_FINISH)
+// ProcressFileIO: !IsSuccess, non-master -> CommandDispatch(CMD_FILE_FINISH)
 HWTEST_F(HdcTransferTest, ProcressFileIO_NotSuccessNotMaster, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -858,7 +858,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIO_NotSuccessNotMaster, TestSize.Level0)
     EXPECT_EQ(context.closeNotify, true);
 }
 
-// ProcressFileIO：UV_FS_READ 类型，IsSuccess=true
+// ProcressFileIO: UV_FS_READ type, IsSuccess=true
 HWTEST_F(HdcTransferTest, ProcressFileIO_ReadType, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -868,7 +868,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIO_ReadType, TestSize.Level0)
     HdcFsRequest req;
     req.result = 0;
     req.fsType = HDC_IO_FS_READ;
-    // ProcressFileIORead 会访问 req->data，需设置 CtxFileIO
+    // ProcressFileIORead accesses req->data, so CtxFileIO must be set
     HdcTransferBase::CtxFileIO *ioCtx = new HdcTransferBase::CtxFileIO();
     uint8_t *buf = new uint8_t[HdcTransferBase::payloadPrefixReserve + 10]();
     ioCtx->bufIO = buf + HdcTransferBase::payloadPrefixReserve;
@@ -881,7 +881,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIO_ReadType, TestSize.Level0)
     delete ioCtx;
 }
 
-// ProcressFileIO：UV_FS_WRITE 类型
+// ProcressFileIO: UV_FS_WRITE type
 HWTEST_F(HdcTransferTest, ProcressFileIO_WriteType, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -898,7 +898,7 @@ HWTEST_F(HdcTransferTest, ProcressFileIO_WriteType, TestSize.Level0)
     EXPECT_FALSE(result);
 }
 
-// ProcressFileIO：其它 fs_type → return true
+// ProcressFileIO: any other fs_type -> return true
 HWTEST_F(HdcTransferTest, ProcressFileIO_OtherType, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -913,37 +913,37 @@ HWTEST_F(HdcTransferTest, ProcressFileIO_OtherType, TestSize.Level0)
     EXPECT_TRUE(result);
 }
 
-// MatchPackageExtendName：找不到 → false
+// MatchPackageExtendName: not found -> false
 HWTEST_F(HdcTransferTest, MatchPackage_NotFound, TestSize.Level0)
 {
     EXPECT_FALSE(mockHdcdTransfer->MatchPackageExtendName("file.txt", ".hap"));
 }
 
-// MatchPackageExtendName：找到但不在末尾 → false
+// MatchPackageExtendName: found but not at the end -> false
 HWTEST_F(HdcTransferTest, MatchPackage_NotAtEnd, TestSize.Level0)
 {
     EXPECT_FALSE(mockHdcdTransfer->MatchPackageExtendName("file.hap.txt", ".hap"));
 }
 
-// MatchPackageExtendName：找到且在末尾 → true
+// MatchPackageExtendName: found at the end -> true
 HWTEST_F(HdcTransferTest, MatchPackage_AtEnd, TestSize.Level0)
 {
     EXPECT_TRUE(mockHdcdTransfer->MatchPackageExtendName("file.hap", ".hap"));
 }
 
-// IsValidBundlePath：非法 bundleName → false
+// IsValidBundlePath: invalid bundleName -> false
 HWTEST_F(HdcTransferTest, IsValidBundlePath_Invalid, TestSize.Level0)
 {
     EXPECT_FALSE(mockHdcdTransfer->IsValidBundlePath("invalid!"));
 }
 
-// IsValidBundlePath：合法但路径不存在 → false
+// IsValidBundlePath: valid but the path does not exist -> false
 HWTEST_F(HdcTransferTest, IsValidBundlePath_NotExist, TestSize.Level0)
 {
     EXPECT_FALSE(mockHdcdTransfer->IsValidBundlePath("com.nonexist.app"));
 }
 
-// SmartSlavePath：非 server 模式，路径不存在
+// SmartSlavePath: non-server mode, path does not exist
 HWTEST_F(HdcTransferTest, SmartSlavePath_NotServer, TestSize.Level0)
 {
     bool oldServer = mockHdcdTransfer->taskInfo->serverOrDaemon;
@@ -955,7 +955,7 @@ HWTEST_F(HdcTransferTest, SmartSlavePath_NotServer, TestSize.Level0)
     mockHdcdTransfer->taskInfo->serverOrDaemon = oldServer;
 }
 
-// SmartSlavePath：server 模式
+// SmartSlavePath: server mode
 HWTEST_F(HdcTransferTest, SmartSlavePath_ServerMode, TestSize.Level0)
 {
     bool oldServer = mockHdcdTransfer->taskInfo->serverOrDaemon;
@@ -963,12 +963,12 @@ HWTEST_F(HdcTransferTest, SmartSlavePath_ServerMode, TestSize.Level0)
     string cwd = "/data/local/tmp/";
     string localPath = "rel/file.txt";
     mockHdcdTransfer->SmartSlavePath(cwd, localPath, "file.txt");
-    // 路径会被拼接
+    // The path gets concatenated
     EXPECT_NE(localPath.find("rel"), string::npos);
     mockHdcdTransfer->taskInfo->serverOrDaemon = oldServer;
 }
 
-// CheckLocalPath：optName 无 '/' → true（非目录模式）
+// CheckLocalPath: optName without '/' -> true (non-directory mode)
 HWTEST_F(HdcTransferTest, CheckLocalPath_NoDir, TestSize.Level0)
 {
     string localPath = "/data/local/tmp/file.txt";
@@ -977,7 +977,7 @@ HWTEST_F(HdcTransferTest, CheckLocalPath_NoDir, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->CheckLocalPath(localPath, optName, errStr));
 }
 
-// CheckFilename：optName 无 '/' 或 '\\' → true
+// CheckFilename: optName without '/' or '\\' -> true
 HWTEST_F(HdcTransferTest, CheckFilename_NoDir, TestSize.Level0)
 {
     string localPath = "/data/local/tmp/";
@@ -986,7 +986,7 @@ HWTEST_F(HdcTransferTest, CheckFilename_NoDir, TestSize.Level0)
     EXPECT_TRUE(mockHdcdTransfer->CheckFilename(localPath, optName, errStr));
 }
 
-// SetFileTime：holdTimestamp=false → 直接返回
+// SetFileTime: holdTimestamp=false -> returns directly
 HWTEST_F(HdcTransferTest, SetFileTime_NoHold, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -994,7 +994,7 @@ HWTEST_F(HdcTransferTest, SetFileTime_NoHold, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(mockHdcdTransfer->SetFileTime(&context));
 }
 
-// SetFileTime：holdTimestamp=true 但 mtime=0 → 直接返回
+// SetFileTime: holdTimestamp=true but mtime=0 -> returns directly
 HWTEST_F(HdcTransferTest, SetFileTime_ZeroMtime, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -1003,7 +1003,7 @@ HWTEST_F(HdcTransferTest, SetFileTime_ZeroMtime, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(mockHdcdTransfer->SetFileTime(&context));
 }
 
-// RecvIOPayload：dataSize < payloadPrefixReserve → false
+// RecvIOPayload: dataSize < payloadPrefixReserve -> false
 HWTEST_F(HdcTransferTest, RecvIOPayload_SmallSize, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
@@ -1011,12 +1011,12 @@ HWTEST_F(HdcTransferTest, RecvIOPayload_SmallSize, TestSize.Level0)
     EXPECT_FALSE(mockHdcdTransfer->RecvIOPayload(&context, data, 10));
 }
 
-// RecvIOPayload：dataSize 正好等于 payloadPrefixReserve（边界）
+// RecvIOPayload: dataSize exactly equals payloadPrefixReserve (boundary)
 HWTEST_F(HdcTransferTest, RecvIOPayload_EqualPrefix, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
     uint8_t data[HdcTransferBase::payloadPrefixReserve] = {0};
-    // compressSize=0, uncompressSize=0 → SimpleFileIO with bytes=0
+    // compressSize=0, uncompressSize=0 -> SimpleFileIO with bytes=0
     // lite divergence: the zero-bytes boundary swallows the sync-HdcFsWrite
     // failure (openFd=-1) and reports "processed" — L2 returned false from the
     // same chain. No data flows either way; pinned as the current behavior.

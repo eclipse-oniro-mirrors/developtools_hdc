@@ -35,7 +35,7 @@ void HdcTCPBaseTest::TearDownTestCase() {}
 void HdcTCPBaseTest::SetUp() {}
 void HdcTCPBaseTest::TearDown() {}
 
-// 构造：server/daemon 两种模式均不崩溃
+// Ctor: neither server nor daemon mode crashes
 HWTEST_F(HdcTCPBaseTest, Constructor_ServerAndDaemon, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcTCPBase t(true, nullptr));
@@ -43,7 +43,7 @@ HWTEST_F(HdcTCPBaseTest, Constructor_ServerAndDaemon, TestSize.Level0)
 }
 
 #ifdef HDC_SUPPORT_ENCRYPT_TCP
-// WriteUvSslFd：未初始化 tcp → 返回 false（覆盖 SSL 写失败分支）
+// WriteUvSslFd: uninitialised tcp -> returns false (covers the SSL write-failure branch)
 HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_UninitTcp_ReturnsError, TestSize.Level0)
 {
     HdcTCPBase t(true, nullptr);
@@ -55,7 +55,7 @@ HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_UninitTcp_ReturnsError, TestSize.Level0)
 }
 #endif
 
-// ===== TestableTCP：暴露 protected 静态方法 =====
+// ===== TestableTCP: exposes protected static methods =====
 class TestableTCP : public HdcTCPBase {
 public:
     using HdcTCPBase::HdcTCPBase;
@@ -77,7 +77,7 @@ public:
     void *PubClsMainBase() const { return clsMainBase; }
 };
 
-// WriteUvSslFd：tcp 为 nullptr → 返回 false（覆盖 null tcp 校验）
+// WriteUvSslFd: null tcp -> returns false (covers the null tcp check)
 HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NullTcp_ReturnsFalse, TestSize.Level0)
 {
     HdcTCPBase t(true, nullptr);
@@ -86,7 +86,7 @@ HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NullTcp_ReturnsFalse, TestSize.Level0)
     EXPECT_FALSE(t.WriteUvSslFd(nullptr, buf, sizeof(buf), cnt));
 }
 
-// WriteUvSslFd：buf 为 nullptr → 返回 false（覆盖 null buf 校验）
+// WriteUvSslFd: null buf -> returns false (covers the null buf check)
 HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NullBuf_ReturnsFalse, TestSize.Level0)
 {
     HdcTCPBase t(true, nullptr);
@@ -95,7 +95,7 @@ HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NullBuf_ReturnsFalse, TestSize.Level0)
     EXPECT_FALSE(t.WriteUvSslFd(&tcp, nullptr, 8, cnt));
 }
 
-// WriteUvSslFd：size < 0 → 返回 false（覆盖负 size 校验）
+// WriteUvSslFd: size < 0 -> returns false (covers the negative size check)
 HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NegativeSize_ReturnsFalse, TestSize.Level0)
 {
     HdcTCPBase t(true, nullptr);
@@ -105,7 +105,7 @@ HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NegativeSize_ReturnsFalse, TestSize.Level0
     EXPECT_FALSE(t.WriteUvSslFd(&tcp, buf, -1, cnt));
 }
 
-// WriteUvSslFd：cnt < 0 → 返回 false（覆盖负 cnt 校验）
+// WriteUvSslFd: cnt < 0 -> returns false (covers the negative cnt check)
 HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NegativeCnt_ReturnsFalse, TestSize.Level0)
 {
     HdcTCPBase t(true, nullptr);
@@ -115,14 +115,14 @@ HWTEST_F(HdcTCPBaseTest, WriteUvSslFd_NegativeCnt_ReturnsFalse, TestSize.Level0)
     EXPECT_FALSE(t.WriteUvSslFd(&tcp, buf, sizeof(buf), cnt));
 }
 
-// RecvUDP：handle 为 nullptr → 走 null handle 早返回分支
+// RecvUDP: null handle -> the null-handle early-return branch
 HWTEST_F(HdcTCPBaseTest, RecvUDP_NullHandle_NoCrash, TestSize.Level0)
 {
     EXPECT_NO_FATAL_FAILURE(
         TestableTCP::PubRecvUDP(nullptr, 0, nullptr, nullptr, 0));
 }
 
-// RecvUDP：handle->data 为 nullptr → 走 null data 早返回分支
+// RecvUDP: null handle->data -> the null-data early-return branch
 HWTEST_F(HdcTCPBaseTest, RecvUDP_NullHandleData_NoCrash, TestSize.Level0)
 {
     HdcUdp udp{};
@@ -131,7 +131,7 @@ HWTEST_F(HdcTCPBaseTest, RecvUDP_NullHandleData_NoCrash, TestSize.Level0)
         TestableTCP::PubRecvUDP(&udp, 0, nullptr, nullptr, 0));
 }
 
-// AllocStreamUDP：返回有效 buf（static thread_local 缓冲）
+// AllocStreamUDP: returns a valid buf (static thread_local buffer)
 HWTEST_F(HdcTCPBaseTest, AllocStreamUDP_ReturnsValidBuf, TestSize.Level0)
 {
     HdcHandle handle{};
@@ -141,14 +141,14 @@ HWTEST_F(HdcTCPBaseTest, AllocStreamUDP_ReturnsValidBuf, TestSize.Level0)
     EXPECT_GT(buf.len, 0u);
 }
 
-// SendUDPFinish：传入动态分配的 req → delete 不崩溃
+// SendUDPFinish: a dynamically allocated req -> delete must not crash
 HWTEST_F(HdcTCPBaseTest, SendUDPFinish_DeletesReq_NoCrash, TestSize.Level0)
 {
     auto req = new HdcUdpSendRequest;
     EXPECT_NO_FATAL_FAILURE(TestableTCP::PubSendUDPFinish(req, 0));
 }
 
-// InitialChildClass：设置 serverOrDaemon 和 clsMainBase
+// InitialChildClass: sets serverOrDaemon and clsMainBase
 HWTEST_F(HdcTCPBaseTest, InitialChildClass_SetsFields, TestSize.Level0)
 {
     TestableTCP t(true, nullptr);
@@ -158,7 +158,7 @@ HWTEST_F(HdcTCPBaseTest, InitialChildClass_SetsFields, TestSize.Level0)
     EXPECT_EQ(t.PubClsMainBase(), &sentinel);
 }
 
-// WriteUvTcpFd：nullptr tcp → 走 WriteUvSslFd false → delete buf 返回错误，不崩溃
+// WriteUvTcpFd: null tcp -> WriteUvSslFd false -> deletes buf and returns an error, must not crash
 HWTEST_F(HdcTCPBaseTest, WriteUvTcpFd_NullTcp_NoCrash, TestSize.Level0)
 {
     HdcTCPBase t(true, nullptr);

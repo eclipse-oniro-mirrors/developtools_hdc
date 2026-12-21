@@ -15,12 +15,14 @@ import("//build/ohos.gni")
 import("//developtools/hdc/src/daemon_lite/hdc_lite.gni")
 
 # daemon_lite is a small-system (L1) module: everything real below is wired for
-# the lite toolchain only. The standard-system build graph also loads this file
-# (bundle.json lists the labels for every os_level and its conditions block is
-# not consumed by the 6.1 build loader), so the else-branch keeps the three
-# labels resolvable there as empty groups — same dual-world idiom as
-# third_party/mbedtls and third_party/libuv.
-if (defined(ohos_lite)) {
+# the lite toolchain on Linux kernels only. ohos_lite is also defined on mini
+# (liteos_m); the kernel check keeps this Linux daemon out of mini products
+# (the mini hdc_lite port lands separately). The standard-system build graph
+# also loads this file (bundle.json lists the labels for every os_level and
+# its conditions block is not consumed by the 6.1 build loader), so the
+# else-branch keeps the three labels resolvable there as empty groups — same
+# dual-world idiom as third_party/mbedtls and third_party/libuv.
+if (defined(ohos_lite) && ohos_kernel_type == "linux") {
 import("//build/lite/config/component/lite_component.gni")
 
 HDC_LITE_DIR = "//developtools/hdc/src/daemon_lite"

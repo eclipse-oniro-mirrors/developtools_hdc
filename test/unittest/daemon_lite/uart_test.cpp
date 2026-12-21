@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -614,8 +614,8 @@ HWTEST_F(HdcUARTBaseTest, ExternInterface, TestSize.Level1)
     EXPECT_NE(defaultInterface.SendToStream(nullptr, nullptr, 0), 0);
     EXPECT_NE(defaultInterface.UvTcpInit(HdcDefaultLoop(), &server, -1), 0);
     EXPECT_NE(defaultInterface.UvRead(nullptr, nullptr, nullptr), 0);
-    // StartWorkThread 现在传播 HdcQueueWork 失败（patch 修复：loop 为空 → -EINVAL，
-    // 不再虚报 0）
+    // StartWorkThread now propagates HdcQueueWork failure (patch fix: an empty loop
+    // returns -EINVAL instead of a false 0)
     EXPECT_NE(defaultInterface.StartWorkThread(nullptr, nullptr, nullptr, nullptr), 0);
     // TimerUvTask with a null callback fails inside HdcTimerStart and maps to false (0).
     EXPECT_EQ(defaultInterface.TimerUvTask(HdcDefaultLoop(), nullptr, nullptr), 0);
@@ -936,9 +936,9 @@ HWTEST_F(HdcUARTBaseTest, HeadIsResponsePackage, TestSize.Level1)
  */
 HWTEST_F(HdcUARTBaseTest, HeadValidateHead, TestSize.Level1)
 {
-    // UpdateCheckSum 按“线格式布局”累加 head 之后的 dataSize 字节 payload，
-    // 孤立栈对象会越界读（L2 原版用例即如此，L2 无 ASAN 从未暴露）——按
-    // HeadValidateData 的正确布局构造，断言语义不变
+    // UpdateCheckSum accumulates the dataSize payload bytes following the head in wire
+    // format; an isolated stack object reads out of bounds (the legacy L2 case was never
+    // exposed without ASAN). Build with the HeadValidateData layout, assertions unchanged
     constexpr uint32_t payloadSize = 100;
     uint8_t buf[sizeof(UartHead) + payloadSize] = { 0 };
     UartHead *head = reinterpret_cast<UartHead *>(buf);
@@ -1016,7 +1016,7 @@ HWTEST_F(HdcUARTBaseTest, HeadToDebugString, TestSize.Level1)
     EXPECT_THAT(debugData, HasSubstr("headCheckSum"));
 }
 
-// ResponseUartTrans：packageIndex=0 边界
+// ResponseUartTrans: packageIndex=0 boundary
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_ZeroIndex, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
@@ -1029,7 +1029,7 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_ZeroIndex, TestSize.Level1)
 
 // ====== Incremental UT cases (2026) ======
 
-// SendUARTRaw：null session + GetSession 返回 null → false
+// SendUARTRaw: null session and GetSession returns null -> false
 HWTEST_F(HdcUARTBaseTest, SendUARTRaw_NullSessionGetSessionNull, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, GetSession).WillRepeatedly(Return(nullptr));
@@ -1041,7 +1041,7 @@ HWTEST_F(HdcUARTBaseTest, SendUARTRaw_NullSessionGetSessionNull, TestSize.Level1
     EXPECT_FALSE(mockUARTBase.SendUARTRaw(nullptr, buf, sizeof(UartHead)));
 }
 
-// SendUARTData：length=0 → 0 (空包发送一次)
+// SendUARTData: length=0 -> 0 (the empty package is sent once)
 HWTEST_F(HdcUARTBaseTest, SendUARTData_ZeroLength, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, RequestSendPackage(_, _, true)).Times(1);
@@ -1049,7 +1049,7 @@ HWTEST_F(HdcUARTBaseTest, SendUARTData_ZeroLength, TestSize.Level1)
     EXPECT_EQ(mockUARTBase.SendUARTData(server.get(), &dummy, 0), 0);
 }
 
-// SendUARTData：恰好一个 max payload → 返回 length
+// SendUARTData: exactly one max payload -> returns length
 HWTEST_F(HdcUARTBaseTest, SendUARTData_ExactMaxPayload, TestSize.Level1)
 {
     const size_t maxPayload = MAX_UART_SIZE_IOBUF - sizeof(UartHead);
@@ -1059,7 +1059,7 @@ HWTEST_F(HdcUARTBaseTest, SendUARTData_ExactMaxPayload, TestSize.Level1)
               static_cast<int>(maxPayload));
 }
 
-// SendUartSoftReset：sessionId=0 不崩溃
+// SendUartSoftReset: sessionId=0 must not crash
 HWTEST_F(HdcUARTBaseTest, SendUartSoftReset_ZeroSessionId, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, SendUartSoftReset)
@@ -1070,14 +1070,14 @@ HWTEST_F(HdcUARTBaseTest, SendUartSoftReset_ZeroSessionId, TestSize.Level1)
     mockUARTBase.SendUartSoftReset(nullptr, 0);
 }
 
-// UartSendToHdcStream：size=0 → false
+// UartSendToHdcStream: size=0 -> false
 HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_SizeZero, TestSize.Level1)
 {
     uint8_t dummy = 0;
     EXPECT_FALSE(mockUARTBase.UartSendToHdcStream(server.get(), &dummy, 0));
 }
 
-// UartSendToHdcStream：size 恰好 sizeof(UartHead) 且 dataSize=0 → true (调用 UartToHdcProtocol)
+// UartSendToHdcStream: size is exactly sizeof(UartHead) with dataSize=0 -> true (calls UartToHdcProtocol)
 HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_ExactHeadSize, TestSize.Level1)
 {
     std::vector<uint8_t> data(sizeof(UartHead), 0);
@@ -1090,7 +1090,7 @@ HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_ExactHeadSize, TestSize.Level1)
     EXPECT_TRUE(mockUARTBase.UartSendToHdcStream(server.get(), data.data(), data.size()));
 }
 
-// UartSendToHdcStream：head->dataSize > size - sizeof(UartHead) → false
+// UartSendToHdcStream: head->dataSize > size - sizeof(UartHead) -> false
 HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_PayloadSizeMismatch, TestSize.Level1)
 {
     std::vector<uint8_t> data(sizeof(UartHead) + 4, 0);
@@ -1098,11 +1098,11 @@ HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_PayloadSizeMismatch, TestSize.Leve
     head->flag[0] = PACKET_FLAG[0];
     head->flag[1] = PACKET_FLAG[1];
     head->sessionId = server->sessionId;
-    head->dataSize = 100; // 大于实际 payload 4
+    head->dataSize = 100; // exceeds the actual 4-byte payload
     EXPECT_FALSE(mockUARTBase.UartSendToHdcStream(server.get(), data.data(), data.size()));
 }
 
-// UartSendToHdcStream：daemon 侧同 session → 走 UartToHdcProtocol 成功
+// UartSendToHdcStream: daemon side with the same session -> succeeds via UartToHdcProtocol
 HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_DaemonSameSession, TestSize.Level1)
 {
     std::vector<uint8_t> data(sizeof(UartHead) + 4, 0);
@@ -1117,21 +1117,21 @@ HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_DaemonSameSession, TestSize.Level1
     EXPECT_FALSE(daemon->hUART->resetIO);
 }
 
-// UartSendToHdcStream：daemon 侧 diff session → 不触发 soft reset，返回 true
+// UartSendToHdcStream: daemon side with a diff session -> no soft reset, returns true
 HWTEST_F(HdcUARTBaseTest, UartSendToHdcStream_DaemonDiffSession, TestSize.Level1)
 {
     std::vector<uint8_t> data(sizeof(UartHead), 0);
     UartHead *head = reinterpret_cast<UartHead *>(data.data());
     head->flag[0] = PACKET_FLAG[0];
     head->flag[1] = PACKET_FLAG[1];
-    head->sessionId = daemon->sessionId + 1; // 不同 session
+    head->sessionId = daemon->sessionId + 1; // different session
     head->dataSize = 0;
     EXPECT_CALL(mockUARTBase, SendUartSoftReset).Times(0);
     EXPECT_TRUE(mockUARTBase.UartSendToHdcStream(daemon.get(), data.data(), data.size()));
     EXPECT_FALSE(daemon->hUART->resetIO);
 }
 
-// ReadDataFromUARTStream：nread < 0 → 直接返回
+// ReadDataFromUARTStream: nread < 0 -> returns immediately
 HWTEST_F(HdcUARTBaseTest, ReadDataFromUARTStream_NegativeNread, TestSize.Level1)
 {
     HdcStream uvStream{};
@@ -1149,7 +1149,7 @@ HWTEST_F(HdcUARTBaseTest, ReadDataFromUARTStream_NegativeNread, TestSize.Level1)
     HdcUARTBase::ReadDataFromUARTStream(&uvStream, -1, nullptr);
 }
 
-// ReadDataFromUARTStream：nread == 0 → 直接返回
+// ReadDataFromUARTStream: nread == 0 -> returns immediately
 HWTEST_F(HdcUARTBaseTest, ReadDataFromUARTStream_ZeroNread, TestSize.Level1)
 {
     HdcStream uvStream{};
@@ -1166,7 +1166,7 @@ HWTEST_F(HdcUARTBaseTest, ReadDataFromUARTStream_ZeroNread, TestSize.Level1)
     HdcUARTBase::ReadDataFromUARTStream(&uvStream, 0, nullptr);
 }
 
-// ReadDataFromUARTStream：nread > streamSize → 直接返回
+// ReadDataFromUARTStream: nread > streamSize -> returns immediately
 HWTEST_F(HdcUARTBaseTest, ReadDataFromUARTStream_NreadOverflow, TestSize.Level1)
 {
     HdcStream uvStream{};
@@ -1183,7 +1183,7 @@ HWTEST_F(HdcUARTBaseTest, ReadDataFromUARTStream_NreadOverflow, TestSize.Level1)
     HdcUARTBase::ReadDataFromUARTStream(&uvStream, 100, nullptr);
 }
 
-// UartToHdcProtocol：dataSize=0 → 返回 0
+// UartToHdcProtocol: dataSize=0 -> returns 0
 HWTEST_F(HdcUARTBaseTest, UartToHdcProtocol_ZeroDataSize, TestSize.Level1)
 {
     HdcStream stream{};
@@ -1202,7 +1202,7 @@ HWTEST_F(HdcUARTBaseTest, UartToHdcProtocol_ZeroDataSize, TestSize.Level1)
     close(fds[1]);
 }
 
-// ValidateUartPacket：flag 错误 → ERR_BUF_CHECK
+// ValidateUartPacket: wrong flag -> ERR_BUF_CHECK
 HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_BadFlag, TestSize.Level1)
 {
     std::vector<uint8_t> buf(sizeof(UartHead), 0);
@@ -1215,20 +1215,20 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_BadFlag, TestSize.Level1)
     EXPECT_EQ(mockUARTBase.ValidateUartPacket(buf, sid, idx, len), ERR_BUF_CHECK);
 }
 
-// ValidateUartPacket：head checksum 错误 → ERR_BUF_CHECK
+// ValidateUartPacket: wrong head checksum -> ERR_BUF_CHECK
 HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_BadHeadChecksum, TestSize.Level1)
 {
     std::vector<uint8_t> buf(sizeof(UartHead), 0);
     UartHead *head = reinterpret_cast<UartHead *>(buf.data());
     head->flag[0] = PACKET_FLAG[0];
     head->flag[1] = PACKET_FLAG[1];
-    head->headCheckSum = 0; // 故意错误
+    head->headCheckSum = 0; // deliberately wrong
     uint32_t sid = 0, idx = 0;
     size_t len = 0;
     EXPECT_EQ(mockUARTBase.ValidateUartPacket(buf, sid, idx, len), ERR_BUF_CHECK);
 }
 
-// ValidateUartPacket：data checksum 错误 → ERR_BUF_CHECK
+// ValidateUartPacket: wrong data checksum -> ERR_BUF_CHECK
 HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_BadDataChecksum, TestSize.Level1)
 {
     const uint32_t dataSize = 8;
@@ -1239,7 +1239,7 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_BadDataChecksum, TestSize.Level1)
     head->sessionId = 1234;
     head->dataSize = dataSize;
     head->UpdateCheckSum();
-    // 篡改数据使 data checksum 不匹配
+    // corrupt the data so the data checksum no longer matches
     buf[sizeof(UartHead)] = 0xFF;
     uint32_t sid = 0, idx = 0;
     size_t len = 0;
@@ -1247,7 +1247,7 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_BadDataChecksum, TestSize.Level1)
     EXPECT_EQ(mockUARTBase.ValidateUartPacket(buf, sid, idx, len), ERR_BUF_CHECK);
 }
 
-// ValidateUartPacket：PKG_OPTION_FREE → 调用 Restartession
+// ValidateUartPacket: PKG_OPTION_FREE -> calls Restartession
 HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_PkgOptionFree, TestSize.Level1)
 {
     const uint32_t dataSize = 4;
@@ -1267,7 +1267,7 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_PkgOptionFree, TestSize.Level1)
     EXPECT_EQ(mockUARTBase.ValidateUartPacket(buf, sid, idx, len), RET_SUCCESS);
 }
 
-// ValidateUartPacket：Response 包 NAK → 调用 ProcessResponsePackage
+// ValidateUartPacket: NAK response package -> calls ProcessResponsePackage
 HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_ResponsePackageNak, TestSize.Level1)
 {
     std::vector<uint8_t> buf(sizeof(UartHead), 0);
@@ -1284,7 +1284,7 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_ResponsePackageNak, TestSize.Level1
     EXPECT_EQ(mockUARTBase.ValidateUartPacket(buf, sid, idx, len), RET_SUCCESS);
 }
 
-// ValidateUartPacket：普通包 → 调用 ResponseUartTrans ACK
+// ValidateUartPacket: plain package -> calls ResponseUartTrans with ACK
 HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_PlainPackageResponseAck, TestSize.Level1)
 {
     const uint32_t dataSize = 4;
@@ -1294,7 +1294,7 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_PlainPackageResponseAck, TestSize.L
     head->flag[1] = PACKET_FLAG[1];
     head->sessionId = 888;
     head->dataSize = dataSize;
-    head->option = 0; // 非 response
+    head->option = 0; // not a response
     head->UpdateCheckSum();
     uint32_t sid = 0, idx = 0;
     size_t len = 0;
@@ -1302,7 +1302,7 @@ HWTEST_F(HdcUARTBaseTest, ValidateUartPacket_PlainPackageResponseAck, TestSize.L
     EXPECT_EQ(mockUARTBase.ValidateUartPacket(buf, sid, idx, len), RET_SUCCESS);
 }
 
-// ResponseUartTrans：PKG_OPTION_ACK
+// ResponseUartTrans: PKG_OPTION_ACK
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionAck, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
@@ -1313,7 +1313,7 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionAck, TestSize.Level1)
     mockUARTBase.ResponseUartTrans(100, 200, PKG_OPTION_ACK);
 }
 
-// ResponseUartTrans：PKG_OPTION_NAK
+// ResponseUartTrans: PKG_OPTION_NAK
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionNak, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
@@ -1324,7 +1324,7 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionNak, TestSize.Level1)
     mockUARTBase.ResponseUartTrans(100, 200, PKG_OPTION_NAK);
 }
 
-// ResponseUartTrans：PKG_OPTION_RESET
+// ResponseUartTrans: PKG_OPTION_RESET
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionReset, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
@@ -1335,7 +1335,7 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionReset, TestSize.Level1)
     mockUARTBase.ResponseUartTrans(100, 200, PKG_OPTION_RESET);
 }
 
-// ResponseUartTrans：PKG_OPTION_TAIL
+// ResponseUartTrans: PKG_OPTION_TAIL
 HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionTail, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ResponseUartTrans)
@@ -1346,35 +1346,35 @@ HWTEST_F(HdcUARTBaseTest, ResponseUartTrans_OptionTail, TestSize.Level1)
     mockUARTBase.ResponseUartTrans(100, 200, PKG_OPTION_TAIL);
 }
 
-// DispatchToWorkThread：null session → ERR_SESSION_NOFOUND
+// DispatchToWorkThread: null session -> ERR_SESSION_NOFOUND
 HWTEST_F(HdcUARTBaseTest, DispatchToWorkThread_NullSession, TestSize.Level1)
 {
     uint8_t buf[16] = {0};
     EXPECT_EQ(mockUARTBase.DispatchToWorkThread(nullptr, buf, sizeof(buf)), ERR_SESSION_NOFOUND);
 }
 
-// DispatchToWorkThread：UartSendToHdcStream 返回 false → ERR_IO_FAIL
+// DispatchToWorkThread: UartSendToHdcStream returns false -> ERR_IO_FAIL
 HWTEST_F(HdcUARTBaseTest, DispatchToWorkThread_SendFail, TestSize.Level1)
 {
-    uint8_t buf[4] = {0}; // size < sizeof(UartHead) → UartSendToHdcStream returns false
+    uint8_t buf[4] = {0}; // size < sizeof(UartHead) -> UartSendToHdcStream returns false
     EXPECT_EQ(mockUARTBase.DispatchToWorkThread(server.get(), buf, sizeof(buf)), ERR_IO_FAIL);
 }
 
-// PackageProcess：空数据 → 返回 0
+// PackageProcess: empty data -> returns 0
 HWTEST_F(HdcUARTBaseTest, PackageProcess_EmptyData, TestSize.Level1)
 {
     std::vector<uint8_t> data;
     EXPECT_EQ(mockUARTBase.PackageProcess(data, nullptr), 0u);
 }
 
-// PackageProcess：数据不足一个 head 且 >1 字节 → 返回 sizeof(UartHead)
+// PackageProcess: data shorter than one head but >1 byte -> returns sizeof(UartHead)
 HWTEST_F(HdcUARTBaseTest, PackageProcess_PartialData, TestSize.Level1)
 {
     std::vector<uint8_t> data(3, 0xAA); // 3 bytes, < sizeof(UartHead)
     EXPECT_EQ(mockUARTBase.PackageProcess(data, nullptr), sizeof(UartHead));
 }
 
-// PackageProcess：bad magic → ValidateUartPacket 返回错误 → 数据被清空
+// PackageProcess: bad magic -> ValidateUartPacket fails and the data is cleared
 HWTEST_F(HdcUARTBaseTest, PackageProcess_BadMagic, TestSize.Level1)
 {
     std::vector<uint8_t> data(sizeof(UartHead) + 4, 0);
@@ -1385,14 +1385,14 @@ HWTEST_F(HdcUARTBaseTest, PackageProcess_BadMagic, TestSize.Level1)
     EXPECT_TRUE(data.empty());
 }
 
-// StopSession：null hSession → 不崩溃
+// StopSession: null hSession -> must not crash
 HWTEST_F(HdcUARTBaseTest, StopSession_NullSession, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ClearUARTOutMap).Times(0);
     mockUARTBase.StopSession(nullptr);
 }
 
-// ClearUARTOutMap：空 outPkgs → 不崩溃
+// ClearUARTOutMap: empty outPkgs -> must not crash
 HWTEST_F(HdcUARTBaseTest, ClearUARTOutMap_EmptyNoCrash, TestSize.Level1)
 {
     EXPECT_CALL(mockUARTBase, ClearUARTOutMap)
@@ -1402,14 +1402,14 @@ HWTEST_F(HdcUARTBaseTest, ClearUARTOutMap_EmptyNoCrash, TestSize.Level1)
     mockUARTBase.ClearUARTOutMap(12345);
 }
 
-// SendPkgInUARTOutMap：空 outPkgs → 不崩溃
+// SendPkgInUARTOutMap: empty outPkgs -> must not crash
 HWTEST_F(HdcUARTBaseTest, SendPkgInUARTOutMap_EmptyNoCrash, TestSize.Level1)
 {
     mockUARTBase.HdcUARTBase::SendPkgInUARTOutMap();
     SUCCEED();
 }
 
-// EnsureAllPkgsSent：空 outPkgs → 不崩溃
+// EnsureAllPkgsSent: empty outPkgs -> must not crash
 HWTEST_F(HdcUARTBaseTest, EnsureAllPkgsSent_EmptyNoCrash, TestSize.Level1)
 {
     mockUARTBase.HdcUARTBase::EnsureAllPkgsSent();

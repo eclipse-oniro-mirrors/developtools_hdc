@@ -43,25 +43,25 @@ void HdcChannelBaseTest::TearDown()
     HdcLoopClose(&loop);
 }
 
-// 构造：合法地址串 host:port 不崩溃
+// Ctor: valid host:port address string, must not crash
 HWTEST_F(HdcChannelBaseTest, Constructor_ValidAddr_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcChannelBase ch(true, "127.0.0.1:5055", &loop));
 }
 
-// 构造：空地址串不崩溃（走 SetChannelTCPString 解析失败分支）
+// Ctor: empty address string, must not crash (SetChannelTCPString parse-failure branch)
 HWTEST_F(HdcChannelBaseTest, Constructor_EmptyAddr_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcChannelBase ch(true, "", &loop));
 }
 
-// 构造：无端口地址串
+// Ctor: address string without a port
 HWTEST_F(HdcChannelBaseTest, Constructor_NoPort_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcChannelBase ch(false, "127.0.0.1", &loop));
 }
 
-// GetChannelHandshake：返回非空 vector，connectKey 被填充
+// GetChannelHandshake: returns a non-empty vector, connectKey is filled
 HWTEST_F(HdcChannelBaseTest, GetChannelHandshake_ReturnsNonEmpty, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -70,14 +70,14 @@ HWTEST_F(HdcChannelBaseTest, GetChannelHandshake_ReturnsNonEmpty, TestSize.Level
     EXPECT_FALSE(v.empty());
 }
 
-// EchoToAllChannelsViaSessionId：无 channel 时不崩溃（空遍历分支）
+// EchoToAllChannelsViaSessionId: must not crash with no channels (empty iteration branch)
 HWTEST_F(HdcChannelBaseTest, EchoToAll_NoChannels_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.EchoToAllChannelsViaSessionId(999, "hi"));
 }
 
-// PushAsyncMessage：未知 channelId 不崩溃
+// PushAsyncMessage: unknown channelId, must not crash
 HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_UnknownChannel_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -85,7 +85,7 @@ HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_UnknownChannel_NoCrash, TestSize.L
     EXPECT_NO_FATAL_FAILURE(ch.PushAsyncMessage(4321, 0, &d, sizeof(d)));
 }
 
-// SendWithCmd：未知 channelId 不崩溃
+// SendWithCmd: unknown channelId, must not crash
 HWTEST_F(HdcChannelBaseTest, SendWithCmd_UnknownChannel_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -93,7 +93,7 @@ HWTEST_F(HdcChannelBaseTest, SendWithCmd_UnknownChannel_NoCrash, TestSize.Level0
     EXPECT_NO_FATAL_FAILURE(ch.SendWithCmd(4321, 0, &d, sizeof(d)));
 }
 
-// ===== TestableChannel：派生类暴露 protected 方法 =====
+// ===== TestableChannel: derived class exposing protected methods =====
 class TestableChannel : public HdcChannelBase {
 public:
     using HdcChannelBase::HdcChannelBase;
@@ -114,43 +114,43 @@ public:
     void PubEchoToClient(HChannel h, uint8_t *buf, int size) { EchoToClient(h, buf, size); }
 };
 
-// ===== AdminChannel 各 op 分支 =====
-// OP_QUERY：不存在 channelId → 返回 nullptr
+// ===== AdminChannel op branches =====
+// OP_QUERY: non-existent channelId -> returns nullptr
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_QUERY_NotFound_ReturnsNull, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_EQ(ch.AdminChannel(OP_QUERY, 9999, nullptr), nullptr);
 }
 
-// OP_QUERY_REF：不存在 channelId → 返回 nullptr（ref 不递增）
+// OP_QUERY_REF: non-existent channelId -> returns nullptr (ref not incremented)
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_QUERY_REF_NotFound_ReturnsNull, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_EQ(ch.AdminChannel(OP_QUERY_REF, 9999, nullptr), nullptr);
 }
 
-// OP_REMOVE：移除不存在的 channelId → 不崩溃
+// OP_REMOVE: removing a non-existent channelId -> must not crash
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_REMOVE_NotExist_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.AdminChannel(OP_REMOVE, 8888, nullptr));
 }
 
-// OP_PRINT：不存在 channelId → 不崩溃（HDC_HOST 走 PrintChannel，非 HDC_HOST 走 default break）
+// OP_PRINT: non-existent channelId -> must not crash (HDC_HOST goes to PrintChannel, otherwise default break)
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_PRINT_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.AdminChannel(OP_PRINT, 7777, nullptr));
 }
 
-// default：未知 op → 不崩溃
+// default: unknown op -> must not crash
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_Default_UnknownOp_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.AdminChannel(200, 1234, nullptr));
 }
 
-// OP_ADD + OP_QUERY：添加后查询能找到
+// OP_ADD + OP_QUERY: the added channel can be found afterwards
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_ADD_ThenQuery_Found, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -166,7 +166,7 @@ HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_ADD_ThenQuery_Found, TestSize.Level
     delete hChannel;
 }
 
-// OP_QUERY_REF：找到后 ref 递增
+// OP_QUERY_REF: ref increments on a hit
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_QUERY_REF_IncrementsRef, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -183,7 +183,7 @@ HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_QUERY_REF_IncrementsRef, TestSize.L
     delete hChannel;
 }
 
-// OP_UPDATE：更新后查询返回新 channel
+// OP_UPDATE: query returns the new channel after the update
 HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_UPDATE_UpdatesChannel, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -205,8 +205,8 @@ HWTEST_F(HdcChannelBaseTest, AdminChannel_OP_UPDATE_UpdatesChannel, TestSize.Lev
     delete newCh;
 }
 
-// ===== AllocCallback 各分支 =====
-// AllocCallback：context 为 nullptr → buf.base=null, buf.len=0
+// ===== AllocCallback branches =====
+// AllocCallback: null context -> buf.base=null, buf.len=0
 HWTEST_F(HdcChannelBaseTest, AllocCallback_NullContext_ReturnsNullBuf, TestSize.Level0)
 {
     HdcHandle handle{};
@@ -217,7 +217,7 @@ HWTEST_F(HdcChannelBaseTest, AllocCallback_NullContext_ReturnsNullBuf, TestSize.
     EXPECT_EQ(buf.len, 0u);
 }
 
-// AllocCallback：有效 context → 返回可用 buf
+// AllocCallback: valid context -> returns a usable buf
 HWTEST_F(HdcChannelBaseTest, AllocCallback_ValidContext_ReturnsValidBuf, TestSize.Level0)
 {
     auto ctx = new HdcChannel();
@@ -234,7 +234,7 @@ HWTEST_F(HdcChannelBaseTest, AllocCallback_ValidContext_ReturnsValidBuf, TestSiz
     delete ctx;
 }
 
-// AllocCallback：availSize <= 0 → 返回空 buf
+// AllocCallback: availSize <= 0 -> returns an empty buf
 HWTEST_F(HdcChannelBaseTest, AllocCallback_AvailSizeZero_ReturnsNullBuf, TestSize.Level0)
 {
     auto ctx = new HdcChannel();
@@ -251,9 +251,9 @@ HWTEST_F(HdcChannelBaseTest, AllocCallback_AvailSizeZero_ReturnsNullBuf, TestSiz
     delete ctx;
 }
 
-// ===== ReadStream 各 nread 分支 =====
-// ReadStream：nread == -ENOBUFS → 走 nobufs 早返回分支（posix_io 移植后错误
-// 码从 libuv 的 UV_ENOBUFS 变为负 errno，见 utils_lite/channel.cpp）
+// ===== ReadStream nread branches =====
+// ReadStream: nread == -ENOBUFS -> nobufs early-return branch (after the posix_io port the
+// error code changed from libuv's UV_ENOBUFS to a negative errno, see utils_lite/channel.cpp)
 HWTEST_F(HdcChannelBaseTest, ReadStream_NreadEnobufs_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -267,7 +267,7 @@ HWTEST_F(HdcChannelBaseTest, ReadStream_NreadEnobufs_NoCrash, TestSize.Level0)
     delete hOut;
 }
 
-// ReadStream：nread == 0 → 走 idle 分支
+// ReadStream: nread == 0 -> idle branch
 HWTEST_F(HdcChannelBaseTest, ReadStream_NreadZero_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -281,7 +281,7 @@ HWTEST_F(HdcChannelBaseTest, ReadStream_NreadZero_NoCrash, TestSize.Level0)
     delete hOut;
 }
 
-// ReadStream：nread > 0 且无完整包 → 走 while 循环不进入分支（availTailIndex <= DWORD_SERIALIZE_SIZE）
+// ReadStream: nread > 0 with no full packet -> while loop body not entered (availTailIndex <= DWORD_SERIALIZE_SIZE)
 HWTEST_F(HdcChannelBaseTest, ReadStream_NreadPositive_NoFullPacket_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -291,20 +291,20 @@ HWTEST_F(HdcChannelBaseTest, ReadStream_NreadPositive_NoFullPacket_NoCrash, Test
     HdcStream *stream = reinterpret_cast<HdcStream *>(&hOut->hWorkTCP);
     const char *data = "abc";
     HdcBuffer buf = HdcBufInit(const_cast<char *>(data), 3);
-    // nread=3 → availTailIndex=3 ≤ DWORD_SERIALIZE_SIZE(4) → while 不执行，不访问 ioBuf
+    // nread=3 -> availTailIndex=3 <= DWORD_SERIALIZE_SIZE(4) -> while not executed, ioBuf untouched
     EXPECT_NO_FATAL_FAILURE(HdcChannelBase::ReadStream(stream, 3, &buf));
     ch.AdminChannel(OP_REMOVE, cid, nullptr);
     delete hOut;
 }
 
-// ReadStream：nread > 0 且 size==0（magic 错/size 字段为 0）→ 走 size 校验分支
+// ReadStream: nread > 0 with size==0 (wrong magic or zero size field) -> size-check branch
 HWTEST_F(HdcChannelBaseTest, ReadStream_NreadPositive_ZeroSizeField_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
     HChannel hOut = nullptr;
     uint32_t cid = ch.PubMallocChannel(&hOut);
     ASSERT_NE(hOut, nullptr);
-    // 分配 ioBuf 并填充全 0 的 size 字段（模拟 libuv 已读入数据）
+    // Allocate ioBuf and fill an all-zero size field (simulating data already read in)
     hOut->ioBuf = new uint8_t[64]();
     hOut->bufSize = 64;
     hOut->availTailIndex = 0;
@@ -317,9 +317,9 @@ HWTEST_F(HdcChannelBaseTest, ReadStream_NreadPositive_ZeroSizeField_NoCrash, Tes
     delete hOut;
 }
 
-// ===== PushAsyncMessage 各 method =====
+// ===== PushAsyncMessage methods =====
 
-// PushAsyncMessage：method = 0（未知）→ 不崩溃
+// PushAsyncMessage: method = 0 (unknown) -> must not crash
 HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_MethodZero_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -327,14 +327,14 @@ HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_MethodZero_NoCrash, TestSize.Level
     EXPECT_NO_FATAL_FAILURE(ch.PushAsyncMessage(123, 0, &d, sizeof(d)));
 }
 
-// PushAsyncMessage：method = ASYNC_FREE_CHANNEL → 不崩溃
+// PushAsyncMessage: method = ASYNC_FREE_CHANNEL -> must not crash
 HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_AsyncFreeChannel_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.PushAsyncMessage(456, ASYNC_FREE_CHANNEL, nullptr, 0));
 }
 
-// PushAsyncMessage：带数据 → 不崩溃
+// PushAsyncMessage: with data -> must not crash
 HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_WithData_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -342,22 +342,22 @@ HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_WithData_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(ch.PushAsyncMessage(789, 1, data, sizeof(data)));
 }
 
-// PushAsyncMessage：dataSize = 0 → 不崩溃
+// PushAsyncMessage: dataSize = 0 -> must not crash
 HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_ZeroData_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.PushAsyncMessage(111, ASYNC_FREE_CHANNEL, nullptr, 0));
 }
 
-// PushAsyncMessage：data 为 nullptr 但 dataSize > 0 → 不崩溃（走 memcpy_s 失败分支）
+// PushAsyncMessage: null data with dataSize > 0 -> must not crash (memcpy_s failure branch)
 HWTEST_F(HdcChannelBaseTest, PushAsyncMessage_NullData_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.PushAsyncMessage(222, 1, nullptr, 16));
 }
 
-// ===== SendWithCmd 各参数 =====
-// SendWithCmd：size = 0 → 不崩溃
+// ===== SendWithCmd parameters =====
+// SendWithCmd: size = 0 -> must not crash
 HWTEST_F(HdcChannelBaseTest, SendWithCmd_ZeroSize_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -365,15 +365,15 @@ HWTEST_F(HdcChannelBaseTest, SendWithCmd_ZeroSize_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(ch.SendWithCmd(4321, 0, &d, 0));
 }
 
-// SendWithCmd：buf 为 nullptr → 不崩溃
+// SendWithCmd: null buf -> must not crash
 HWTEST_F(HdcChannelBaseTest, SendWithCmd_NullBuf_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     EXPECT_NO_FATAL_FAILURE(ch.SendWithCmd(4321, 0, nullptr, 4));
 }
 
-// ===== Send 各参数 =====
-// Send：未知 channelId → 不崩溃
+// ===== Send parameters =====
+// Send: unknown channelId -> must not crash
 HWTEST_F(HdcChannelBaseTest, Send_UnknownChannel_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -381,7 +381,7 @@ HWTEST_F(HdcChannelBaseTest, Send_UnknownChannel_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(ch.PubSend(9999, &d, sizeof(d)));
 }
 
-// Send：size = 0 → 不崩溃
+// Send: size = 0 -> must not crash
 HWTEST_F(HdcChannelBaseTest, Send_ZeroSize_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -389,8 +389,8 @@ HWTEST_F(HdcChannelBaseTest, Send_ZeroSize_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(ch.PubSend(9999, &d, 0));
 }
 
-// ===== SendChannel 各参数 =====
-// SendChannel：size < 0 → 走 invalid size 分支
+// ===== SendChannel parameters =====
+// SendChannel: size < 0 -> invalid size branch
 HWTEST_F(HdcChannelBaseTest, SendChannel_NegativeSize_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -401,7 +401,7 @@ HWTEST_F(HdcChannelBaseTest, SendChannel_NegativeSize_NoCrash, TestSize.Level0)
     delete hChannel;
 }
 
-// SendChannel：size = 0 → 走 0 长度分支
+// SendChannel: size = 0 -> zero-length branch
 HWTEST_F(HdcChannelBaseTest, SendChannel_ZeroSize_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -412,7 +412,7 @@ HWTEST_F(HdcChannelBaseTest, SendChannel_ZeroSize_NoCrash, TestSize.Level0)
     delete hChannel;
 }
 
-// SendChannel：有效 channel 但未连接 → 走 else 分支 delete data
+// SendChannel: valid channel but not connected -> else branch deletes data
 HWTEST_F(HdcChannelBaseTest, SendChannel_ValidChannel_NotConnected_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -425,8 +425,8 @@ HWTEST_F(HdcChannelBaseTest, SendChannel_ValidChannel_NotConnected_NoCrash, Test
     delete hOut;
 }
 
-// ===== SendChannelWithCmd 各参数 =====
-// SendChannelWithCmd：size < 0 → 走早返回
+// ===== SendChannelWithCmd parameters =====
+// SendChannelWithCmd: size < 0 -> early return
 HWTEST_F(HdcChannelBaseTest, SendChannelWithCmd_NegativeSize_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -437,7 +437,7 @@ HWTEST_F(HdcChannelBaseTest, SendChannelWithCmd_NegativeSize_NoCrash, TestSize.L
     delete hChannel;
 }
 
-// SendChannelWithCmd：size = 0 → 只写 commandFlag
+// SendChannelWithCmd: size = 0 -> writes only the commandFlag
 HWTEST_F(HdcChannelBaseTest, SendChannelWithCmd_ZeroSize_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -448,8 +448,8 @@ HWTEST_F(HdcChannelBaseTest, SendChannelWithCmd_ZeroSize_NoCrash, TestSize.Level
     delete hChannel;
 }
 
-// ===== EchoToClient 各参数 =====
-// EchoToClient：size = 0 → 不崩溃
+// ===== EchoToClient parameters =====
+// EchoToClient: size = 0 -> must not crash
 HWTEST_F(HdcChannelBaseTest, EchoToClient_ZeroSize_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -460,7 +460,7 @@ HWTEST_F(HdcChannelBaseTest, EchoToClient_ZeroSize_NoCrash, TestSize.Level0)
     delete hChannel;
 }
 
-// EchoToClient：有效 channel 但 hChildWorkTCP 未初始化 → 走 else 分支
+// EchoToClient: valid channel with hChildWorkTCP uninitialised -> else branch
 HWTEST_F(HdcChannelBaseTest, EchoToClient_ValidChannel_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -475,7 +475,7 @@ HWTEST_F(HdcChannelBaseTest, EchoToClient_ValidChannel_NoCrash, TestSize.Level0)
 
 // ===== EchoToAllChannelsViaSessionId =====
 
-// EchoToAll：有 channel 但 targetSessionId 不匹配 → 不崩溃
+// EchoToAll: channels exist but targetSessionId does not match -> must not crash
 HWTEST_F(HdcChannelBaseTest, EchoToAll_NoMatchingSid_NoCrash, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -491,20 +491,20 @@ HWTEST_F(HdcChannelBaseTest, EchoToAll_NoMatchingSid_NoCrash, TestSize.Level0)
 }
 
 // ===== GetChannelHandshake =====
-// GetChannelHandshake：带 key → 返回非空，key 被填充
+// GetChannelHandshake: with a key -> returns non-empty, key is filled
 HWTEST_F(HdcChannelBaseTest, GetChannelHandshake_WithKey_ReturnsValid, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
     string key = "127.0.0.1:5055";
     auto v = ch.GetChannelHandshake(key);
     EXPECT_FALSE(v.empty());
-    // banner 为 HANDSHAKE_MESSAGE，长度不超过 12
+    // banner is HANDSHAKE_MESSAGE, length does not exceed 12
     size_t bannerLen = HANDSHAKE_MESSAGE.size();
     ASSERT_GE(v.size(), bannerLen);
     EXPECT_EQ(string(reinterpret_cast<const char *>(v.data()), bannerLen), HANDSHAKE_MESSAGE);
 }
 
-// GetChannelHandshake：key 过长 → strcpy_s 失败 → 返回空
+// GetChannelHandshake: overlong key -> strcpy_s fails -> returns empty
 HWTEST_F(HdcChannelBaseTest, GetChannelHandshake_OverlongKey_ReturnsEmpty, TestSize.Level0)
 {
     HdcChannelBase ch(true, "127.0.0.1:5055", &loop);
@@ -514,7 +514,7 @@ HWTEST_F(HdcChannelBaseTest, GetChannelHandshake_OverlongKey_ReturnsEmpty, TestS
 }
 
 // ===== FreeChannel =====
-// FreeChannel：已有 channel → 调用 FreeChannel 标记 isDead
+// FreeChannel: with an existing channel -> FreeChannel marks isDead
 HWTEST_F(HdcChannelBaseTest, FreeChannel_ExistingChannel_NoCrash, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -528,7 +528,7 @@ HWTEST_F(HdcChannelBaseTest, FreeChannel_ExistingChannel_NoCrash, TestSize.Level
 }
 
 // ===== MallocChannel =====
-// MallocChannel：成功 → 返回 >0，hOutChannel 被填充
+// MallocChannel: success -> returns >0, hOutChannel is filled
 HWTEST_F(HdcChannelBaseTest, MallocChannel_Success_ReturnsChannelId, TestSize.Level0)
 {
     TestableChannel ch(true, "127.0.0.1:5055", &loop);
@@ -541,7 +541,7 @@ HWTEST_F(HdcChannelBaseTest, MallocChannel_Success_ReturnsChannelId, TestSize.Le
     delete hOut;
 }
 
-// MallocChannel：client 模式（isServerOrClient=false）→ channelId 不递增
+// MallocChannel: client mode (isServerOrClient=false) -> channelId not incremented
 HWTEST_F(HdcChannelBaseTest, MallocChannel_ClientMode_ReturnsChannelId, TestSize.Level0)
 {
     TestableChannel ch(false, "127.0.0.1:5055", &loop);
@@ -553,20 +553,20 @@ HWTEST_F(HdcChannelBaseTest, MallocChannel_ClientMode_ReturnsChannelId, TestSize
     delete hOut;
 }
 
-// ===== Constructor 各参数 =====
-// 构造：IPv6 地址 → 不崩溃
+// ===== Constructor parameters =====
+// Ctor: IPv6 address -> must not crash
 HWTEST_F(HdcChannelBaseTest, Constructor_IPv6Addr_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcChannelBase ch(true, "::1:5055", &loop));
 }
 
-// 构造：非法端口（非数字）→ SetChannelTCPString 失败 → 不崩溃
+// Ctor: invalid port (non-numeric) -> SetChannelTCPString fails -> must not crash
 HWTEST_F(HdcChannelBaseTest, Constructor_InvalidPort_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcChannelBase ch(true, "127.0.0.1:abc", &loop));
 }
 
-// 构造：端口为 0 → SetChannelTCPString 失败 → 不崩溃
+// Ctor: port 0 -> SetChannelTCPString fails -> must not crash
 HWTEST_F(HdcChannelBaseTest, Constructor_ZeroPort_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcChannelBase ch(true, "127.0.0.1:0", &loop));

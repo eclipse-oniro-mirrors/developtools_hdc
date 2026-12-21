@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -245,13 +245,13 @@ HWTEST_F(HandleTest, CallStatGuard_CommitTwice_001, TestSize.Level0)
     ASSERT_FALSE(mLoopStatus->Busy());
 }
 
-// HandleStart 传入 nullptr loop：走空 loop 早返回分支，不崩溃
+// HandleStart with a null loop: the empty-loop early-return branch, must not crash
 HWTEST_F(HandleTest, HandleStart_NullLoop_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(mLoopStatus->HandleStart(nullptr, "NullLoop"));
 }
 
-// HandleStart 传入不匹配 loop：走 not match 分支，不崩溃
+// HandleStart with a mismatched loop: the not-match branch, must not crash
 HWTEST_F(HandleTest, HandleStart_MismatchedLoop_NoCrash, TestSize.Level0)
 {
     HdcLoop other{};
@@ -260,7 +260,7 @@ HWTEST_F(HandleTest, HandleStart_MismatchedLoop_NoCrash, TestSize.Level0)
     HdcLoopClose(&other);
 }
 
-// HandleEnd 传入不匹配 loop：走 not match 分支，不崩溃
+// HandleEnd with a mismatched loop: the not-match branch, must not crash
 HWTEST_F(HandleTest, HandleEnd_MismatchedLoop_NoCrash, TestSize.Level0)
 {
     HdcLoop other{};
@@ -269,21 +269,21 @@ HWTEST_F(HandleTest, HandleEnd_MismatchedLoop_NoCrash, TestSize.Level0)
     HdcLoopClose(&other);
 }
 
-// HandleEnd 在 idle 状态调用：走 idle now 分支，不崩溃
+// HandleEnd called in the idle state: the idle-now branch, must not crash
 HWTEST_F(HandleTest, HandleEnd_IdleState_NoCrash, TestSize.Level0)
 {
     EXPECT_FALSE(mLoopStatus->Busy());
     ASSERT_NO_FATAL_FAILURE(mLoopStatus->HandleEnd(&mLoop));
 }
 
-// Display 在 idle 与 all=true/false 各分支：不崩溃
+// Display in the idle state with all=true/false branches: must not crash
 HWTEST_F(HandleTest, Display_IdleState_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(mLoopStatus->Display("ut-info", true));
     ASSERT_NO_FATAL_FAILURE(mLoopStatus->Display("ut-info", false));
 }
 
-// HungCheck 传入 timeout=0：覆盖超时判定分支，不崩溃
+// HungCheck with timeout=0: covers the timeout-decision branch, must not crash
 HWTEST_F(HandleTest, HungCheck_ZeroTimeout_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(mLoopStatus->HungCheck(0));

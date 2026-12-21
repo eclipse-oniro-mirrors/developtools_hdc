@@ -37,13 +37,13 @@ void AsyncCmdTest::TearDownTestCase() {}
 void AsyncCmdTest::SetUp() {}
 void AsyncCmdTest::TearDown() {}
 
-// 构造/析构：fd=0、childShell=null，析构走 Base::CloseFd 分支，不崩溃
+// Ctor/dtor: fd=0, childShell=null; the dtor takes the Base::CloseFd branch, must not crash
 HWTEST_F(AsyncCmdTest, ConstructorDestructor_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(AsyncCmd cmd);
 }
 
-// Initial：host/win32 侧返回 false（覆盖 HDC_HOST 早返回分支）
+// Initial: host/win32 side returns false (covers the HDC_HOST early-return branch)
 HWTEST_F(AsyncCmdTest, Initial_HostSide_ReturnsFalse, TestSize.Level0)
 {
     AsyncCmd cmd;
@@ -58,32 +58,32 @@ HWTEST_F(AsyncCmdTest, Initial_HostSide_ReturnsFalse, TestSize.Level0)
 #endif
 }
 
-// ReadyForRelease：初始 childShell=null、refCount=0 → true
+// ReadyForRelease: initial childShell=null, refCount=0 -> true
 HWTEST_F(AsyncCmdTest, ReadyForRelease_InitialState_True, TestSize.Level0)
 {
     AsyncCmd cmd;
     EXPECT_TRUE(cmd.ReadyForRelease());
 }
 
-// ReadyForRelease：refCount != 0 → false（覆盖 refCount 校验分支）
+// ReadyForRelease: refCount != 0 -> false (covers the refCount check branch)
 HWTEST_F(AsyncCmdTest, ReadyForRelease_RefCountNonZero_False, TestSize.Level0)
 {
     AsyncCmd cmd;
-    ++cmd.refCount;  // refCount 为 std::atomic<uint32_t>，public 不可达时通过 ExecuteCommand 间接；
-    // 这里 refCount 是 public 吗？若不可达，仅作占位断言
+    ++cmd.refCount;  // refCount is std::atomic<uint32_t>; when not publicly reachable it is touched
+    // indirectly via ExecuteCommand — if unreachable here, this is only a placeholder assertion
     EXPECT_FALSE(cmd.ReadyForRelease());
     --cmd.refCount;
     EXPECT_TRUE(cmd.ReadyForRelease());
 }
 
-// DoRelease：pid<=0、childShell=null → 不触发 HdcKill/StopWorkOnThread，不崩溃
+// DoRelease: pid<=0, childShell=null -> no HdcKill/StopWorkOnThread, must not crash
 HWTEST_F(AsyncCmdTest, DoRelease_NoChildNoPid_NoCrash, TestSize.Level0)
 {
     AsyncCmd cmd;
     EXPECT_NO_FATAL_FAILURE(cmd.DoRelease());
 }
 
-// 构造/析构：多次创建销毁不崩溃（覆盖多次构造/析构路径）
+// Ctor/dtor: repeated create/destroy must not crash (covers multiple ctor/dtor paths)
 HWTEST_F(AsyncCmdTest, ConstructorDestructor_MultipleInstances_NoCrash, TestSize.Level0)
 {
     for (int i = 0; i < 3; ++i) {
@@ -91,7 +91,7 @@ HWTEST_F(AsyncCmdTest, ConstructorDestructor_MultipleInstances_NoCrash, TestSize
     }
 }
 
-// Initial：host/win32 侧带 callback 也返回 false（覆盖 callback 存储被跳过）
+// Initial: host/win32 side with a callback still returns false (covers the skipped callback storage)
 HWTEST_F(AsyncCmdTest, Initial_HostSide_WithCallback_ReturnsFalse, TestSize.Level0)
 {
     AsyncCmd cmd;
@@ -106,7 +106,7 @@ HWTEST_F(AsyncCmdTest, Initial_HostSide_WithCallback_ReturnsFalse, TestSize.Leve
 #endif
 }
 
-// DoRelease：连续调用两次 → 不崩溃（覆盖重复释放路径）
+// DoRelease: two consecutive calls -> must not crash (covers the double-release path)
 HWTEST_F(AsyncCmdTest, DoRelease_Twice_NoCrash, TestSize.Level0)
 {
     AsyncCmd cmd;
@@ -114,7 +114,7 @@ HWTEST_F(AsyncCmdTest, DoRelease_Twice_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(cmd.DoRelease());
 }
 
-// ReadyForRelease：初始状态 childShell=null、refCount=0 → true（与 ReadyForRelease_InitialState_True 互补）
+// ReadyForRelease: initial childShell=null, refCount=0 -> true (complements ReadyForRelease_InitialState_True)
 HWTEST_F(AsyncCmdTest, ReadyForRelease_AfterDoRelease_True, TestSize.Level0)
 {
     AsyncCmd cmd;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -13,12 +13,13 @@
  * limitations under the License.
  */
 
-// Tier 0/1（adapted copy）:wire 解析健壮性用例。
-// 不放 test/unittest/common/serial_struct_define_test.cpp 的原因:该文件是
-// Tier 2"零修改复用"的 L2 用例(daemon_lite UT 按 -I 顺序让它解析 utils_lite
-// 头),往里加对 Descriptor 特化/API 命名敏感的代码,会同时绑死两套头文件的
-// 版本(master 已把访问器 Type 改名 type,2026-11-25 门禁 00648 实证)。
-// 本文件只面向 utils_lite/serial_struct_define.h(访问器 Type),自洽。
+// Tier 0/1 (adapted copy): wire-parsing robustness cases.
+// Not placed in test/unittest/common/serial_struct_define_test.cpp: that file is a Tier 2
+// "reuse with zero modification" L2 case set (daemon_lite UT resolves it against the
+// utils_lite headers via -I order); adding code sensitive to Descriptor specialisations or
+// API naming there would pin both header versions together (master already renamed the
+// accessor Type to type, proven by gate 00648 on 2026-11-25). This file targets only
+// utils_lite/serial_struct_define.h (accessor Type) and is self-contained.
 
 #include <securec.h>
 #include <cstdint>
@@ -56,14 +57,14 @@ public:
     void TearDown() {}
 };
 
-// 读到缓冲尽头返回 0（模拟截断流）
+// Returns 0 at the end of the buffer (simulating a truncated stream)
 struct TruncatedReader : public SerialStruct::reader {
     TruncatedReader(const uint8_t *data, size_t len) : data(data), len(len) {}
     size_t Read(void *bytes, size_t size) override
     {
         if (size == 0) {
-            // securec memcpy_s 拒绝 destSize==0(即使 srcLen==0),0 字节请求
-            // 直接返回"无进展"语义
+            // securec memcpy_s rejects destSize==0 (even with srcLen==0), so a 0-byte request
+            // directly means "no progress"
             return 0;
         }
         size_t avail = len - pos;
@@ -81,7 +82,7 @@ struct TruncatedReader : public SerialStruct::reader {
 };
 } // namespace
 
-// 合法 map 往返 sanity：描述符 + 双端对称
+// Legitimate map round-trip sanity: descriptor + both ends symmetric
 HWTEST_F(SerialMapRobustnessTest, Map_RoundTrip, TestSize.Level0)
 {
     UtMapMsg src;
@@ -95,61 +96,65 @@ HWTEST_F(SerialMapRobustnessTest, Map_RoundTrip, TestSize.Level0)
     EXPECT_EQ(dst.kv.at(3), 33);
 }
 
-// 截断（条目中段被切）：框架宽容语义——ReadMap 对截断流返回 true（声明限度内
-// 的完整条目保留），本次 patch 守卫保证的是"有限步终止（防死循环/OOM）"而非
-// 失败上报；调用方的完整性校验属已知限制，见 R8 测试报告。
-// 流构造：真实 wire 是每条目重复 [tag][len][entry]，ReadMap 的调用契约 =
-// 调用方已消费 tag，in=[len varint][entry...]；此处 len 取首个条目的长度，
-// 尾部多余字节在 limit 外（不参与解析）。
+// Truncation (an entry cut mid-way): the framework is lenient — ReadMap returns true for a
+// truncated stream (complete entries within the declared limit are kept). What this patch's
+// guards ensure is "termination in finitely many steps (no infinite loop/OOM)", not failure
+// reporting; integrity checking by the caller is a known limitation, see the R8 test report.
+// Stream layout: the real wire repeats [tag][len][entry] per entry, and ReadMap's calling
+// contract = the caller has consumed the tag, in=[len varint][entry...]; here len takes the
+// first entry's length, and trailing extra bytes sit outside the limit (not parsed).
 HWTEST_F(SerialMapRobustnessTest, Map_TruncatedEntry_TerminatesLenient, TestSize.Level0)
 {
     UtMapMsg src;
     src.kv = { {1, 11}, {2, 22}, {3, 33} };
     std::string bytes = SerialStruct::SerializeToString(src);
-    // 布局：3 × [tag 0x0A][len 0x04][entry 4B]，单条目 6B；取 [len][entry1] 并把
-    // entry1 尾部截掉 2 字节（条目中段被切）
-    std::string stream = bytes.substr(1, 5); // len(0x04) + entry1 前 4B
-    stream[0] = static_cast<char>(0x04);     // 声明长度不变
-    stream.resize(stream.size() - 2);        // 中段截断
+    // Layout: 3 x [tag 0x0A][len 0x04][entry 4B], 6B per entry; take [len][entry1] and cut
+    // 2 bytes off entry1's tail (the entry is cut mid-way)
+    std::string stream = bytes.substr(1, 5); // len(0x04) + first 4B of entry1
+    stream[0] = static_cast<char>(0x04);     // declared length unchanged
+    stream.resize(stream.size() - 2);        // mid-entry truncation
     TruncatedReader in(reinterpret_cast<const uint8_t *>(stream.data()), stream.size());
     UtMapMsg dst;
     EXPECT_TRUE((SerialStruct::SerialDetail::ReadMap<static_cast<uint32_t>(SerialStruct::flags::s),
         static_cast<uint32_t>(SerialStruct::flags::s)>(SerialStruct::WireType::LENGTH_DELIMETED,
         dst.kv, in)));
-    EXPECT_EQ(dst.kv.count(1), 1u); // 条目存在；值域未在流中完整出现，不可断言数值
+    // the entry exists; its value never fully appears in the stream, so no numeric assertion
+    EXPECT_EQ(dst.kv.count(1), 1u);
 }
 
-// 声明长度 > 实际数据：旧实现下 AvailableBytes 永远为正、解析空转插空对（OOM）；
-// 新实现（LimitedReader 截断清零 + ReadMap 零进度守卫）保证有限步终止。
-// 主机实测（同一份头文件）：返回 true，最后写入的完整条目保留（{3,33}）
+// Declared length > actual data: under the old implementation AvailableBytes stayed positive
+// and parsing spun inserting empty pairs (OOM). The new implementation (LimitedReader zeroing
+// the limit on truncation + ReadMap zero-progress guard) guarantees finite termination.
+// Measured on host (same header): returns true, the last fully-written entry is kept ({3,33})
 HWTEST_F(SerialMapRobustnessTest, Map_InflatedDeclaredSize_Terminates, TestSize.Level0)
 {
     UtMapMsg src;
     src.kv = { {1, 11}, {2, 22}, {3, 33} };
     std::string bytes = SerialStruct::SerializeToString(src);
-    // 布局：3 × [tag][len][entry]；取全部 [len][entry...]，把声明的 map 长度放大
+    // Layout: 3 x [tag][len][entry]; take all of [len][entry...] and enlarge the declared map length
     ASSERT_GT(bytes.size(), 2u);
-    std::string stream = bytes.substr(1); // len varint(0x04) + 3 个 [tag][len][entry]
-    stream[0] = static_cast<char>(static_cast<uint8_t>(0x04) + 100); // 声明 116 >> 实际
+    std::string stream = bytes.substr(1); // len varint(0x04) + three [tag][len][entry] groups
+    stream[0] = static_cast<char>(static_cast<uint8_t>(0x04) + 100); // declares 116 >> actual
     TruncatedReader in(reinterpret_cast<const uint8_t *>(stream.data()), stream.size());
     UtMapMsg dst;
     EXPECT_TRUE((SerialStruct::SerialDetail::ReadMap<static_cast<uint32_t>(SerialStruct::flags::s),
         static_cast<uint32_t>(SerialStruct::flags::s)>(SerialStruct::WireType::LENGTH_DELIMETED,
         dst.kv, in)));
-    EXPECT_FALSE(dst.kv.empty()); // 有限步终止且至少保留最后写入的完整条目
-    EXPECT_EQ(dst.kv.count(3), 1u); // 主机实测：保留 {3,33}
+    EXPECT_FALSE(dst.kv.empty()); // terminates in finitely many steps and keeps at least the last complete entry
+    EXPECT_EQ(dst.kv.count(3), 1u); // measured on host: {3,33} is kept
     EXPECT_EQ(dst.kv.at(3), 33);
 }
 
-// LimitedReader：parent 提前耗尽 → limit 同步清零（旧实现保持正值 → 上层空转）
+// LimitedReader: parent exhausted early -> the limit is zeroed in sync (the old
+// implementation kept it positive -> the upper layer spun)
 HWTEST_F(SerialMapRobustnessTest, LimitedReader_ParentExhausted_ClearsLimit, TestSize.Level0)
 {
     const uint8_t data[4] = { 1, 2, 3, 4 };
     TruncatedReader parent(data, sizeof(data));
     SerialStruct::SerialDetail::LimitedReader limited(parent, 16);
     uint8_t out[8] = { 0 };
-    EXPECT_EQ(limited.Read(out, sizeof(out)), 4u); // parent 只有 4 字节
-    EXPECT_EQ(limited.AvailableBytes(), 0u);       // 旧实现返回 12 → 上层死循环
+    EXPECT_EQ(limited.Read(out, sizeof(out)), 4u); // the parent only has 4 bytes
+    EXPECT_EQ(limited.AvailableBytes(), 0u);       // the old implementation returned 12 -> upper-layer infinite loop
     EXPECT_EQ(limited.Read(out, sizeof(out)), 0u);
 }
 } // namespace Hdc

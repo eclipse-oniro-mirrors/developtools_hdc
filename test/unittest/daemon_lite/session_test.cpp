@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -253,7 +253,7 @@ HWTEST_F(SessionBaseTest, AdminTask_AllOps, TestSize.Level0) {
     hSession->mapTask = new std::map<uint32_t, HTaskInfo>();
     HTaskInfo task1 = new TaskInformation();
     task1->channelId = 0x10;
-    // 重复 ADD 走 BeginRemoveTask：需要一个活 loop 挂重试定时器
+    // Duplicate ADD goes through BeginRemoveTask: a live loop is needed to arm the retry timer
     task1->runLoop = &sessionBase->loopMain;
     task1->ownerSessionClass = sessionBase;
     task1->sessionId = 0x5555;
@@ -263,9 +263,10 @@ HWTEST_F(SessionBaseTest, AdminTask_AllOps, TestSize.Level0) {
     EXPECT_EQ(hSession->mapTask->size(), 1);
     EXPECT_EQ(sessionBase->AdminTask(OP_QUERY, hSession, 0x10, nullptr), task1);
     EXPECT_EQ(sessionBase->AdminTask(OP_ADD, hSession, 0x10, task2), task2);
-    // 重复 ADD 的旧实现裸 `delete it->second`：活任务继续解引用已释放的
-    // TaskInformation（channelId 对端可控）且任务对象自身泄漏。新实现把旧任务
-    // 送入 BeginRemoveTask（立即 StopTask + 延迟删除），可观测态是 taskStop 置位
+    // The old implementation of duplicate ADD did a bare `delete it->second`: a live task
+    // kept dereferencing the freed TaskInformation (channelId is peer-controllable) and the
+    // task object itself leaked. The new implementation routes the old task into
+    // BeginRemoveTask (immediate StopTask + delayed delete); the observable state is taskStop set
     EXPECT_TRUE(task1->taskStop);
     EXPECT_EQ(hSession->mapTask->size(), 1);
     EXPECT_EQ(sessionBase->AdminTask(OP_QUERY, hSession, 0x10, nullptr), task2);
@@ -580,13 +581,13 @@ void HdcSessionBaseTest::TearDownTestCase() {}
 void HdcSessionBaseTest::SetUp() {}
 void HdcSessionBaseTest::TearDown() {}
 
-// 构造/析构：daemon 模式、1 线程，不崩溃（构造启动 uv loop，析构清理）
+// Ctor/dtor: daemon mode, 1 thread, must not crash (ctor starts the uv loop, dtor cleans up)
 HWTEST_F(HdcSessionBaseTest, ConstructorDaemon_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcSessionBase s(false, 1));
 }
 
-// AdminSession：查询不存在的 sessionId → 返回 nullptr（覆盖 OP_QUERY 未命中分支）
+// AdminSession: querying a non-existent sessionId -> nullptr (covers the OP_QUERY miss branch)
 HWTEST_F(HdcSessionBaseTest, AdminSession_QueryUnknown_ReturnsNull, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -594,7 +595,7 @@ HWTEST_F(HdcSessionBaseTest, AdminSession_QueryUnknown_ReturnsNull, TestSize.Lev
 }
 
 #ifdef HDC_HOST
-// PrintAllSessionConnection：无会话时不崩溃（空遍历分支）
+// PrintAllSessionConnection: must not crash with no sessions (empty iteration branch)
 HWTEST_F(HdcSessionBaseTest, PrintAllSessionConnection_NoSession_NoCrash, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -602,28 +603,28 @@ HWTEST_F(HdcSessionBaseTest, PrintAllSessionConnection_NoSession_NoCrash, TestSi
 }
 #endif
 
-// ClearSessions：初始无会话，不崩溃
+// ClearSessions: no sessions initially, must not crash
 HWTEST_F(HdcSessionBaseTest, ClearSessions_Initial_NoCrash, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_NO_FATAL_FAILURE(s.ClearSessions());
 }
 
-// WantRestart：初始返回 false
+// WantRestart: initially returns false
 HWTEST_F(HdcSessionBaseTest, WantRestart_Initial_False, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_FALSE(s.WantRestart());
 }
 
-// FreeSession：不存在的 sessionId 不崩溃
+// FreeSession: a non-existent sessionId must not crash
 HWTEST_F(HdcSessionBaseTest, FreeSession_Unknown_NoCrash, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_NO_FATAL_FAILURE(s.FreeSession(99999));
 }
 
-// gmock 子类：用于打桩 HdcSessionBase 的 virtual 方法
+// gmock subclass: stubs the virtual methods of HdcSessionBase
 class MockSession : public HdcSessionBase {
 public:
     MockSession(bool srv, size_t n) : HdcSessionBase(srv, n) {}
@@ -635,10 +636,10 @@ public:
     MOCK_METHOD0(OnUSBDisconnectExit, void());
 };
 
-// EnumUSBDeviceRegister 回调桩
+// EnumUSBDeviceRegister callback stub
 static EnumCallbackResult DummyEnumCb(HSession) { return EnumCallbackResult{}; }
 
-// 与 HdcSessionBase::PayloadHead（protected）布局一致的本地结构，便于构造测试包
+// Local struct matching the (protected) HdcSessionBase::PayloadHead layout, to build test packets
 struct UtPayloadHead {
     uint8_t flag[2];
     uint8_t reserve[2];
@@ -647,7 +648,7 @@ struct UtPayloadHead {
     uint32_t dataSize;
 } __attribute__((packed));
 
-// 构造：server 模式，不崩溃（host 侧 libusb_init，需 HDC_HOST）
+// Ctor: server mode, must not crash (host-side libusb_init, requires HDC_HOST)
 HWTEST_F(HdcSessionBaseTest, Ctor_Server_NoCrash, TestSize.Level0)
 {
 #ifdef HDC_HOST
@@ -657,13 +658,13 @@ HWTEST_F(HdcSessionBaseTest, Ctor_Server_NoCrash, TestSize.Level0)
 #endif
 }
 
-// 构造：线程数超上限被钳到 SIZE_THREAD_POOL_MAX，不崩溃
+// Ctor: thread count over the limit is clamped to SIZE_THREAD_POOL_MAX, must not crash
 HWTEST_F(HdcSessionBaseTest, Ctor_ThreadPoolClampedMax_NoCrash, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(HdcSessionBase s(false, 99999));
 }
 
-// AdminSession：OP_ADD 后 OP_QUERY 命中
+// AdminSession: OP_QUERY hits after OP_ADD
 HWTEST_F(HdcSessionBaseTest, AdminSession_AddAndQuery, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -674,7 +675,7 @@ HWTEST_F(HdcSessionBaseTest, AdminSession_AddAndQuery, TestSize.Level0)
     s.AdminSession(OP_REMOVE, 100, nullptr);
 }
 
-// AdminSession：OP_REMOVE 后 OP_QUERY 未命中
+// AdminSession: OP_QUERY misses after OP_REMOVE
 HWTEST_F(HdcSessionBaseTest, AdminSession_Remove, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -684,14 +685,14 @@ HWTEST_F(HdcSessionBaseTest, AdminSession_Remove, TestSize.Level0)
     EXPECT_EQ(s.AdminSession(OP_QUERY, 200, nullptr), nullptr);
 }
 
-// AdminSession：OP_QUERY_REF 未知 sessionId → null
+// AdminSession: OP_QUERY_REF with an unknown sessionId -> null
 HWTEST_F(HdcSessionBaseTest, AdminSession_QueryRefUnknown, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_EQ(s.AdminSession(OP_QUERY_REF, 8888, nullptr), nullptr);
 }
 
-// AdminSession：OP_QUERY_REF 命中并自增 ref
+// AdminSession: OP_QUERY_REF hits and increments ref
 HWTEST_F(HdcSessionBaseTest, AdminSession_QueryRefKnown, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -703,7 +704,7 @@ HWTEST_F(HdcSessionBaseTest, AdminSession_QueryRefKnown, TestSize.Level0)
     s.AdminSession(OP_REMOVE, 300, nullptr);
 }
 
-// AdminSession：OP_UPDATE 用新 session 替换旧 session
+// AdminSession: OP_UPDATE replaces the old session with the new one
 HWTEST_F(HdcSessionBaseTest, AdminSession_Update, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -717,28 +718,28 @@ HWTEST_F(HdcSessionBaseTest, AdminSession_Update, TestSize.Level0)
     EXPECT_EQ(s.AdminSession(OP_QUERY, 400, nullptr), nullptr);
 }
 
-// AdminSession：OP_PRINT（host 侧 PrintSession 空表），不崩溃
+// AdminSession: OP_PRINT (host-side PrintSession on an empty table), must not crash
 HWTEST_F(HdcSessionBaseTest, AdminSession_Print_NoCrash, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_EQ(s.AdminSession(OP_PRINT, 99999, nullptr), nullptr);
 }
 
-// AdminSession：OP_VOTE_RESET 未知 sessionId → 跳过 VoteReset，返回 null（不 abort）
+// AdminSession: OP_VOTE_RESET with an unknown sessionId -> skips VoteReset, returns null (no abort)
 HWTEST_F(HdcSessionBaseTest, AdminSession_VoteResetUnknown, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_EQ(s.AdminSession(OP_VOTE_RESET, 7777, nullptr), nullptr);
 }
 
-// AdminSession：未覆盖的 op（OP_GET_STRLIST）走 default，返回 null
+// AdminSession: an uncovered op (OP_GET_STRLIST) falls through to default, returns null
 HWTEST_F(HdcSessionBaseTest, AdminSession_DefaultOp, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_EQ(s.AdminSession(OP_GET_STRLIST, 1, nullptr), nullptr);
 }
 
-// Send：未知 sessionId → ERR_SESSION_NOFOUND
+// Send: unknown sessionId -> ERR_SESSION_NOFOUND
 HWTEST_F(HdcSessionBaseTest, Send_NoSession, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -746,7 +747,7 @@ HWTEST_F(HdcSessionBaseTest, Send_NoSession, TestSize.Level0)
     EXPECT_EQ(s.Send(6666, 0, CMD_KERNEL_ECHO, d, 2), ERR_SESSION_NOFOUND);
 }
 
-// SendByProtocol：isDead → 删 buf 并返回 ERR_SESSION_NOFOUND
+// SendByProtocol: isDead -> deletes buf and returns ERR_SESSION_NOFOUND
 HWTEST_F(HdcSessionBaseTest, SendByProtocol_DeadSession, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -756,7 +757,7 @@ HWTEST_F(HdcSessionBaseTest, SendByProtocol_DeadSession, TestSize.Level0)
     EXPECT_EQ(s.SendByProtocol(&hs, buf, 4), ERR_SESSION_NOFOUND);
 }
 
-// SendByProtocol：classModule 为 null → ERR_SESSION_NOFOUND
+// SendByProtocol: null classModule -> ERR_SESSION_NOFOUND
 HWTEST_F(HdcSessionBaseTest, SendByProtocol_NullClassModule, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -767,7 +768,7 @@ HWTEST_F(HdcSessionBaseTest, SendByProtocol_NullClassModule, TestSize.Level0)
     EXPECT_EQ(s.SendByProtocol(&hs, buf, 4), ERR_SESSION_NOFOUND);
 }
 
-// SendByProtocol：未知 connType → default 分支返回 ERR_GENERIC
+// SendByProtocol: unknown connType -> default branch returns ERR_GENERIC
 HWTEST_F(HdcSessionBaseTest, SendByProtocol_DefaultConnType, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -780,7 +781,7 @@ HWTEST_F(HdcSessionBaseTest, SendByProtocol_DefaultConnType, TestSize.Level0)
     EXPECT_EQ(s.SendByProtocol(&hs, buf, 4), ERR_GENERIC);
 }
 
-// OnRead：包头 magic 错误 → ERR_BUF_CHECK
+// OnRead: wrong head magic -> ERR_BUF_CHECK
 HWTEST_F(HdcSessionBaseTest, OnRead_BadFlag, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -791,7 +792,7 @@ HWTEST_F(HdcSessionBaseTest, OnRead_BadFlag, TestSize.Level0)
     EXPECT_EQ(s.OnRead(&hs, buf, sizeof(buf)), ERR_BUF_CHECK);
 }
 
-// OnRead：payloadHeadSize==0 → ERR_BUF_CHECK
+// OnRead: payloadHeadSize==0 -> ERR_BUF_CHECK
 HWTEST_F(HdcSessionBaseTest, OnRead_ZeroPayloadSize, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -802,7 +803,7 @@ HWTEST_F(HdcSessionBaseTest, OnRead_ZeroPayloadSize, TestSize.Level0)
     EXPECT_EQ(s.OnRead(&hs, buf, sizeof(buf)), ERR_BUF_CHECK);
 }
 
-// OnRead：payloadHeadSize 超过 HDC_BUF_MAX_BYTES → ERR_BUF_CHECK
+// OnRead: payloadHeadSize over HDC_BUF_MAX_BYTES -> ERR_BUF_CHECK
 HWTEST_F(HdcSessionBaseTest, OnRead_Oversize, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -811,12 +812,12 @@ HWTEST_F(HdcSessionBaseTest, OnRead_Oversize, TestSize.Level0)
     buf[1] = 'W';
     auto *ph = reinterpret_cast<UtPayloadHead *>(buf);
     ph->headSize = htons(1);
-    ph->dataSize = htonl(0x7FFFFFFF);  // INT_MAX，加 headSize 后溢出
+    ph->dataSize = htonl(0x7FFFFFFF);  // INT_MAX; overflows once headSize is added
     HdcSession hs;
     EXPECT_EQ(s.OnRead(&hs, buf, sizeof(buf)), ERR_BUF_CHECK);
 }
 
-// OnRead：数据不足一整包 → 返回 0（等待更多数据）
+// OnRead: less than a full packet -> returns 0 (waiting for more data)
 HWTEST_F(HdcSessionBaseTest, OnRead_PartialPacket, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -827,12 +828,12 @@ HWTEST_F(HdcSessionBaseTest, OnRead_PartialPacket, TestSize.Level0)
     ph->headSize = htons(10);
     ph->dataSize = htonl(0);
     int packetHeadSize = sizeof(UtPayloadHead);
-    int bufLen = packetHeadSize + 5;  // 不足 10 字节载荷
+    int bufLen = packetHeadSize + 5;  // short of the 10-byte payload
     HdcSession hs;
     EXPECT_EQ(s.OnRead(&hs, buf, bufLen), 0);
 }
 
-// FetchIOBuf：read<0 → ERR_IO_FAIL
+// FetchIOBuf: read<0 -> ERR_IO_FAIL
 HWTEST_F(HdcSessionBaseTest, FetchIOBuf_NegativeRead, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -842,7 +843,7 @@ HWTEST_F(HdcSessionBaseTest, FetchIOBuf_NegativeRead, TestSize.Level0)
     EXPECT_EQ(s.FetchIOBuf(&hs, ioBuf, -1), ERR_IO_FAIL);
 }
 
-// FetchIOBuf：read=0 且无缓冲数据 → 返回 0
+// FetchIOBuf: read=0 with no buffered data -> returns 0
 HWTEST_F(HdcSessionBaseTest, FetchIOBuf_NormalEmpty, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -852,7 +853,7 @@ HWTEST_F(HdcSessionBaseTest, FetchIOBuf_NormalEmpty, TestSize.Level0)
     EXPECT_EQ(s.FetchIOBuf(&hs, ioBuf, 0), 0);
 }
 
-// FetchIOBuf(isEncrypt=true)：classSSL 为 null → ERR_GENERIC（需 HDC_SUPPORT_ENCRYPT_TCP）
+// FetchIOBuf(isEncrypt=true): null classSSL -> ERR_GENERIC (requires HDC_SUPPORT_ENCRYPT_TCP)
 HWTEST_F(HdcSessionBaseTest, FetchIOBuf_EncryptedTrue, TestSize.Level0)
 {
 #ifdef HDC_SUPPORT_ENCRYPT_TCP
@@ -867,7 +868,7 @@ HWTEST_F(HdcSessionBaseTest, FetchIOBuf_EncryptedTrue, TestSize.Level0)
 #endif
 }
 
-// FetchIOBuf(isEncrypt=false)：委托给三参重载，read=0 → 0（需 HDC_SUPPORT_ENCRYPT_TCP）
+// FetchIOBuf(isEncrypt=false): delegates to the 3-arg overload, read=0 -> 0 (requires HDC_SUPPORT_ENCRYPT_TCP)
 HWTEST_F(HdcSessionBaseTest, FetchIOBuf_EncryptedFalse, TestSize.Level0)
 {
 #ifdef HDC_SUPPORT_ENCRYPT_TCP
@@ -881,7 +882,7 @@ HWTEST_F(HdcSessionBaseTest, FetchIOBuf_EncryptedFalse, TestSize.Level0)
 #endif
 }
 
-// DispatchSessionThreadCommand：SP_JDWP_NEWFD → 走 JdwpNewFileDescriptor（no-op）
+// DispatchSessionThreadCommand: SP_JDWP_NEWFD -> JdwpNewFileDescriptor (no-op)
 HWTEST_F(HdcSessionBaseTest, DispatchSessionThreadCommand_JdwpNewFd, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -889,7 +890,7 @@ HWTEST_F(HdcSessionBaseTest, DispatchSessionThreadCommand_JdwpNewFd, TestSize.Le
     EXPECT_TRUE(s.DispatchSessionThreadCommand(&b, 1));
 }
 
-// DispatchSessionThreadCommand：SP_ARK_NEWFD
+// DispatchSessionThreadCommand: SP_ARK_NEWFD
 HWTEST_F(HdcSessionBaseTest, DispatchSessionThreadCommand_ArkNewFd, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -897,7 +898,7 @@ HWTEST_F(HdcSessionBaseTest, DispatchSessionThreadCommand_ArkNewFd, TestSize.Lev
     EXPECT_TRUE(s.DispatchSessionThreadCommand(&b, 1));
 }
 
-// DispatchSessionThreadCommand：未知 flag → default 分支，返回 true
+// DispatchSessionThreadCommand: unknown flag -> default branch, returns true
 HWTEST_F(HdcSessionBaseTest, DispatchSessionThreadCommand_Default, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -905,7 +906,7 @@ HWTEST_F(HdcSessionBaseTest, DispatchSessionThreadCommand_Default, TestSize.Leve
     EXPECT_TRUE(s.DispatchSessionThreadCommand(&b, 1));
 }
 
-// DispatchMainThreadCommand：SP_ATTACH_CHANNEL，daemon 侧 → break，返回 true
+// DispatchMainThreadCommand: SP_ATTACH_CHANNEL on the daemon side -> break, returns true
 HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_AttachChannel_Daemon, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -916,11 +917,11 @@ HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_AttachChannel_Daemon, Tes
     EXPECT_TRUE(s.DispatchMainThreadCommand(&hs, &ctrl));
 }
 
-// DispatchMainThreadCommand：SP_ATTACH_CHANNEL，server 侧 → AttachChannel（no-op）
+// DispatchMainThreadCommand: SP_ATTACH_CHANNEL on the server side -> AttachChannel (no-op)
 HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_AttachChannel_Server, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
-    s.serverOrDaemon = true;  // 避免 server 构造触发 libusb_init
+    s.serverOrDaemon = true;  // avoids libusb_init in the server ctor
     HdcSession hs;
     HdcSessionBase::CtrlStruct ctrl = {};
     ctrl.command = SP_ATTACH_CHANNEL;
@@ -928,7 +929,7 @@ HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_AttachChannel_Server, Tes
     EXPECT_TRUE(s.DispatchMainThreadCommand(&hs, &ctrl));
 }
 
-// DispatchMainThreadCommand：SP_DEATCH_CHANNEL，daemon 侧 → break
+// DispatchMainThreadCommand: SP_DEATCH_CHANNEL on the daemon side -> break
 HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_DetachChannel_Daemon, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -939,11 +940,11 @@ HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_DetachChannel_Daemon, Tes
     EXPECT_TRUE(s.DispatchMainThreadCommand(&hs, &ctrl));
 }
 
-// DispatchMainThreadCommand：SP_DEATCH_CHANNEL，server 侧 → DetachChannel（no-op）
+// DispatchMainThreadCommand: SP_DEATCH_CHANNEL on the server side -> DetachChannel (no-op)
 HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_DetachChannel_Server, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
-    s.serverOrDaemon = true;  // 避免 server 构造触发 libusb_init
+    s.serverOrDaemon = true;  // avoids libusb_init in the server ctor
     HdcSession hs;
     HdcSessionBase::CtrlStruct ctrl = {};
     ctrl.command = SP_DEATCH_CHANNEL;
@@ -951,7 +952,7 @@ HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_DetachChannel_Server, Tes
     EXPECT_TRUE(s.DispatchMainThreadCommand(&hs, &ctrl));
 }
 
-// DispatchMainThreadCommand：未知 command → default，返回 false
+// DispatchMainThreadCommand: unknown command -> default, returns false
 HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_Default, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -961,7 +962,7 @@ HWTEST_F(HdcSessionBaseTest, DispatchMainThreadCommand_Default, TestSize.Level0)
     EXPECT_FALSE(s.DispatchMainThreadCommand(&hs, &ctrl));
 }
 
-// SetFeature：connType=CONN_USB，buf 非空
+// SetFeature: connType=CONN_USB, buf is non-empty
 HWTEST_F(HdcSessionBaseTest, SetFeature_ConnUsb, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -970,7 +971,7 @@ HWTEST_F(HdcSessionBaseTest, SetFeature_ConnUsb, TestSize.Level0)
     EXPECT_FALSE(hs.buf.empty());
 }
 
-// SetFeature：connType=CONN_TCP
+// SetFeature: connType=CONN_TCP
 HWTEST_F(HdcSessionBaseTest, SetFeature_ConnTcp, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -979,7 +980,7 @@ HWTEST_F(HdcSessionBaseTest, SetFeature_ConnTcp, TestSize.Level0)
     EXPECT_FALSE(hs.buf.empty());
 }
 
-// SetFeature：connType=CONN_UNKNOWN
+// SetFeature: connType=CONN_UNKNOWN
 HWTEST_F(HdcSessionBaseTest, SetFeature_ConnUnknown, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -988,7 +989,7 @@ HWTEST_F(HdcSessionBaseTest, SetFeature_ConnUnknown, TestSize.Level0)
     EXPECT_FALSE(hs.buf.empty());
 }
 
-// SetFeature：connType 超过 CONN_UNKNOWN → 取 CONN_UNKNOWN
+// SetFeature: connType beyond CONN_UNKNOWN -> uses CONN_UNKNOWN
 HWTEST_F(HdcSessionBaseTest, SetFeature_ConnExceeds, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -997,7 +998,7 @@ HWTEST_F(HdcSessionBaseTest, SetFeature_ConnExceeds, TestSize.Level0)
     EXPECT_FALSE(hs.buf.empty());
 }
 
-// SetFeature：开启心跳开关 → feature 含 FEATURE_HEARTBEAT
+// SetFeature: heartbeat switch on -> feature contains FEATURE_HEARTBEAT
 HWTEST_F(HdcSessionBaseTest, SetFeature_WithHeartbeat, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1008,7 +1009,7 @@ HWTEST_F(HdcSessionBaseTest, SetFeature_WithHeartbeat, TestSize.Level0)
     EXPECT_FALSE(hs.buf.empty());
 }
 
-// WorkThreadInitSession：isCheck=false → version 带 hash
+// WorkThreadInitSession: isCheck=false -> version carries the hash
 HWTEST_F(HdcSessionBaseTest, WorkThreadInitSession_Normal, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1022,7 +1023,7 @@ HWTEST_F(HdcSessionBaseTest, WorkThreadInitSession_Normal, TestSize.Level0)
     EXPECT_FALSE(shake.version.empty());
 }
 
-// WorkThreadInitSession：isCheck=true → version 不设置
+// WorkThreadInitSession: isCheck=true -> version is not set
 HWTEST_F(HdcSessionBaseTest, WorkThreadInitSession_IsCheck, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1034,7 +1035,7 @@ HWTEST_F(HdcSessionBaseTest, WorkThreadInitSession_IsCheck, TestSize.Level0)
     EXPECT_TRUE(shake.version.empty());
 }
 
-// NeedNewTaskInfo：daemon 侧 CMD_SHELL_INIT → true
+// NeedNewTaskInfo: CMD_SHELL_INIT on the daemon side -> true
 HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_ShellInitDaemon, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1043,7 +1044,7 @@ HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_ShellInitDaemon, TestSize.Level0)
     EXPECT_FALSE(master);
 }
 
-// NeedNewTaskInfo：CMD_KERNEL_WAKEUP_SLAVETASK → true
+// NeedNewTaskInfo: CMD_KERNEL_WAKEUP_SLAVETASK -> true
 HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_WakeupSlave, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1052,7 +1053,7 @@ HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_WakeupSlave, TestSize.Level0)
     EXPECT_FALSE(master);
 }
 
-// NeedNewTaskInfo：CMD_FILE_INIT → true 且 masterTask=true
+// NeedNewTaskInfo: CMD_FILE_INIT -> true with masterTask=true
 HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_FileInitMaster, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1061,7 +1062,7 @@ HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_FileInitMaster, TestSize.Level0)
     EXPECT_TRUE(master);
 }
 
-// NeedNewTaskInfo：未知 command → false
+// NeedNewTaskInfo: unknown command -> false
 HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_Default, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1070,7 +1071,8 @@ HWTEST_F(HdcSessionBaseTest, NeedNewTaskInfo_Default, TestSize.Level0)
     EXPECT_FALSE(master);
 }
 
-// GetOs：设备上返回非空平台串；主机侧 adapter 无属性源返回空（此处仅验证不崩溃）
+// GetOs: non-empty platform string on-device; empty on host where the adapter has no property
+// source (only verifies no crash here)
 HWTEST_F(HdcSessionBaseTest, GetOs_NoCrash, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1078,7 +1080,7 @@ HWTEST_F(HdcSessionBaseTest, GetOs_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE((void)os);
 }
 
-// GetSessionPseudoUid：两次调用均非 0
+// GetSessionPseudoUid: both calls return non-zero
 HWTEST_F(HdcSessionBaseTest, GetSessionPseudoUid_NonZero, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1086,7 +1088,7 @@ HWTEST_F(HdcSessionBaseTest, GetSessionPseudoUid_NonZero, TestSize.Level0)
     EXPECT_NE(s.GetSessionPseudoUid(), 0u);
 }
 
-// BuildCtrlString：正常数据 → 返回 sizeof(CtrlStruct)
+// BuildCtrlString: normal data -> returns sizeof(CtrlStruct)
 HWTEST_F(HdcSessionBaseTest, BuildCtrlString_Normal, TestSize.Level0)
 {
     uint8_t d[] = {1, 2, 3};
@@ -1094,21 +1096,21 @@ HWTEST_F(HdcSessionBaseTest, BuildCtrlString_Normal, TestSize.Level0)
     EXPECT_EQ(v.size(), sizeof(HdcSessionBase::CtrlStruct));
 }
 
-// BuildCtrlString：dataSize=0 → 返回 sizeof(CtrlStruct)
+// BuildCtrlString: dataSize=0 -> returns sizeof(CtrlStruct)
 HWTEST_F(HdcSessionBaseTest, BuildCtrlString_DataSizeZero, TestSize.Level0)
 {
     auto v = HdcSessionBase::BuildCtrlString(SP_START_SESSION, 1, nullptr, 0);
     EXPECT_EQ(v.size(), sizeof(HdcSessionBase::CtrlStruct));
 }
 
-// BuildCtrlString：dataSize 超过 BUF_SIZE_MICRO → 空 vector
+// BuildCtrlString: dataSize over BUF_SIZE_MICRO -> empty vector
 HWTEST_F(HdcSessionBaseTest, BuildCtrlString_DataSizeExceeds, TestSize.Level0)
 {
     auto v = HdcSessionBase::BuildCtrlString(SP_START_SESSION, 1, nullptr, BUF_SIZE_MICRO + 1);
     EXPECT_TRUE(v.empty());
 }
 
-// TryRemoveTask：taskFree=true → 直接返回 true
+// TryRemoveTask: taskFree=true -> returns true directly
 HWTEST_F(HdcSessionBaseTest, TryRemoveTask_AlreadyFree, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1117,7 +1119,7 @@ HWTEST_F(HdcSessionBaseTest, TryRemoveTask_AlreadyFree, TestSize.Level0)
     EXPECT_TRUE(s.TryRemoveTask(&t));
 }
 
-// TryRemoveTask：RemoveInstanceTask 默认返回 true → 置 taskFree 并返回 true
+// TryRemoveTask: RemoveInstanceTask returns true by default -> sets taskFree and returns true
 HWTEST_F(HdcSessionBaseTest, TryRemoveTask_RemoveInstanceTrue, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1126,7 +1128,7 @@ HWTEST_F(HdcSessionBaseTest, TryRemoveTask_RemoveInstanceTrue, TestSize.Level0)
     EXPECT_TRUE(t.taskFree);
 }
 
-// TryRemoveTask：RemoveInstanceTask 返回 false → 返回 false，taskFree 不变
+// TryRemoveTask: RemoveInstanceTask returns false -> returns false, taskFree unchanged
 HWTEST_F(HdcSessionBaseTest, TryRemoveTask_RemoveInstanceFalse, TestSize.Level0)
 {
     MockSession s(false, 1);
@@ -1136,14 +1138,14 @@ HWTEST_F(HdcSessionBaseTest, TryRemoveTask_RemoveInstanceFalse, TestSize.Level0)
     EXPECT_FALSE(t.taskFree);
 }
 
-// BeginRemoveTask：null hTask → 早返回
+// BeginRemoveTask: null hTask -> early return
 HWTEST_F(HdcSessionBaseTest, BeginRemoveTask_Null, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_NO_FATAL_FAILURE(s.BeginRemoveTask(nullptr));
 }
 
-// BeginRemoveTask：taskFree=true → 早返回
+// BeginRemoveTask: taskFree=true -> early return
 HWTEST_F(HdcSessionBaseTest, BeginRemoveTask_TaskFree, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1152,7 +1154,7 @@ HWTEST_F(HdcSessionBaseTest, BeginRemoveTask_TaskFree, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(s.BeginRemoveTask(&t));
 }
 
-// BeginRemoveTask：taskStop=true → 早返回
+// BeginRemoveTask: taskStop=true -> early return
 HWTEST_F(HdcSessionBaseTest, BeginRemoveTask_TaskStop, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1161,17 +1163,17 @@ HWTEST_F(HdcSessionBaseTest, BeginRemoveTask_TaskStop, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(s.BeginRemoveTask(&t));
 }
 
-// ClearOwnTasks：空 mapTask，channelIDInput=0 → 无操作
+// ClearOwnTasks: empty mapTask, channelIDInput=0 -> no-op
 HWTEST_F(HdcSessionBaseTest, ClearOwnTasks_NoTasks, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     HdcSession hs;
     hs.mapTask = new map<uint32_t, HTaskInfo>();
     EXPECT_NO_FATAL_FAILURE(s.ClearOwnTasks(&hs, 0));
-    // mapTask 由 HdcSession 析构释放
+    // mapTask is freed by the HdcSession destructor
 }
 
-// ClearOwnTasks：空 mapTask，channelIDInput 非零未命中 → 无操作
+// ClearOwnTasks: empty mapTask, non-zero channelIDInput misses -> no-op
 HWTEST_F(HdcSessionBaseTest, ClearOwnTasks_SingleChannelNotFound, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1180,7 +1182,7 @@ HWTEST_F(HdcSessionBaseTest, ClearOwnTasks_SingleChannelNotFound, TestSize.Level
     EXPECT_NO_FATAL_FAILURE(s.ClearOwnTasks(&hs, 5));
 }
 
-// AdminTask：OP_ADD 后 OP_QUERY 命中
+// AdminTask: OP_QUERY hits after OP_ADD
 HWTEST_F(HdcSessionBaseTest, AdminTask_AddAndQuery, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1192,7 +1194,7 @@ HWTEST_F(HdcSessionBaseTest, AdminTask_AddAndQuery, TestSize.Level0)
     s.AdminTask(OP_REMOVE, &hs, 100, nullptr);
 }
 
-// AdminTask：OP_REMOVE 后 OP_QUERY 未命中
+// AdminTask: OP_QUERY misses after OP_REMOVE
 HWTEST_F(HdcSessionBaseTest, AdminTask_Remove, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1204,7 +1206,7 @@ HWTEST_F(HdcSessionBaseTest, AdminTask_Remove, TestSize.Level0)
     EXPECT_EQ(s.AdminTask(OP_QUERY, &hs, 100, nullptr), nullptr);
 }
 
-// AdminTask：OP_VOTE_RESET → 转发 AdminSession（未知 sid 返回 null）
+// AdminTask: OP_VOTE_RESET -> forwards to AdminSession (unknown sid returns null)
 HWTEST_F(HdcSessionBaseTest, AdminTask_VoteReset, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1213,7 +1215,7 @@ HWTEST_F(HdcSessionBaseTest, AdminTask_VoteReset, TestSize.Level0)
     EXPECT_EQ(s.AdminTask(OP_VOTE_RESET, &hs, 0, nullptr), nullptr);
 }
 
-// AdminTask：未知 op → default，返回 null
+// AdminTask: unknown op -> default, returns null
 HWTEST_F(HdcSessionBaseTest, AdminTask_Default, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1222,7 +1224,7 @@ HWTEST_F(HdcSessionBaseTest, AdminTask_Default, TestSize.Level0)
     EXPECT_EQ(s.AdminTask(OP_CLEAR, &hs, 0, nullptr), nullptr);
 }
 
-// FreeSessionByConnectType：CONN_USB 且 hUSB 为 null → 早返回
+// FreeSessionByConnectType: CONN_USB with null hUSB -> early return
 HWTEST_F(HdcSessionBaseTest, FreeSessionByConnectType_UsbNullHUSB, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1232,7 +1234,7 @@ HWTEST_F(HdcSessionBaseTest, FreeSessionByConnectType_UsbNullHUSB, TestSize.Leve
     EXPECT_NO_FATAL_FAILURE(s.FreeSessionByConnectType(&hs));
 }
 
-// FreeSessionByConnectType：CONN_TCP → 无 USB/UART 分支，直接结束
+// FreeSessionByConnectType: CONN_TCP -> no USB/UART branch, returns directly
 HWTEST_F(HdcSessionBaseTest, FreeSessionByConnectType_Tcp, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1241,7 +1243,7 @@ HWTEST_F(HdcSessionBaseTest, FreeSessionByConnectType_Tcp, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(s.FreeSessionByConnectType(&hs));
 }
 
-// FreeSessionByConnectType：CONN_SERIAL 且 hUART 为 null → 早返回
+// FreeSessionByConnectType: CONN_SERIAL with null hUART -> early return
 HWTEST_F(HdcSessionBaseTest, FreeSessionByConnectType_SerialNullHUART, TestSize.Level0)
 {
 #ifdef HDC_SUPPORT_UART
@@ -1255,7 +1257,7 @@ HWTEST_F(HdcSessionBaseTest, FreeSessionByConnectType_SerialNullHUART, TestSize.
 #endif
 }
 
-// ParsePeerSupportFeatures：hSession 为 null → 早返回
+// ParsePeerSupportFeatures: null hSession -> early return
 HWTEST_F(HdcSessionBaseTest, ParsePeerSupportFeatures_NullSession, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1264,7 +1266,7 @@ HWTEST_F(HdcSessionBaseTest, ParsePeerSupportFeatures_NullSession, TestSize.Leve
     EXPECT_NO_FATAL_FAILURE(s.ParsePeerSupportFeatures(hSession, tlv));
 }
 
-// ParsePeerSupportFeatures：无 TAG_SUPPORT_FEATURE → 不修改
+// ParsePeerSupportFeatures: no TAG_SUPPORT_FEATURE -> no modification
 HWTEST_F(HdcSessionBaseTest, ParsePeerSupportFeatures_NoFeature, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1275,7 +1277,7 @@ HWTEST_F(HdcSessionBaseTest, ParsePeerSupportFeatures_NoFeature, TestSize.Level0
     EXPECT_FALSE(hs.heartbeat.GetSupportHeartbeat());
 }
 
-// ParsePeerSupportFeatures：含 heartbeat 特性 → SetSupportHeartbeat(true)
+// ParsePeerSupportFeatures: heartbeat feature present -> SetSupportHeartbeat(true)
 HWTEST_F(HdcSessionBaseTest, ParsePeerSupportFeatures_WithFeature, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1287,7 +1289,7 @@ HWTEST_F(HdcSessionBaseTest, ParsePeerSupportFeatures_WithFeature, TestSize.Leve
     EXPECT_TRUE(hs.heartbeat.GetSupportHeartbeat());
 }
 
-// PostStopInstanceMessage：restart=true → wantRestart=true
+// PostStopInstanceMessage: restart=true -> wantRestart=true
 HWTEST_F(HdcSessionBaseTest, PostStopInstanceMessage_Restart, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1295,7 +1297,7 @@ HWTEST_F(HdcSessionBaseTest, PostStopInstanceMessage_Restart, TestSize.Level0)
     EXPECT_TRUE(s.WantRestart());
 }
 
-// PostStopInstanceMessage：restart=false → wantRestart=false
+// PostStopInstanceMessage: restart=false -> wantRestart=false
 HWTEST_F(HdcSessionBaseTest, PostStopInstanceMessage_NoRestart, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1303,7 +1305,7 @@ HWTEST_F(HdcSessionBaseTest, PostStopInstanceMessage_NoRestart, TestSize.Level0)
     EXPECT_FALSE(s.WantRestart());
 }
 
-// StopHeartbeatWork：心跳开关关闭 → 仅 SetSupportHeartbeat(false)
+// StopHeartbeatWork: heartbeat switch off -> only SetSupportHeartbeat(false)
 HWTEST_F(HdcSessionBaseTest, StopHeartbeatWork_SwitchOff, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1313,7 +1315,7 @@ HWTEST_F(HdcSessionBaseTest, StopHeartbeatWork_SwitchOff, TestSize.Level0)
     EXPECT_FALSE(hs.heartbeat.GetSupportHeartbeat());
 }
 
-// StartHeartbeatWork：心跳开关关闭 → 早返回
+// StartHeartbeatWork: heartbeat switch off -> early return
 HWTEST_F(HdcSessionBaseTest, StartHeartbeatWork_SwitchOff, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
@@ -1322,7 +1324,7 @@ HWTEST_F(HdcSessionBaseTest, StartHeartbeatWork_SwitchOff, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(s.StartHeartbeatWork(&hs));
 }
 
-// SendHeartbeatMsg：不支持心跳且未握手 → 直接返回
+// SendHeartbeatMsg: heartbeat unsupported and not handshaked -> returns directly
 HWTEST_F(HdcSessionBaseTest, SendHeartbeatMsg_NotSupportNotHandshake, TestSize.Level0)
 {
     HdcSession hs;
@@ -1332,7 +1334,7 @@ HWTEST_F(HdcSessionBaseTest, SendHeartbeatMsg_NotSupportNotHandshake, TestSize.L
     EXPECT_NO_FATAL_FAILURE(HdcSessionBase::SendHeartbeatMsg(&t));
 }
 
-// SendHeartbeatMsg：支持心跳但未握手 → 早返回
+// SendHeartbeatMsg: heartbeat supported but not handshaked -> early return
 HWTEST_F(HdcSessionBaseTest, SendHeartbeatMsg_SupportNotHandshake, TestSize.Level0)
 {
     HdcSession hs;
@@ -1343,39 +1345,39 @@ HWTEST_F(HdcSessionBaseTest, SendHeartbeatMsg_SupportNotHandshake, TestSize.Leve
     EXPECT_NO_FATAL_FAILURE(HdcSessionBase::SendHeartbeatMsg(&t));
 }
 
-// LogMsg：格式化日志并经 ServerCommand（默认 true），不崩溃
+// LogMsg: formats the log and goes through ServerCommand (true by default), must not crash
 HWTEST_F(HdcSessionBaseTest, LogMsg_NoCrash, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_NO_FATAL_FAILURE(s.LogMsg(0, 0, MSG_INFO, "ut msg %d", 42));
 }
 
-// QueryUSBDeviceRegister：空 mapSession → null（host 侧）
+// QueryUSBDeviceRegister: empty mapSession -> null (host side)
 HWTEST_F(HdcSessionBaseTest, QueryUSBDeviceRegister_EmptyMap, TestSize.Level0)
 {
 #ifdef HDC_HOST
-    HdcSessionBase s(false, 1);  // daemon 构造避免 libusb_init；空表早返回不依赖 libusb
+    HdcSessionBase s(false, 1);  // daemon ctor avoids libusb_init; empty-table early return needs no libusb
     EXPECT_EQ(s.QueryUSBDeviceRegister(nullptr, 1, 2), nullptr);
 #else
     GTEST_SUCCEED();
 #endif
 }
 
-// EnumUSBDeviceRegister：null 回调 → 早返回
+// EnumUSBDeviceRegister: null callback -> early return
 HWTEST_F(HdcSessionBaseTest, EnumUSBDeviceRegister_NullCallback, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_NO_FATAL_FAILURE(s.EnumUSBDeviceRegister(nullptr));
 }
 
-// EnumUSBDeviceRegister：空 mapSession + 回调 → 无调用
+// EnumUSBDeviceRegister: empty mapSession with a callback -> no invocation
 HWTEST_F(HdcSessionBaseTest, EnumUSBDeviceRegister_EmptyMap, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_NO_FATAL_FAILURE(s.EnumUSBDeviceRegister(DummyEnumCb));
 }
 
-// AllocCallback：零初始化 HSession，分配 ioBuf 不崩溃
+// AllocCallback: zero-initialised HSession, allocating ioBuf must not crash
 HWTEST_F(HdcSessionBaseTest, AllocCallback_NoCrash, TestSize.Level0)
 {
     HdcSession hs;
@@ -1388,14 +1390,14 @@ HWTEST_F(HdcSessionBaseTest, AllocCallback_NoCrash, TestSize.Level0)
     delete[] hs.ioBuf;
 }
 
-// PushAsyncMessage：无 data → 仅构造 AsyncParam，不崩溃
+// PushAsyncMessage: no data -> only builds AsyncParam, must not crash
 HWTEST_F(HdcSessionBaseTest, PushAsyncMessage_EmptyData, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);
     EXPECT_NO_FATAL_FAILURE(s.PushAsyncMessage(0, ASYNC_STOP_MAINLOOP, nullptr, 0));
 }
 
-// PushAsyncMessage：带 data → 拷贝，不崩溃
+// PushAsyncMessage: with data -> copies, must not crash
 HWTEST_F(HdcSessionBaseTest, PushAsyncMessage_WithData, TestSize.Level0)
 {
     HdcSessionBase s(false, 1);

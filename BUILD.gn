@@ -378,6 +378,14 @@ template("build_hdc") {
 # os_level (its conditions block is not consumed by the 6.1 build loader), so
 # under ohos_lite they resolve to empty placeholder groups instead; the real
 # small-system daemon comes from src/daemon_lite:hdcd_lite.
+# Placeholder criterion: a sub_component label needs an ohos_lite empty group
+# only when its target is declared unconditionally with standard-only deps.
+# The remaining labels self-resolve under small gen: the sudo, credential and
+# hdcd_user_permit labels point at groups whose deps are gated by hdc.gni
+# feature flags (all default false; the user_permit flag flips on only when
+# the standard-only ability part is enabled), and hdc_updater is a
+# dependency-free empty static library; their unmodified BUILD.gn files parse
+# as-is under ohos_lite, so no placeholder is added for them.
 if (!defined(ohos_lite)) {
 build_hdc("system") {
 }

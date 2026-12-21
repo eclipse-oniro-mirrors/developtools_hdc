@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -39,8 +39,9 @@ private:
         if (hTaskInfo == nullptr) {
             return nullptr;
         }
-        // loop/status 用 fixture 成员承载：不能指向本函数的栈局部变量——
-        // BuildPTask 返回后它们销毁，runLoop/runLoopStatus 悬空（同 transfer_test 修复）
+        // loop/status live in fixture members: they must not point at this function's stack
+        // locals — those die once BuildPTask returns and runLoop/runLoopStatus dangle (same fix
+        // as transfer_test)
         HdcLoopInit(&loopTask);
         loopStatus = new (std::nothrow) LoopStatus(&loopTask, "not support");
         if (loopStatus == nullptr) {
@@ -275,21 +276,21 @@ HWTEST_F(HdcFileTest, TestSetMasterParameters, TestSize.Level0)
 HWTEST_F(HdcFileTest, TestIsPathInsideSandbox, TestSize.Level0)
 {
     {
-        // case 1: 在沙箱路径
+        // case 1: inside the sandbox path
         const string path = "data/storage/el2/base/com.example.myapplication/data/file.txt";
         const string appDir = "data/storage/el2/base/com.example.myapplication";
         ASSERT_TRUE(mockHdcdFile->IsPathInsideSandbox(path, appDir));
     }
 
     {
-        // case 2: 不在沙箱路径
+        // case 2: outside the sandbox path
         const string path = "data/storage/el2/base/com.example.yourapplication/file.txt";
         const string appDir = "data/storage/el2/base/com.example.myapplication";
         ASSERT_FALSE(mockHdcdFile->IsPathInsideSandbox(path, appDir));
     }
 
     {
-        // case 3: 路径长度小于沙箱路径
+        // case 3: path shorter than the sandbox path
         const string path = "data/local/tmp/file.txt";
         const string appDir = "data/storage/el2/base/com.example.myapplication";
         ASSERT_FALSE(mockHdcdFile->IsPathInsideSandbox(path, appDir));
@@ -353,7 +354,7 @@ HWTEST_F(HdcFileTest, TestCheckBundleAndPath, TestSize.Level0)
     ASSERT_TRUE(result);
 }
 
-// CheckBundleAndPath：daemon 模式（serverOrDaemon=false）不崩溃
+// CheckBundleAndPath: daemon mode (serverOrDaemon=false), must not crash
 HWTEST_F(HdcFileTest, TestCheckBundleAndPath_DaemonMode, TestSize.Level0)
 {
     HdcFile::CtxFile ctxNow;
@@ -361,7 +362,7 @@ HWTEST_F(HdcFileTest, TestCheckBundleAndPath_DaemonMode, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE((void)mockHdcdFile->CheckBundleAndPath());
 }
 
-// CheckBundleAndPath：连续两次调用不崩溃（覆盖重复进入分支）
+// CheckBundleAndPath: two consecutive calls must not crash (covers the re-entry branch)
 HWTEST_F(HdcFileTest, TestCheckBundleAndPath_Twice, TestSize.Level0)
 {
     hTaskInfo->serverOrDaemon = true;
@@ -371,28 +372,28 @@ HWTEST_F(HdcFileTest, TestCheckBundleAndPath_Twice, TestSize.Level0)
 
 // ====== Incremental UT cases (2026) ======
 
-// BeginTransfer：argc < CMD_ARG1_COUNT → false
+// BeginTransfer: argc < CMD_ARG1_COUNT -> false
 HWTEST_F(HdcFileTest, BeginTransfer_TooFewArgs, TestSize.Level0)
 {
     HdcFile::CtxFile context;
     EXPECT_FALSE(mockHdcdFile->BeginTransfer(&context, "single"));
 }
 
-// BeginTransfer：未知选项 → SetMasterParameters 失败 → false
+// BeginTransfer: unknown option -> SetMasterParameters fails -> false
 HWTEST_F(HdcFileTest, BeginTransfer_UnknownOption, TestSize.Level0)
 {
     HdcFile::CtxFile context;
     EXPECT_FALSE(mockHdcdFile->BeginTransfer(&context, "-x local remote"));
 }
 
-// BeginTransfer：禁用名单路径 → false
+// BeginTransfer: denylisted path -> false
 HWTEST_F(HdcFileTest, BeginTransfer_DenylistPath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
     EXPECT_FALSE(mockHdcdFile->BeginTransfer(&context, "/data/service/el1/public/hdc test.txt"));
 }
 
-// CheckDenylistPath：第二条禁用名单
+// CheckDenylistPath: the second denylist entry
 HWTEST_F(HdcFileTest, CheckDenylistPath_SecondDenylist, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -400,7 +401,7 @@ HWTEST_F(HdcFileTest, CheckDenylistPath_SecondDenylist, TestSize.Level0)
     ASSERT_FALSE(mockHdcdFile->CheckDenylistPath(&context));
 }
 
-// CheckDenylistPath：空路径 → true
+// CheckDenylistPath: empty path -> true
 HWTEST_F(HdcFileTest, CheckDenylistPath_EmptyPath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -408,7 +409,7 @@ HWTEST_F(HdcFileTest, CheckDenylistPath_EmptyPath, TestSize.Level0)
     ASSERT_TRUE(mockHdcdFile->CheckDenylistPath(&context));
 }
 
-// CheckDenylistPath：合法长路径 → true
+// CheckDenylistPath: legitimate long path -> true
 HWTEST_F(HdcFileTest, CheckDenylistPath_ValidLongPath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -416,21 +417,21 @@ HWTEST_F(HdcFileTest, CheckDenylistPath_ValidLongPath, TestSize.Level0)
     ASSERT_TRUE(mockHdcdFile->CheckDenylistPath(&context));
 }
 
-// containsDenylistedSubstring：命中
+// containsDenylistedSubstring: hit
 HWTEST_F(HdcFileTest, ContainsDenylistedSubstring_Match, TestSize.Level0)
 {
     std::unordered_set<std::string> denylist = {"/bad/path"};
     EXPECT_TRUE(mockHdcdFile->containsDenylistedSubstring("/bad/path/file", denylist));
 }
 
-// containsDenylistedSubstring：未命中
+// containsDenylistedSubstring: miss
 HWTEST_F(HdcFileTest, ContainsDenylistedSubstring_NoMatch, TestSize.Level0)
 {
     std::unordered_set<std::string> denylist = {"/bad/path"};
     EXPECT_FALSE(mockHdcdFile->containsDenylistedSubstring("/good/path/file", denylist));
 }
 
-// ParseMasterParameters：-z 压缩选项
+// ParseMasterParameters: -z compression option
 HWTEST_F(HdcFileTest, ParseMasterParameters_ZipOption, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -444,7 +445,7 @@ HWTEST_F(HdcFileTest, ParseMasterParameters_ZipOption, TestSize.Level0)
     EXPECT_EQ(context.transferConfig.compressType, HdcFile::COMPRESS_LZ4);
 }
 
-// ParseMasterParameters：-sync 选项
+// ParseMasterParameters: -sync option
 HWTEST_F(HdcFileTest, ParseMasterParameters_SyncOption, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -458,7 +459,7 @@ HWTEST_F(HdcFileTest, ParseMasterParameters_SyncOption, TestSize.Level0)
     EXPECT_TRUE(context.transferConfig.updateIfNew);
 }
 
-// ParseMasterParameters：-m 模式同步选项
+// ParseMasterParameters: -m mode-sync option
 HWTEST_F(HdcFileTest, ParseMasterParameters_ModeSyncOption, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -472,7 +473,7 @@ HWTEST_F(HdcFileTest, ParseMasterParameters_ModeSyncOption, TestSize.Level0)
     EXPECT_TRUE(context.fileModeSync);
 }
 
-// ParseMasterParameters：-a 时间戳选项
+// ParseMasterParameters: -a timestamp option
 HWTEST_F(HdcFileTest, ParseMasterParameters_TstmpOption, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -486,7 +487,7 @@ HWTEST_F(HdcFileTest, ParseMasterParameters_TstmpOption, TestSize.Level0)
     EXPECT_TRUE(context.transferConfig.holdTimestamp);
 }
 
-// ParseMasterParameters：remote 参数
+// ParseMasterParameters: remote argument
 HWTEST_F(HdcFileTest, ParseMasterParameters_RemoteParameter, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -499,7 +500,7 @@ HWTEST_F(HdcFileTest, ParseMasterParameters_RemoteParameter, TestSize.Level0)
     EXPECT_EQ(srcArgvIndex, 1);
 }
 
-// ParseMasterParameters：未知选项 → false
+// ParseMasterParameters: unknown option -> false
 HWTEST_F(HdcFileTest, ParseMasterParameters_UnknownOption, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -511,7 +512,7 @@ HWTEST_F(HdcFileTest, ParseMasterParameters_UnknownOption, TestSize.Level0)
     EXPECT_FALSE(mockHdcdFile->ParseMasterParameters(&context, 3, argv, srcArgvIndex));
 }
 
-// ParseMasterParameters：argc == srcArgvIndex → 无路径 → false
+// ParseMasterParameters: argc == srcArgvIndex -> no path -> false
 HWTEST_F(HdcFileTest, ParseMasterParameters_NoLocalRemote, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -521,7 +522,7 @@ HWTEST_F(HdcFileTest, ParseMasterParameters_NoLocalRemote, TestSize.Level0)
     EXPECT_FALSE(mockHdcdFile->ParseMasterParameters(&context, 1, argv, srcArgvIndex));
 }
 
-// SetMasterParameters：server 模式无 remote → false
+// SetMasterParameters: server mode without remote -> false
 HWTEST_F(HdcFileTest, SetMasterParameters_ServerNoRemote, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -532,7 +533,7 @@ HWTEST_F(HdcFileTest, SetMasterParameters_ServerNoRemote, TestSize.Level0)
     EXPECT_FALSE(mockHdcdFile->SetMasterParameters(&context, 2, argv));
 }
 
-// IsPathInsideSandbox：path.size() == appDir.size()
+// IsPathInsideSandbox: path.size() == appDir.size()
 HWTEST_F(HdcFileTest, IsPathInsideSandbox_EqualLength, TestSize.Level0)
 {
     const string path = "/mnt/debug/100/debug_hap/com.example.app";
@@ -540,43 +541,43 @@ HWTEST_F(HdcFileTest, IsPathInsideSandbox_EqualLength, TestSize.Level0)
     EXPECT_TRUE(mockHdcdFile->IsPathInsideSandbox(path, appDir));
 }
 
-// IsPathInsideSandbox：两个空字符串
+// IsPathInsideSandbox: two empty strings
 HWTEST_F(HdcFileTest, IsPathInsideSandbox_EmptyStrings, TestSize.Level0)
 {
     EXPECT_TRUE(mockHdcdFile->IsPathInsideSandbox("", ""));
 }
 
-// PathSimplify：正常路径
+// PathSimplify: normal path
 HWTEST_F(HdcFileTest, PathSimplify_NormalPath, TestSize.Level0)
 {
     EXPECT_EQ(mockHdcdFile->PathSimplify("/a/b/c"), "/a/b/c");
 }
 
-// PathSimplify：../ 穿越
+// PathSimplify: ../ traversal
 HWTEST_F(HdcFileTest, PathSimplify_DotDotTraversal, TestSize.Level0)
 {
     EXPECT_EQ(mockHdcdFile->PathSimplify("/a/b/../c"), "/a/c");
 }
 
-// PathSimplify：空路径 → "/"
+// PathSimplify: empty path -> "/"
 HWTEST_F(HdcFileTest, PathSimplify_EmptyPath, TestSize.Level0)
 {
     EXPECT_EQ(mockHdcdFile->PathSimplify(""), "/");
 }
 
-// PathSimplify：. 路径被忽略
+// PathSimplify: . segments are dropped
 HWTEST_F(HdcFileTest, PathSimplify_DotPath, TestSize.Level0)
 {
     EXPECT_EQ(mockHdcdFile->PathSimplify("/a/./b"), "/a/b");
 }
 
-// PathSimplify：连续 ../ 越界不崩溃
+// PathSimplify: consecutive ../ going out of bounds must not crash
 HWTEST_F(HdcFileTest, PathSimplify_ExcessiveDotDot, TestSize.Level0)
 {
     EXPECT_EQ(mockHdcdFile->PathSimplify("/a/../../../b"), "/b");
 }
 
-// CheckSandboxSubPath：路径穿越 → false
+// CheckSandboxSubPath: path traversal -> false
 HWTEST_F(HdcFileTest, CheckSandboxSubPath_TraversalFail, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -586,7 +587,7 @@ HWTEST_F(HdcFileTest, CheckSandboxSubPath_TraversalFail, TestSize.Level0)
     EXPECT_FALSE(mockHdcdFile->CheckSandboxSubPath(&context, resolvedPath));
 }
 
-// ValidateAndSetPaths：非沙箱模式正常
+// ValidateAndSetPaths: non-sandbox mode works normally
 HWTEST_F(HdcFileTest, ValidateAndSetPaths_NoSandbox, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -599,7 +600,7 @@ HWTEST_F(HdcFileTest, ValidateAndSetPaths_NoSandbox, TestSize.Level0)
     EXPECT_EQ(context.remotePath, "/data/test");
 }
 
-// ValidateAndSetPaths：argc == srcArgvIndex → false
+// ValidateAndSetPaths: argc == srcArgvIndex -> false
 HWTEST_F(HdcFileTest, ValidateAndSetPaths_NoPaths, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -609,7 +610,7 @@ HWTEST_F(HdcFileTest, ValidateAndSetPaths_NoPaths, TestSize.Level0)
     EXPECT_FALSE(mockHdcdFile->ValidateAndSetPaths(&context, 1, argv, srcArgvIndex));
 }
 
-// CheckBundleAndPath：daemon 模式非法 bundle → false
+// CheckBundleAndPath: invalid bundle in daemon mode -> false
 HWTEST_F(HdcFileTest, CheckBundleAndPath_DaemonInvalidBundle, TestSize.Level0)
 {
     hTaskInfo->serverOrDaemon = false;
@@ -617,7 +618,7 @@ HWTEST_F(HdcFileTest, CheckBundleAndPath_DaemonInvalidBundle, TestSize.Level0)
     EXPECT_FALSE(mockHdcdFile->CheckBundleAndPath());
 }
 
-// CheckBundleAndPath：daemon 模式空 bundle → true
+// CheckBundleAndPath: empty bundle in daemon mode -> true
 HWTEST_F(HdcFileTest, CheckBundleAndPath_DaemonEmptyBundle, TestSize.Level0)
 {
     hTaskInfo->serverOrDaemon = false;
@@ -625,7 +626,7 @@ HWTEST_F(HdcFileTest, CheckBundleAndPath_DaemonEmptyBundle, TestSize.Level0)
     EXPECT_TRUE(mockHdcdFile->CheckBundleAndPath());
 }
 
-// CheckBundleAndPath：server 模式 → true
+// CheckBundleAndPath: server mode -> true
 HWTEST_F(HdcFileTest, CheckBundleAndPath_ServerMode, TestSize.Level0)
 {
     hTaskInfo->serverOrDaemon = true;
@@ -633,21 +634,21 @@ HWTEST_F(HdcFileTest, CheckBundleAndPath_ServerMode, TestSize.Level0)
     EXPECT_TRUE(mockHdcdFile->CheckBundleAndPath());
 }
 
-// CommandDispatch：未知命令 → default → true
+// CommandDispatch: unknown command -> default -> true
 HWTEST_F(HdcFileTest, CommandDispatch_UnknownCommand, TestSize.Level0)
 {
     uint8_t payload = 0;
     EXPECT_TRUE(mockHdcdFile->CommandDispatch(static_cast<uint16_t>(99999), &payload, 1));
 }
 
-// CommandDispatch：CMD_FILE_INIT 短命令 → false
+// CommandDispatch: short CMD_FILE_INIT command -> false
 HWTEST_F(HdcFileTest, CommandDispatch_FileInitShort, TestSize.Level0)
 {
     uint8_t payload[] = "x";
     EXPECT_FALSE(mockHdcdFile->CommandDispatch(CMD_FILE_INIT, payload, 1));
 }
 
-// StopTask：验证 singalStop 被设置
+// StopTask: verifies singalStop gets set
 HWTEST_F(HdcFileTest, StopTask_SetsSignalStop, TestSize.Level0)
 {
     mockHdcdFile->singalStop = false;
@@ -655,7 +656,8 @@ HWTEST_F(HdcFileTest, StopTask_SetsSignalStop, TestSize.Level0)
     EXPECT_TRUE(mockHdcdFile->singalStop);
 }
 
-// SetMasterParametersOnDaemon：非沙箱 + 单路径 (srcArgvIndex+1==argc 分支，localPath 取 argv[srcArgvIndex])
+// SetMasterParametersOnDaemon: non-sandbox + single path (srcArgvIndex+1==argc branch,
+// localPath takes argv[srcArgvIndex])
 HWTEST_F(HdcFileTest, SetMasterParametersOnDaemon_NonSandboxSinglePath, TestSize.Level0)
 {
     HdcFile::CtxFile context;
@@ -667,7 +669,7 @@ HWTEST_F(HdcFileTest, SetMasterParametersOnDaemon_NonSandboxSinglePath, TestSize
     EXPECT_EQ(context.localPath, "/remote");
 }
 
-// SetMasterParametersOnDaemon：沙箱模式非法 bundle → false
+// SetMasterParametersOnDaemon: invalid bundle in sandbox mode -> false
 HWTEST_F(HdcFileTest, SetMasterParametersOnDaemon_SandboxInvalidBundle, TestSize.Level0)
 {
     HdcFile::CtxFile context;

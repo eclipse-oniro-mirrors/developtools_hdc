@@ -12,10 +12,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// Tier 0 first batch: main.cpp 偏差行为 —— daemon_lite 相对 L2 的独有启动语义
-// （无配置时全通道启动、ForkChildCheck 属性读取、降权路径）。main.cpp 用
-// #ifndef UNIT_TEST 守护 int main()（与 L2 test/BUILD.gn 的 UNIT_TEST 先例一致），
-// helper 未在头文件声明，此处 extern 引入。
+// Tier 0 first batch: main.cpp divergent behaviour — daemon_lite-only startup semantics
+// relative to L2 (all channels start without config, ForkChildCheck property reads, the
+// privilege-drop path). main.cpp guards int main() with #ifndef UNIT_TEST (same precedent as
+// L2 test/BUILD.gn's UNIT_TEST); helpers are not declared in headers, so they are extern'd here.
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -34,7 +34,7 @@ using namespace testing::ext;
 using namespace testing;
 
 namespace Hdc {
-// main.cpp 内部 helper（无头文件声明，链接期引入）
+// main.cpp internal helpers (not declared in headers, resolved at link time)
 std::string DaemonUsage();
 bool GetDaemonCommandlineOptions(int argc, const char *argv[]);
 void CheckTcpAndUSBSwitch();
@@ -44,19 +44,20 @@ bool ForkChildCheck(int argc, const char *argv[]);
 gid_t *AllocAndFillGids(const vector<const char *> &groupsNames);
 
 namespace {
-// 探针 re-exec 的环境开关：正常批量跑不进入，仅 fork 出的子进程携带
+// Environment switch for probe re-exec: normal batch runs never enter; only the forked child carries it
 constexpr const char *PROBE_ENV = "LITE_UT_MAIN_PROBE";
 
-// 探针退出码契约：父进程经 waitpid/WEXITSTATUS 观测（RunProbe 返回值）
-constexpr int PROBE_EXIT_EXEC_FAIL = 97;  // execl 本身失败，探针用例没跑起来
-constexpr int PROBE_EXIT_PARSED = 7;      // -i 被正常解析，函数已返回（修复后契约）
-constexpr int PROBE_EXIT_PARSE_ERR = 8;   // 函数返回但解析失败（另一种回归形态）
+// Probe exit-code contract: observed by the parent via waitpid/WEXITSTATUS (RunProbe's return)
+constexpr int PROBE_EXIT_EXEC_FAIL = 97;  // execl itself failed, the probe case never ran
+constexpr int PROBE_EXIT_PARSED = 7;      // -i parsed normally, the function returned (fixed contract)
+constexpr int PROBE_EXIT_PARSE_ERR = 8;   // the function returned but parsing failed (another regression shape)
 
-// fork + execl(/proc/self/exe)：子进程是全新单线程镜像，只跑 filter 命中的
-// 隐藏探针用例。不能在 fork 出的子进程里直接调用被测函数——产品路径的
-// exit(0) 会冲刷从多线程父进程复制来的 stdio 锁，waitpid 永久悬挂（实测）。
-// 返回值：0 = 子进程经 exit(0) 干净退出（预期），1 = 用例失败（函数返回了），
-// -1 = 启动探针失败
+// fork + execl(/proc/self/exe): the child is a fresh single-threaded image running only the
+// filter-matched hidden probe cases. The function under test must not be called directly in a
+// forked child — the product path's exit(0) would flush stdio locks copied from the
+// multi-threaded parent and waitpid would hang forever (observed in practice).
+// Return: 0 = child exited cleanly via exit(0) (expected), 1 = case failed (function returned),
+// -1 = probe failed to start
 int RunProbe(const char *caseName)
 {
     pid_t pid = fork();
@@ -64,8 +65,8 @@ int RunProbe(const char *caseName)
         return -1;
     }
     if (pid == 0) {
-        setenv(PROBE_ENV, "1", 1); // 子进程环境副本，仅告知探针用例“已就位”
-        // fd 级静默（不经 stdio，避免任何锁语义）
+        setenv(PROBE_ENV, "1", 1); // the child's environment copy, only tells probe cases they are "in place"
+        // fd-level silence (bypassing stdio to avoid any lock semantics)
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) {
             dup2(devnull, STDOUT_FILENO);
@@ -74,7 +75,7 @@ int RunProbe(const char *caseName)
         }
         std::string filter = std::string("--gtest_filter=") + caseName;
         execl("/proc/self/exe", "hdcd_lite_ut", filter.c_str(), nullptr);
-        _exit(PROBE_EXIT_EXEC_FAIL); // execl 失败
+        _exit(PROBE_EXIT_EXEC_FAIL); // execl failed
     }
     int status = -1;
     if (waitpid(pid, &status, 0) != pid) {
@@ -87,7 +88,7 @@ int RunProbe(const char *caseName)
 }
 } // namespace
 
-// 隐藏探针套件：进程内 exit() 类行为的唯一安全观测点（re-exec 进入，见 RunProbe）
+// Hidden probe suite: the only safe observation point for in-process exit() (re-exec entry, see RunProbe)
 class HdcLiteMainProbeTest : public testing::Test {
 public:
     static void SetUpTestCase(void) {}
@@ -96,7 +97,7 @@ public:
     void TearDown() {}
 };
 
-// 未知选项：产品在 default 分支 exit(0) —— 函数返回即回归
+// Unknown option: the product exit(0)s in the default branch — the function returning is a regression
 HWTEST_F(HdcLiteMainProbeTest, ProbeUnknownOptionExitsInside, TestSize.Level0)
 {
     if (getenv(PROBE_ENV) == nullptr) {
@@ -107,9 +108,10 @@ HWTEST_F(HdcLiteMainProbeTest, ProbeUnknownOptionExitsInside, TestSize.Level0)
     FAIL() << "GetDaemonCommandlineOptions returned for an unsupported option";
 }
 
-// -i 已进 getopt 串（patch 修复）：传 -i 必须走 'i' 分支正常返回，不再 exit(0)。
-// 退出码语义见 PROBE_EXIT_* 常量；0 = 旧缺陷路径（调用内部 exit(0)，根本到不了
-// 显式 _exit）——由外层 RunProbe 断言区分。
+// -i is in the getopt string (patch fix): passing -i must take the 'i' branch and return
+// normally instead of exit(0). Exit-code semantics live in the PROBE_EXIT_* constants;
+// 0 = the old defect path (an internal exit(0), never reaching the explicit _exit) —
+// distinguished by the outer RunProbe assertion.
 HWTEST_F(HdcLiteMainProbeTest, ProbeUartFlagParsed_NoExitInside, TestSize.Level0)
 {
 #ifdef HDC_SUPPORT_UART
@@ -118,9 +120,9 @@ HWTEST_F(HdcLiteMainProbeTest, ProbeUartFlagParsed_NoExitInside, TestSize.Level0
     }
     const char *argv[] = { "hdcd", "-i" };
     if (!GetDaemonCommandlineOptions(2, argv)) {
-        _exit(PROBE_EXIT_PARSE_ERR); // 返回了但解析失败：契约破坏（另一种回归形态）
+        _exit(PROBE_EXIT_PARSE_ERR); // returned but parsing failed: broken contract (another regression shape)
     }
-    _exit(PROBE_EXIT_PARSED); // 函数已返回：-i 被正常解析
+    _exit(PROBE_EXIT_PARSED); // the function returned: -i was parsed normally
 #endif
 }
 
@@ -128,21 +130,21 @@ class HdcLiteMainTest : public testing::Test {
 public:
     static void SetUpTestCase(void)
     {
-        // UNIT_TEST 下 daemon_unity/daemon_app 会向 UT_TMP_PATH 落结果文件
-        // rwxr-xr-x：UT 结果目录只需 owner 可写
+        // Under UNIT_TEST, daemon_unity/daemon_app drop result files into UT_TMP_PATH
+        // rwxr-xr-x: the UT result dir only needs owner-write
         ::mkdir("/tmp/hdc-ut", S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
     }
     static void TearDownTestCase(void) {}
     void SetUp() {}
     void TearDown() {}
-    // NeedDropRootPrivileges/ForkChildCheck 经 adapter 读 param.cfg：清场，避免
-    // 残留配置把用例引导到未预期分支（守卫析构恢复原文件）
+    // NeedDropRootPrivileges/ForkChildCheck read param.cfg via the adapter: clear the slate so
+    // leftover config cannot steer cases into unexpected branches (the guard restores on dtor)
     LiteUT::PropFileGuard guard;
 };
 
 // ---------------- DaemonUsage ----------------
 
-// 基本内容：非空、含用法关键字与通用选项
+// Basic content: non-empty, contains usage keywords and common options
 HWTEST_F(HdcLiteMainTest, DaemonUsage_ContainsUniversalOptions, TestSize.Level1)
 {
     std::string s = DaemonUsage();
@@ -152,7 +154,7 @@ HWTEST_F(HdcLiteMainTest, DaemonUsage_ContainsUniversalOptions, TestSize.Level1)
     EXPECT_NE(s.find("-v"), std::string::npos);
 }
 
-// UT 目标特性矩阵全开（TCP+UART）：用法串必须广告对应开关
+// UT target feature matrix fully on (TCP+UART): the usage string must advertise the switches
 HWTEST_F(HdcLiteMainTest, DaemonUsage_AdvertisesCompiledChannels, TestSize.Level1)
 {
     std::string s = DaemonUsage();
@@ -166,14 +168,14 @@ HWTEST_F(HdcLiteMainTest, DaemonUsage_AdvertisesCompiledChannels, TestSize.Level
 
 // ---------------- GetDaemonCommandlineOptions ----------------
 
-// 仅程序名：空解析不崩溃
+// Program name only: empty parse must not crash
 HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_NoArgs, TestSize.Level1)
 {
     const char *argv[] = { "hdcd" };
     EXPECT_NO_FATAL_FAILURE((void)GetDaemonCommandlineOptions(1, argv));
 }
 
-// -u/-t 开关与组合（getopt 全局态，先复位 optind）
+// -u/-t switches and combinations (getopt global state, reset optind first)
 HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_ChannelFlags, TestSize.Level1)
 {
     ::optind = 1;
@@ -184,7 +186,7 @@ HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_ChannelFlags, TestSize.Lev
     EXPECT_NO_FATAL_FAILURE((void)GetDaemonCommandlineOptions(3, argvUt));
 }
 
-// -l 合法值 / 非法值（L2 同款 quirk：非法路径 return -1 落在 bool 函数里仍为 true）
+// -l valid and invalid values (same L2 quirk: the invalid path's return -1 still reads as true in a bool function)
 HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_LogLevel, TestSize.Level1)
 {
     ::optind = 1;
@@ -192,18 +194,19 @@ HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_LogLevel, TestSize.Level1)
     EXPECT_TRUE(GetDaemonCommandlineOptions(3, argvOk));
     ::optind = 1;
     const char *argvBad[] = { "hdcd", "-l", "99" };
-    EXPECT_TRUE(GetDaemonCommandlineOptions(3, argvBad)); // -1 -> bool true，钉住现状
+    EXPECT_TRUE(GetDaemonCommandlineOptions(3, argvBad)); // -1 -> bool true, pinning current behaviour
 }
 
-// 未知选项进程内 exit(0)：经 re-exec 探针观测（exit(0)=0 / 函数返回=1，见 RunProbe）
+// Unknown option exit(0)s in-process: observed via the re-exec probe (exit(0)=0 / function returned=1, see RunProbe)
 HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_UnknownOptionExits, TestSize.Level1)
 {
     ASSERT_EQ(RunProbe("HdcLiteMainProbeTest.ProbeUnknownOptionExitsInside"), 0) <<
         "unknown option must exit(0) inside the call";
 }
 
-// 修复后契约：用法串广告的 -i 已进 getopt 串，传 -i 正常解析并返回（patch 修复
-// 前是 exit(0)，探针曾钉住该缺口）。退出码语义见 PROBE_EXIT_* 常量。
+// Fixed contract: the -i advertised in the usage string is in the getopt string; passing -i
+// parses and returns normally (before the patch it exit(0)'d — the probe once pinned that gap).
+// Exit-code semantics live in the PROBE_EXIT_* constants.
 HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_UartFlagParsed_NoExit, TestSize.Level1)
 {
 #ifdef HDC_SUPPORT_UART
@@ -213,9 +216,10 @@ HWTEST_F(HdcLiteMainTest, GetDaemonCommandlineOptions_UartFlagParsed_NoExit, Tes
 #endif
 }
 
-// ---------------- ForkChildCheck / 开关函数 ----------------
+// ---------------- ForkChildCheck / switch helpers ----------------
 
-// 无 -forkchild/-b 参数：纯属性读取路径，不崩溃（默认分支 = lite 偏差：全编译通道启动）
+// No -forkchild/-b argument: pure property-read path, must not crash (default branch =
+// lite divergence: every compiled channel starts)
 HWTEST_F(HdcLiteMainTest, ForkChildCheck_NoForkArg, TestSize.Level1)
 {
     ASSERT_TRUE(guard.Remove());
@@ -223,7 +227,7 @@ HWTEST_F(HdcLiteMainTest, ForkChildCheck_NoForkArg, TestSize.Level1)
     EXPECT_NO_FATAL_FAILURE((void)ForkChildCheck(2, argv));
 }
 
-// -b / -forkchild 参数分支（仅置后台标志，不触发 execl）
+// -b / -forkchild argument branches (only set the background flag, no execl triggered)
 HWTEST_F(HdcLiteMainTest, ForkChildCheck_DaemonFlags, TestSize.Level1)
 {
     ASSERT_TRUE(guard.Remove());
@@ -233,7 +237,7 @@ HWTEST_F(HdcLiteMainTest, ForkChildCheck_DaemonFlags, TestSize.Level1)
     EXPECT_NO_FATAL_FAILURE((void)ForkChildCheck(2, argvF));
 }
 
-// persist.hdc.mode 各取值走对应分支不崩溃（uart/usb/tcp/all + 未知值）
+// Every persist.hdc.mode value takes its branch without crashing (uart/usb/tcp/all + an unknown value)
 HWTEST_F(HdcLiteMainTest, ForkChildCheck_AllModeValues, TestSize.Level1)
 {
     const char *argv[] = { "hdcd" };
@@ -247,7 +251,7 @@ HWTEST_F(HdcLiteMainTest, ForkChildCheck_AllModeValues, TestSize.Level1)
     }
 }
 
-// CheckTcpAndUSBSwitch / DisableTcpAndUSB：属性读取与开关重置（L2 同名用例族）
+// CheckTcpAndUSBSwitch / DisableTcpAndUSB: property reads and switch reset (L2 case family of the same names)
 HWTEST_F(HdcLiteMainTest, SwitchHelpers_NoCrash, TestSize.Level1)
 {
     ASSERT_TRUE(guard.Remove());
@@ -259,7 +263,7 @@ HWTEST_F(HdcLiteMainTest, SwitchHelpers_NoCrash, TestSize.Level1)
 
 // ---------------- AllocAndFillGids ----------------
 
-// 已知组解析 gid、未知组落 (gid_t)-1 不中断
+// Known groups resolve to gids, unknown groups fall to (gid_t)-1 without aborting
 HWTEST_F(HdcLiteMainTest, AllocAndFillGids_KnownAndUnknownGroups, TestSize.Level1)
 {
     std::vector<const char *> names = { "root", "no_such_group_lite_ut" };
@@ -272,18 +276,18 @@ HWTEST_F(HdcLiteMainTest, AllocAndFillGids_KnownAndUnknownGroups, TestSize.Level
     free(gids);
 }
 
-// ---------------- NeedDropRootPrivileges（降权路径，属性驱动） ----------------
+// ---------------- NeedDropRootPrivileges (privilege-drop path, property driven) ----------------
 
-// 参数子系统缺席（lite 偏差）：无 const.debuggable -> 保持服务启动器给的权限
+// Parameter subsystem absent (lite divergence): no const.debuggable -> keep the privileges the service launcher granted
 HWTEST_F(HdcLiteMainTest, NeedDropRootPrivileges_NoParamsKeepsPrivileges, TestSize.Level1)
 {
     ASSERT_TRUE(guard.Remove());
     uid_t before = getuid();
     EXPECT_TRUE(NeedDropRootPrivileges());
-    EXPECT_EQ(getuid(), before); // 未发生任何 setuid
+    EXPECT_EQ(getuid(), before); // no setuid happened
 }
 
-// debuggable=1 且无 persist.hdc.root：默认保 root 分支
+// debuggable=1 without persist.hdc.root: default keep-root branch
 HWTEST_F(HdcLiteMainTest, NeedDropRootPrivileges_DebugNoRootModeKeeps, TestSize.Level1)
 {
     if (!guard.Writable()) {
@@ -293,7 +297,7 @@ HWTEST_F(HdcLiteMainTest, NeedDropRootPrivileges_DebugNoRootModeKeeps, TestSize.
     EXPECT_TRUE(NeedDropRootPrivileges());
 }
 
-// debuggable=1 且 persist.hdc.root=1：显式 root 分支（root 下 setuid(0) 为幂等）
+// debuggable=1 with persist.hdc.root=1: explicit root branch (setuid(0) is idempotent under root)
 HWTEST_F(HdcLiteMainTest, NeedDropRootPrivileges_DebugRootModeExplicitRoot, TestSize.Level1)
 {
     if (!guard.Writable()) {
@@ -303,8 +307,9 @@ HWTEST_F(HdcLiteMainTest, NeedDropRootPrivileges_DebugRootModeExplicitRoot, Test
     EXPECT_TRUE(NeedDropRootPrivileges());
 }
 
-// debuggable=0：要求降权到 shell 用户。宿主无 shell 用户时 getpwnam 失败返回
-// false（负路径可测）；存在 shell 用户时会真实改测试进程身份，跳过防自伤。
+// debuggable=0: requires dropping to the shell user. Without a shell user on the host,
+// getpwnam fails and false is returned (the negative path is testable); with one present the
+// test process identity would really change, so the case skips to protect itself.
 HWTEST_F(HdcLiteMainTest, NeedDropRootPrivileges_DebugOffDropsOrFails, TestSize.Level1)
 {
     if (getpwnam("shell") != nullptr) {

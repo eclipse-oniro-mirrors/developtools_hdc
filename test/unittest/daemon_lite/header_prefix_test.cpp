@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -13,12 +13,14 @@
  * limitations under the License.
  */
 
-// Tier 0/1（adapted copy）:Header::UpdataName 长路径 prefix 边界用例。
-// 不放 test/unittest/common/header_test.cpp 的原因:该文件是 Tier 2"零修改
-// 复用"的 L2 用例,往里加用例会形成共享文件的版本耦合(参照 serial 健壮性
-// 用例的教训,2026-11-25 门禁 00648)。本文件只面向 utils_lite/header.h。
-// 说明:L2 src/common/header.cpp 与 utils_lite/header.cpp 的 prefix 逻辑
-// 一致,两组用例对两侧实现都成立;L2 侧的同等覆盖走单独的上游 MR。
+// Tier 0/1 (adapted copy): Header::UpdataName long-path prefix boundary cases.
+// Not placed in test/unittest/common/header_test.cpp: that file is a Tier 2 "reuse with zero
+// modification" L2 case set (daemon_lite UT resolves it against the utils_lite headers via -I
+// order); adding cases there would couple the two header versions (the serial robustness
+// lesson, gate 00648 on 2026-11-25). This file targets only utils_lite/header.h and is
+// self-contained. The prefix logic in L2 src/common/header.cpp and utils_lite/header.cpp is
+// identical, so both case sets hold for either side; the L2-side coverage goes through a
+// separate upstream MR.
 
 #include <cstdint>
 #include <string>
@@ -39,9 +41,10 @@ public:
     void TearDown() {}
 };
 
-// 长路径走 prefix 拼接分支：prefix 是 155 字节字段，旧代码用 HEADER_NAME_LEN(100)
-// 截断、只写入 99 字符，长路径静默丢字符导致接收端重组到错误位置。
-// 200 字符路径：prefix 段 101 字符（旧代码丢失 2 字符），必须完整往返
+// Long paths take the prefix-concatenation branch: prefix is a 155-byte field, the old code
+// truncated at HEADER_NAME_LEN(100), wrote only 99 chars, and silently dropped characters,
+// making the receiver reassemble at the wrong offset. A 200-char path has a 101-char prefix
+// segment (the old code lost 2 chars); it must round-trip intact
 HWTEST_F(HdcHeaderPrefixTest, TestUpdataName_LongPathPrefixRoundTrip, TestSize.Level0)
 {
     Header header;
@@ -51,7 +54,7 @@ HWTEST_F(HdcHeaderPrefixTest, TestUpdataName_LongPathPrefixRoundTrip, TestSize.L
     EXPECT_EQ(header.Name(), fileName);
 }
 
-// 精确容量边界：name 尾段 99 + prefix 段 154（HEADER_PREFIX_LEN-1）= 253 字符
+// Exact capacity boundary: name tail 99 + prefix segment 154 (HEADER_PREFIX_LEN-1) = 253 chars
 HWTEST_F(HdcHeaderPrefixTest, TestUpdataName_MaxCapacityRoundTrip, TestSize.Level0)
 {
     Header header;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -48,13 +48,13 @@ const Base::HdcFeatureSet& featureSet = Base::GetSupportFeature();
 // GetCmdLogSwitch) is trimmed from utils_lite/base (L2-only, see
 // src/common/server_cmd_log.cpp absent from the lite source set).
 
-// 验证返回的特性集合不为空
+// Verify the returned feature set is not empty
 HWTEST_F(BaseTest, FeatureSet_ReturnsNonEmpty, TestSize.Level0) {
     EXPECT_FALSE(featureSet.empty());
     EXPECT_EQ(featureSet.size(), 2);
 }
 
-// 验证多次调用返回相同引用
+// Verify multiple calls return the same reference
 HWTEST_F(BaseTest, FeatureSet_ReturnsSameReferenceOnMultipleCalls, TestSize.Level0) {
     const Base::HdcFeatureSet& firstCall = Base::GetSupportFeature();
     const Base::HdcFeatureSet& secondCall = Base::GetSupportFeature();
@@ -63,14 +63,14 @@ HWTEST_F(BaseTest, FeatureSet_ReturnsSameReferenceOnMultipleCalls, TestSize.Leve
     EXPECT_EQ(&featureSet, &firstCall);
 }
 
-// 验证包含预期的特性
+// Verify the expected features are present
 HWTEST_F(BaseTest, FeatureSet_ContainsExpectedFeatures, TestSize.Level0) {
 
     EXPECT_TRUE(std::find(featureSet.begin(), featureSet.end(), FEATURE_HEARTBEAT) != featureSet.end());
     EXPECT_TRUE(std::find(featureSet.begin(), featureSet.end(), FEATURE_ENCRYPT_TCP) != featureSet.end());
 }
 
-// 验证不包含非预期的特性
+// Verify unexpected features are absent
 HWTEST_F(BaseTest, FeatureSet_DoesNotContainUnexpectedFeatures, TestSize.Level0) {
     EXPECT_FALSE(std::find(featureSet.begin(), featureSet.end(), "unknown") != featureSet.end());
 
@@ -81,49 +81,49 @@ HWTEST_F(BaseTest, FeatureSet_DoesNotContainUnexpectedFeatures, TestSize.Level0)
 // utils_lite/base.h still declares RunPipeComand but base.cpp no longer implements
 // it (no lite caller; orphan declaration left as-is).
 
-// 验证当输入为空容器时，函数返回空字符串
+// Verify an empty input container yields an empty string
 HWTEST_F(BaseTest, FeatureToStringTest_EmptyContainer, TestSize.Level0) {
     Base::HdcFeatureSet empty_feature;
     std::string result = Base::FeatureToString(empty_feature);
     EXPECT_EQ(result, "");
 }
 
-// 验证当输入只包含一个元素时，函数返回该元素且不包含逗号
+// Verify a single element is returned without a comma
 HWTEST_F(BaseTest, FeatureToStringTest_SingleElement, TestSize.Level0) {
     Base::HdcFeatureSet single_feature = {"feature1"};
     std::string result = Base::FeatureToString(single_feature);
     EXPECT_EQ(result, "feature1");
 }
 
-// 验证当输入包含两个元素时，函数正确添加逗号分隔符
+// Verify two elements are joined with a comma separator
 HWTEST_F(BaseTest, FeatureToStringTest_TwoElements, TestSize.Level0) {
     Base::HdcFeatureSet two_features = {"feature1", "feature2"};
     std::string result = Base::FeatureToString(two_features);
     EXPECT_EQ(result, "feature1,feature2");
 }
 
-// 验证当输入包含多个元素时，函数正确处理所有元素和分隔符
+// Verify all elements and separators are handled for multiple elements
 HWTEST_F(BaseTest, FeatureToStringTest_MultipleElements, TestSize.Level0) {
     Base::HdcFeatureSet multiple_features = {"feature1", "feature2", "feature3", "feature4"};
     std::string result = Base::FeatureToString(multiple_features);
     EXPECT_EQ(result, "feature1,feature2,feature3,feature4");
 }
 
-// 验证当容器包含空字符串时，函数正确处理
+// Verify empty-string elements are handled correctly
 HWTEST_F(BaseTest, FeatureToStringTest_ElementsWithEmptyString, TestSize.Level0) {
     Base::HdcFeatureSet features_with_empty = {"feature1", "", "feature3"};
     std::string result = Base::FeatureToString(features_with_empty);
     EXPECT_EQ(result, "feature1,,feature3");
 }
 
-// 验证当元素包含逗号或其他特殊字符时，函数正确处理
+// Verify elements containing commas or other special characters are handled
 HWTEST_F(BaseTest, FeatureToStringTest_ElementsWithSpecialCharacters, TestSize.Level0) {
     Base::HdcFeatureSet special_features = {"feature,1", "feature:2", "feature;3"};
     std::string result = Base::FeatureToString(special_features);
     EXPECT_EQ(result, "feature,1,feature:2,feature;3");
 }
 
-// 多个特征的字符串转换
+// String conversion for multiple features
 HWTEST_F(BaseTest, StringToFeatureSet_NormalCase, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "feature1,feature2,feature3";
@@ -136,7 +136,7 @@ HWTEST_F(BaseTest, StringToFeatureSet_NormalCase, TestSize.Level0) {
     EXPECT_EQ(features[2], "feature3");
 }
 
-// 测试单个特征情况
+// Single feature case
 HWTEST_F(BaseTest, StringToFeatureSet_SingleFeature, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "feature1";
@@ -147,7 +147,7 @@ HWTEST_F(BaseTest, StringToFeatureSet_SingleFeature, TestSize.Level0) {
     EXPECT_EQ(features[0], "feature1");
 }
 
-// 测试空字符串情况
+// Empty string case
 HWTEST_F(BaseTest, StringToFeatureSet_EmptyString, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "";
@@ -157,7 +157,7 @@ HWTEST_F(BaseTest, StringToFeatureSet_EmptyString, TestSize.Level0) {
     EXPECT_TRUE(features.empty());
 }
 
-//  测试包含空元素的情况
+// Case with empty elements
 HWTEST_F(BaseTest, StringToFeatureSet_WithEmptyElements, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = "feature1,,feature2";
@@ -169,7 +169,7 @@ HWTEST_F(BaseTest, StringToFeatureSet_WithEmptyElements, TestSize.Level0) {
     EXPECT_EQ(features[1], "feature2");
 }
 
-// 测试只有分隔符的情况
+// Delimiter-only case
 HWTEST_F(BaseTest, StringToFeatureSet_OnlyDelimiter, TestSize.Level0) {
     Base::HdcFeatureSet features;
     std::string input = ",";
@@ -469,13 +469,13 @@ HWTEST_F(BaseTest, CheckBundleName_InvalidLength_2, TestSize.Level0) {
 }
 
 HWTEST_F(BaseTest, CheckBundleName_InvalidLength_3, TestSize.Level0) {
-    // 0-9,a-Z,_,.组成的字符串
+    // String composed of 0-9, a-Z, _ and .
     std::string bundleName = "<KEY>";
     EXPECT_FALSE(Base::CheckBundleName(bundleName));
 }
 
 HWTEST_F(BaseTest, CheckBundleName_Valid, TestSize.Level0) {
-    // 0-9,a-Z,_,.组成的字符串
+    // String composed of 0-9, a-Z, _ and .
     std::string bundleName = "com.xxx.xxx.xxx_xxx.xxx";
     EXPECT_TRUE(Base::CheckBundleName(bundleName));
 }
@@ -1457,37 +1457,37 @@ HWTEST_F(BaseTest, TestWriteToFile, TestSize.Level0) {
     EXPECT_EQ(Base::GetLogLevelByEnv(), Base::GetLogLevel());
 }
 
-// 日志级别 set/get 往返，覆盖 SetLogLevel 与 GetLogLevel
+// Log level set/get round trip, covering SetLogLevel and GetLogLevel
 HWTEST_F(BaseTest, SetLogLevel_GetLogLevel_RoundTrip_001, TestSize.Level0) {
     Base::SetLogLevel(0);
     EXPECT_EQ(Base::GetLogLevel(), 0);
     Base::SetLogLevel(6);
     EXPECT_EQ(Base::GetLogLevel(), 6);
-    Base::SetLogLevel(4);  // 恢复默认 LOG_DEBUG
+    Base::SetLogLevel(4);  // restore default LOG_DEBUG
     EXPECT_EQ(Base::GetLogLevel(), 4);
 }
 
-// 环境变量未设置时回退到当前日志级别
+// Falls back to the current log level when the env variable is unset
 HWTEST_F(BaseTest, GetLogLevelByEnv_Unset_001, TestSize.Level0) {
     unsetenv(ENV_SERVER_LOG.c_str());
     EXPECT_EQ(Base::GetLogLevelByEnv(), Base::GetLogLevel());
 }
 
-// 环境变量长度超过 1 时回退到当前日志级别
+// Falls back to the current log level when the env variable is longer than 1 char
 HWTEST_F(BaseTest, GetLogLevelByEnv_TooLong_002, TestSize.Level0) {
     setenv(ENV_SERVER_LOG.c_str(), "12", 1);
     EXPECT_EQ(Base::GetLogLevelByEnv(), Base::GetLogLevel());
     unsetenv(ENV_SERVER_LOG.c_str());
 }
 
-// 环境变量非数字时回退到当前日志级别
+// Falls back to the current log level when the env variable is not a digit
 HWTEST_F(BaseTest, GetLogLevelByEnv_NonDigit_002, TestSize.Level0) {
     setenv(ENV_SERVER_LOG.c_str(), "a", 1);
     EXPECT_EQ(Base::GetLogLevelByEnv(), Base::GetLogLevel());
     unsetenv(ENV_SERVER_LOG.c_str());
 }
 
-// 合法日志级别 0~6 应被正确解析
+// Valid log levels 0-6 are parsed correctly
 HWTEST_F(BaseTest, GetLogLevelByEnv_Valid_001, TestSize.Level0) {
     setenv(ENV_SERVER_LOG.c_str(), "3", 1);
     EXPECT_EQ(Base::GetLogLevelByEnv(), 3);
@@ -1498,14 +1498,14 @@ HWTEST_F(BaseTest, GetLogLevelByEnv_Valid_001, TestSize.Level0) {
     unsetenv(ENV_SERVER_LOG.c_str());
 }
 
-// 日志级别越界（7 > LOG_LAST）时回退到当前日志级别
+// Out-of-range level (7 > LOG_LAST) falls back to the current log level
 HWTEST_F(BaseTest, GetLogLevelByEnv_OutOfRange_003, TestSize.Level0) {
     setenv(ENV_SERVER_LOG.c_str(), "7", 1);
     EXPECT_EQ(Base::GetLogLevelByEnv(), Base::GetLogLevel());
     unsetenv(ENV_SERVER_LOG.c_str());
 }
 
-// ReallocBuf 合法分配：分配成功且写入原始尺寸
+// ReallocBuf valid allocation: succeeds and writes back the requested size
 HWTEST_F(BaseTest, ReallocBuf_ValidAlloc_001, TestSize.Level0) {
     uint8_t *buf = nullptr;
     int size = 0;
@@ -1515,7 +1515,7 @@ HWTEST_F(BaseTest, ReallocBuf_ValidAlloc_001, TestSize.Level0) {
     delete[] buf;
 }
 
-// ReallocBuf 已分配时直接返回，不改变原缓冲与尺寸
+// ReallocBuf returns directly when already allocated, keeping buffer and size
 HWTEST_F(BaseTest, ReallocBuf_AlreadyAlloc_001, TestSize.Level0) {
     int size = 10;
     uint8_t stackBuf[10] = { 0 };
@@ -1525,7 +1525,7 @@ HWTEST_F(BaseTest, ReallocBuf_AlreadyAlloc_001, TestSize.Level0) {
     EXPECT_EQ(buf, stackBuf);
 }
 
-// ReallocBuf 非法尺寸（0 与 >= HDC_BUF_MAX_BYTES）时不分配
+// ReallocBuf does not allocate for invalid sizes (0 and >= HDC_BUF_MAX_BYTES)
 HWTEST_F(BaseTest, ReallocBuf_InvalidSize_002, TestSize.Level0) {
     uint8_t *buf = nullptr;
     int size = 0;
@@ -1537,7 +1537,7 @@ HWTEST_F(BaseTest, ReallocBuf_InvalidSize_002, TestSize.Level0) {
     EXPECT_EQ(size, 0);
 }
 
-// GetTimeString 输出为固定格式：%Y%m%d-%H%M%S(15) + 3 位毫秒
+// GetTimeString output format: %Y%m%d-%H%M%S (15) + 3-digit milliseconds
 HWTEST_F(BaseTest, GetTimeString_001, TestSize.Level0) {
     string timeStr;
     Base::GetTimeString(timeStr);
@@ -1545,12 +1545,12 @@ HWTEST_F(BaseTest, GetTimeString_001, TestSize.Level0) {
     EXPECT_EQ(timeStr.size(), 18u);
 }
 
-// 压缩日志文件名为原文件名追加 .tgz 后缀
+// Compressed log file name appends the .tgz suffix to the original name
 HWTEST_F(BaseTest, GetCompressLogFileName_001, TestSize.Level0) {
     EXPECT_EQ(Base::GetCompressLogFileName("hdc-2023.log"), "hdc-2023.log.tgz");
 }
 
-// 带时间的日志名具有固定前缀与后缀
+// Timed log names have fixed prefix and suffix
 HWTEST_F(BaseTest, GetLogNameWithTime_001, TestSize.Level0) {
     string name = Base::GetLogNameWithTime();
     ASSERT_GE(name.size(), 8u);
@@ -1558,30 +1558,30 @@ HWTEST_F(BaseTest, GetLogNameWithTime_001, TestSize.Level0) {
     EXPECT_EQ(name.substr(name.size() - 4), ".log");
 }
 
-// 非 FEATURE_HOST_LOG_COMPRESS 编译下，日志目录即临时目录
+// Without FEATURE_HOST_LOG_COMPRESS, the log dir equals the tmp dir
 HWTEST_F(BaseTest, GetLogDirName_001, TestSize.Level0) {
     EXPECT_EQ(Base::GetLogDirName(), Base::GetTmpDir());
 }
 
-// 空文件列表无超限文件
+// An empty file list has no over-limit files
 HWTEST_F(BaseTest, GetLogOverCount_Empty_001, TestSize.Level0) {
     vector<string> empty;
     EXPECT_EQ(Base::GetLogOverCount(empty, 0), 0u);
 }
 
-// 文件不存在时不计入超限数量
+// Non-existent files do not count toward the over-limit number
 HWTEST_F(BaseTest, GetLogOverCount_NotExist_002, TestSize.Level0) {
     vector<string> files = { "hdc_ut_not_exist_001.log", "hdc_ut_not_exist_002.log" };
     EXPECT_EQ(Base::GetLogOverCount(files, 1), 0u);
 }
 
-// 读取不存在的文件返回 -1
+// Reading a non-existent file returns -1
 HWTEST_F(BaseTest, ReadBinFile_NotExist_002, TestSize.Level0) {
     void *buf = nullptr;
     EXPECT_EQ(Base::ReadBinFile("/nonexistent_hdc_ut_bin", &buf, 0), -1);
 }
 
-// bufLen == 0 时动态分配并读回完整内容
+// bufLen == 0: allocates dynamically and reads back the full content
 HWTEST_F(BaseTest, ReadBinFile_DynamicAlloc_001, TestSize.Level0) {
     string path = Base::GetTmpDir() + "hdc_ut_read_dyn";
     const uint8_t data[] = { 1, 2, 3, 4, 5 };
@@ -1595,7 +1595,7 @@ HWTEST_F(BaseTest, ReadBinFile_DynamicAlloc_001, TestSize.Level0) {
     std::remove(path.c_str());
 }
 
-// 静态缓冲不足时返回 -2
+// Returns -2 when the static buffer is too small
 HWTEST_F(BaseTest, ReadBinFile_BufTooSmall_002, TestSize.Level0) {
     string path = Base::GetTmpDir() + "hdc_ut_read_small";
     const uint8_t data[] = { 1, 2, 3, 4, 5 };
@@ -1605,7 +1605,7 @@ HWTEST_F(BaseTest, ReadBinFile_BufTooSmall_002, TestSize.Level0) {
     std::remove(path.c_str());
 }
 
-// 静态缓冲足够时读取完整内容
+// Reads the full content when the static buffer is large enough
 HWTEST_F(BaseTest, ReadBinFile_StaticBuf_001, TestSize.Level0) {
     string path = Base::GetTmpDir() + "hdc_ut_read_static";
     const uint8_t data[] = { 9, 8, 7 };
@@ -1617,7 +1617,7 @@ HWTEST_F(BaseTest, ReadBinFile_StaticBuf_001, TestSize.Level0) {
     std::remove(path.c_str());
 }
 
-// newFile 写文件成功并可读回校验
+// newFile: write succeeds and reads back for verification
 HWTEST_F(BaseTest, WriteBinFile_NewFile_001, TestSize.Level0) {
     string path = Base::GetTmpDir() + "hdc_ut_write_bin";
     const uint8_t data[] = { 10, 20, 30 };
@@ -1630,13 +1630,13 @@ HWTEST_F(BaseTest, WriteBinFile_NewFile_001, TestSize.Level0) {
     std::remove(path.c_str());
 }
 
-// newFile 且路径含 .. 时返回路径校验错误
+// newFile with a path containing ".." returns a path-check error
 HWTEST_F(BaseTest, WriteBinFile_PathTraversal_002, TestSize.Level0) {
     const uint8_t data[] = { 1 };
     EXPECT_EQ(Base::WriteBinFile("../etc/passwd", data, sizeof(data), true), ERR_FILE_PATH_CHECK);
 }
 
-// Fopen 读写往返
+// Fopen read/write round trip
 HWTEST_F(BaseTest, Fopen_ReadWrite_001, TestSize.Level0) {
     string path = Base::GetTmpDir() + "hdc_ut_fopen";
     FILE *f = Base::Fopen(path.c_str(), "w");
@@ -1653,23 +1653,23 @@ HWTEST_F(BaseTest, Fopen_ReadWrite_001, TestSize.Level0) {
     std::remove(path.c_str());
 }
 
-// FopenNoFollow 空指针参数返回 nullptr
+// FopenNoFollow returns nullptr for null arguments
 HWTEST_F(BaseTest, FopenNoFollow_Null_002, TestSize.Level0) {
     EXPECT_EQ(Base::FopenNoFollow(nullptr, "r"), nullptr);
     EXPECT_EQ(Base::FopenNoFollow("/tmp/hdc_ut_nf", nullptr), nullptr);
 }
 
-// FopenNoFollow 空 mode 返回 nullptr
+// FopenNoFollow returns nullptr for an empty mode
 HWTEST_F(BaseTest, FopenNoFollow_EmptyMode_002, TestSize.Level0) {
     EXPECT_EQ(Base::FopenNoFollow("/tmp/hdc_ut_nf", ""), nullptr);
 }
 
-// FopenNoFollow 非法 mode 返回 nullptr
+// FopenNoFollow returns nullptr for an invalid mode
 HWTEST_F(BaseTest, FopenNoFollow_InvalidMode_002, TestSize.Level0) {
     EXPECT_EQ(Base::FopenNoFollow("/tmp/hdc_ut_nf_nonexist", "x"), nullptr);
 }
 
-// FopenNoFollow 以只读方式打开已存在文件
+// FopenNoFollow opens an existing file read-only
 HWTEST_F(BaseTest, FopenNoFollow_Read_001, TestSize.Level0) {
     string path = Base::GetTmpDir() + "hdc_ut_fopen_nf";
     FILE *f = Base::Fopen(path.c_str(), "w");
@@ -1685,23 +1685,23 @@ HWTEST_F(BaseTest, FopenNoFollow_Read_001, TestSize.Level0) {
     std::remove(path.c_str());
 }
 
-// UpdateEnvCache 会同步心跳开关缓存
+// UpdateEnvCache also refreshes the heartbeat switch cache
 HWTEST_F(BaseTest, UpdateEnvCache_001, TestSize.Level0) {
     setenv(ENV_SERVER_HEARTBEAT.c_str(), "1", 1);
     Base::UpdateEnvCache();
     EXPECT_FALSE(Base::GetheartbeatSwitch());
-    // 恢复默认：无环境变量时心跳开关应为 true
+    // Restore default: heartbeat switch is true without the env variable
     unsetenv(ENV_SERVER_HEARTBEAT.c_str());
     Base::UpdateEnvCache();
     EXPECT_TRUE(Base::GetheartbeatSwitch());
 }
 
-// 创建日志目录成功
+// Log directory creation succeeds
 HWTEST_F(BaseTest, CreateLogDir_001, TestSize.Level0) {
     EXPECT_TRUE(Base::CreateLogDir());
 }
 
-// 删除日志缓存文件后再次打开应失败
+// Re-opening the log cache file after removal should fail
 HWTEST_F(BaseTest, RemoveLogCache_001, TestSize.Level0) {
     string cachePath = Base::GetLogDirName() + LOG_CACHE_NAME;
     FILE *f = Base::Fopen(cachePath.c_str(), "w");
@@ -1711,14 +1711,14 @@ HWTEST_F(BaseTest, RemoveLogCache_001, TestSize.Level0) {
     EXPECT_EQ(Base::Fopen(cachePath.c_str(), "r"), nullptr);
 }
 
-// GetRandomString：指定长度返回对应长度串
+// GetRandomString: returns a string of the requested length
 HWTEST_F(BaseTest, GetRandomString_Length, TestSize.Level0)
 {
     EXPECT_EQ(Base::GetRandomString(16).size(), 16u);
     EXPECT_EQ(Base::GetRandomString(0).size(), 0u);
 }
 
-// GetRandomNum：结果落在 [min,max]
+// GetRandomNum: result falls within [min,max]
 HWTEST_F(BaseTest, GetRandomNum_InRange, TestSize.Level0)
 {
     for (int i = 0; i < 20; ++i) {
@@ -1728,13 +1728,13 @@ HWTEST_F(BaseTest, GetRandomNum_InRange, TestSize.Level0)
     }
 }
 
-// GetRandomU32：返回非负
+// GetRandomU32: returns a non-negative value
 HWTEST_F(BaseTest, GetRandomU32_NonNeg, TestSize.Level0)
 {
     EXPECT_GE(Base::GetRandomU32(), 0u);
 }
 
-// SplitString：常规切分
+// SplitString: basic split
 HWTEST_F(BaseTest, SplitString_Basic, TestSize.Level0)
 {
     vector<string> out;
@@ -1744,7 +1744,7 @@ HWTEST_F(BaseTest, SplitString_Basic, TestSize.Level0)
     EXPECT_EQ(out[2], "c");
 }
 
-// SplitString：空串
+// SplitString: empty string
 HWTEST_F(BaseTest, SplitString_Empty, TestSize.Level0)
 {
     vector<string> out;
@@ -1752,14 +1752,14 @@ HWTEST_F(BaseTest, SplitString_Empty, TestSize.Level0)
     EXPECT_TRUE(out.empty());
 }
 
-// StringEndsWith：匹配/不匹配
+// StringEndsWith: match and mismatch
 HWTEST_F(BaseTest, StringEndsWith_Match, TestSize.Level0)
 {
     EXPECT_NE(Base::StringEndsWith("file.txt", ".txt"), 0);
     EXPECT_EQ(Base::StringEndsWith("file.txt", ".hap"), 0);
 }
 
-// Base64 编解码往返
+// Base64 encode/decode round trip
 HWTEST_F(BaseTest, Base64_RoundTrip, TestSize.Level0)
 {
     uint8_t in[] = "hdc-ut-base64";
@@ -1772,7 +1772,7 @@ HWTEST_F(BaseTest, Base64_RoundTrip, TestSize.Level0)
     EXPECT_EQ(memcmp(dec, in, sizeof(in) - 1), 0);
 }
 
-// Convert2HexStr：字节数组转十六进制串
+// Convert2HexStr: byte array to hex string
 HWTEST_F(BaseTest, Convert2HexStr, TestSize.Level0)
 {
     uint8_t arr[] = {0xAB, 0xCD, 0xEF};
@@ -1780,7 +1780,7 @@ HWTEST_F(BaseTest, Convert2HexStr, TestSize.Level0)
     EXPECT_EQ(s, "AB:CD:EF");
 }
 
-// ReverseBytes：反转后字节序倒置
+// ReverseBytes: byte order is reversed
 HWTEST_F(BaseTest, ReverseBytes, TestSize.Level0)
 {
     uint8_t buf[4] = {0x01, 0x02, 0x03, 0x04};
@@ -1789,13 +1789,13 @@ HWTEST_F(BaseTest, ReverseBytes, TestSize.Level0)
     EXPECT_EQ(buf[3], 0x01);
 }
 
-// GetVersion：返回非空
+// GetVersion: returns non-empty
 HWTEST_F(BaseTest, GetVersion_NonEmpty, TestSize.Level0)
 {
     EXPECT_FALSE(Base::GetVersion().empty());
 }
 
-// ConnectKey2IPPort：合法 IP:port 解析
+// ConnectKey2IPPort: parses a valid IP:port
 HWTEST_F(BaseTest, ConnectKey2IPPort_Valid, TestSize.Level0)
 {
     char ip[64] = {0};
@@ -1805,7 +1805,7 @@ HWTEST_F(BaseTest, ConnectKey2IPPort_Valid, TestSize.Level0)
     EXPECT_EQ(port, 5055);
 }
 
-// ConnectKey2IPPort：非法串
+// ConnectKey2IPPort: invalid string
 HWTEST_F(BaseTest, ConnectKey2IPPort_Invalid, TestSize.Level0)
 {
     char ip[64] = {0};
@@ -1813,7 +1813,7 @@ HWTEST_F(BaseTest, ConnectKey2IPPort_Invalid, TestSize.Level0)
     EXPECT_NE(Base::ConnectKey2IPPort("not_a_addr", ip, &port, sizeof(ip)), 0);
 }
 
-// GetPathWithoutFilename / GetFullFilePath：不崩溃
+// GetPathWithoutFilename / GetFullFilePath: must not crash
 HWTEST_F(BaseTest, PathHelpers_NoCrash, TestSize.Level0)
 {
     string p = "/a/b/c.txt";
@@ -1822,14 +1822,14 @@ HWTEST_F(BaseTest, PathHelpers_NoCrash, TestSize.Level0)
     EXPECT_NO_FATAL_FAILURE(Base::GetFullFilePath(q));
 }
 
-// CanonicalizeSpecPath：不崩溃
+// CanonicalizeSpecPath: must not crash
 HWTEST_F(BaseTest, CanonicalizeSpecPath_NoCrash, TestSize.Level0)
 {
     string p = "/a/b/../c";
     EXPECT_NO_FATAL_FAILURE(Base::CanonicalizeSpecPath(p));
 }
 
-// ReallocBuf：nOrigSize>0 时直接返回，不重新分配
+// ReallocBuf: returns directly without reallocating when nOrigSize>0
 HWTEST_F(BaseTest, ReallocBuf_AlreadyAllocated, TestSize.Level0)
 {
     uint8_t *buf = new uint8_t[100];
@@ -1839,7 +1839,7 @@ HWTEST_F(BaseTest, ReallocBuf_AlreadyAllocated, TestSize.Level0)
     delete[] buf;
 }
 
-// ReallocBuf：sizeWanted<=0 时不分配
+// ReallocBuf: does not allocate when sizeWanted<=0
 HWTEST_F(BaseTest, ReallocBuf_ZeroSize, TestSize.Level0)
 {
     uint8_t *buf = nullptr;
@@ -1849,7 +1849,7 @@ HWTEST_F(BaseTest, ReallocBuf_ZeroSize, TestSize.Level0)
     EXPECT_EQ(size, 0);
 }
 
-// ReallocBuf：sizeWanted>=HDC_BUF_MAX_BYTES 时不分配
+// ReallocBuf: does not allocate when sizeWanted>=HDC_BUF_MAX_BYTES
 HWTEST_F(BaseTest, ReallocBuf_TooLarge, TestSize.Level0)
 {
     uint8_t *buf = nullptr;
@@ -1859,7 +1859,7 @@ HWTEST_F(BaseTest, ReallocBuf_TooLarge, TestSize.Level0)
     EXPECT_EQ(size, 0);
 }
 
-// ReallocBuf：正常分配
+// ReallocBuf: normal allocation
 HWTEST_F(BaseTest, ReallocBuf_Success, TestSize.Level0)
 {
     uint8_t *buf = nullptr;
@@ -1870,7 +1870,7 @@ HWTEST_F(BaseTest, ReallocBuf_Success, TestSize.Level0)
     delete[] buf;
 }
 
-// GetMaxBufSize / GetUsbffsBulkSize / Stable 版本返回预期常量
+// GetMaxBufSize / GetUsbffsBulkSize and the Stable variants return the expected constants
 HWTEST_F(BaseTest, BufSizeConstants, TestSize.Level0)
 {
     EXPECT_EQ(Base::GetMaxBufSize(), static_cast<int>(MAX_SIZE_IOBUF));
@@ -1879,28 +1879,28 @@ HWTEST_F(BaseTest, BufSizeConstants, TestSize.Level0)
     EXPECT_EQ(Base::GetUsbffsBulkSizeStable(), static_cast<int>(MAX_USBFFS_BULK_STABLE));
 }
 
-// GetRuntimeMSec：返回非零（基于 CLOCK_MONOTONIC）
+// GetRuntimeMSec: returns non-zero (based on CLOCK_MONOTONIC)
 HWTEST_F(BaseTest, GetRuntimeMSec_NonZero, TestSize.Level0)
 {
     EXPECT_GT(Base::GetRuntimeMSec(), 0ULL);
 }
 
-// GetSecureRandom：返回值合法（0~UINT32_MAX）
+// GetSecureRandom: the return value is always valid (0..UINT32_MAX)
 HWTEST_F(BaseTest, GetSecureRandom_NonNeg, TestSize.Level0)
 {
     uint32_t v = Base::GetSecureRandom();
-    (void)v;  // 任何 uint32_t 均合法，仅验证不崩溃
+    (void)v;  // any uint32_t is valid; only verifies no crash
     EXPECT_NO_FATAL_FAILURE((void)Base::GetSecureRandom());
 }
 
-// GetVersion：返回字符串以 "Ver:" 开头
+// GetVersion: the returned string starts with "Ver:"
 HWTEST_F(BaseTest, GetVersion_HasVerPrefix, TestSize.Level0)
 {
     std::string v = Base::GetVersion();
     EXPECT_EQ(v.substr(0, 4), "Ver:");
 }
 
-// ConnectKey2IPPort：port=0 → ERR_PARM_FORMAT
+// ConnectKey2IPPort: port=0 -> ERR_PARM_FORMAT
 HWTEST_F(BaseTest, ConnectKey2IPPort_PortZero, TestSize.Level0)
 {
     char ip[64] = {0};
@@ -1909,7 +1909,7 @@ HWTEST_F(BaseTest, ConnectKey2IPPort_PortZero, TestSize.Level0)
     EXPECT_NE(rc, RET_SUCCESS);
 }
 
-// ConnectKey2IPPort：port>MAX_IP_PORT → ERR_PARM_FORMAT
+// ConnectKey2IPPort: port>MAX_IP_PORT -> ERR_PARM_FORMAT
 HWTEST_F(BaseTest, ConnectKey2IPPort_PortTooLarge, TestSize.Level0)
 {
     char ip[64] = {0};
@@ -1918,7 +1918,7 @@ HWTEST_F(BaseTest, ConnectKey2IPPort_PortTooLarge, TestSize.Level0)
     EXPECT_NE(rc, RET_SUCCESS);
 }
 
-// ConnectKey2IPPort：空 IP（冒号开头）→ ERR_PARM_SIZE
+// ConnectKey2IPPort: empty IP (leading colon) -> ERR_PARM_SIZE
 HWTEST_F(BaseTest, ConnectKey2IPPort_EmptyIP, TestSize.Level0)
 {
     char ip[64] = {0};
@@ -1927,7 +1927,7 @@ HWTEST_F(BaseTest, ConnectKey2IPPort_EmptyIP, TestSize.Level0)
     EXPECT_NE(rc, RET_SUCCESS);
 }
 
-// ConnectKey2IPPort：IP 过长（>40）→ ERR_PARM_SIZE
+// ConnectKey2IPPort: IP too long (>40) -> ERR_PARM_SIZE
 HWTEST_F(BaseTest, ConnectKey2IPPort_LongIP, TestSize.Level0)
 {
     char ip[64] = {0};
@@ -1938,7 +1938,7 @@ HWTEST_F(BaseTest, ConnectKey2IPPort_LongIP, TestSize.Level0)
     EXPECT_NE(rc, RET_SUCCESS);
 }
 
-// GetFullFilePath：末尾多个分隔符被剥离
+// GetFullFilePath: trailing separators are stripped
 HWTEST_F(BaseTest, GetFullFilePath_WithTrailingSep, TestSize.Level0)
 {
     std::string s = "/a/b/c/";
@@ -1946,7 +1946,7 @@ HWTEST_F(BaseTest, GetFullFilePath_WithTrailingSep, TestSize.Level0)
     EXPECT_EQ(r, "c");
 }
 
-// GetFullFilePath：无分隔符直接返回原串
+// GetFullFilePath: returns the original string when no separator exists
 HWTEST_F(BaseTest, GetFullFilePath_NoSep, TestSize.Level0)
 {
     std::string s = "abc";
@@ -1954,7 +1954,7 @@ HWTEST_F(BaseTest, GetFullFilePath_NoSep, TestSize.Level0)
     EXPECT_EQ(r, "abc");
 }
 
-// GetFullFilePath：连续多个末尾分隔符
+// GetFullFilePath: consecutive trailing separators
 HWTEST_F(BaseTest, GetFullFilePath_MultiTrailingSep, TestSize.Level0)
 {
     std::string s = "/a/b/c//";
@@ -1962,7 +1962,7 @@ HWTEST_F(BaseTest, GetFullFilePath_MultiTrailingSep, TestSize.Level0)
     EXPECT_EQ(r, "c");
 }
 
-// Base64Encode：长度超过 INT_MAX/2 → 返回空 vector
+// Base64Encode: length over INT_MAX/2 -> returns an empty vector
 HWTEST_F(BaseTest, Base64Encode_OverflowThreshold, TestSize.Level0)
 {
     uint8_t buf[1] = {0x41};
@@ -1970,7 +1970,7 @@ HWTEST_F(BaseTest, Base64Encode_OverflowThreshold, TestSize.Level0)
     EXPECT_TRUE(result.empty());
 }
 
-// Base64Encode：length<=0 → 返回空
+// Base64Encode: length<=0 -> returns empty
 HWTEST_F(BaseTest, Base64Encode_NegativeLength, TestSize.Level0)
 {
     uint8_t buf[1] = {0x41};
@@ -1978,7 +1978,7 @@ HWTEST_F(BaseTest, Base64Encode_NegativeLength, TestSize.Level0)
     EXPECT_TRUE(result.empty());
 }
 
-// ReverseBytes：奇数长度也能反转
+// ReverseBytes: odd lengths are reversed too
 HWTEST_F(BaseTest, ReverseBytes_OddSize, TestSize.Level0)
 {
     uint8_t buf[3] = {0x01, 0x02, 0x03};
@@ -1988,25 +1988,25 @@ HWTEST_F(BaseTest, ReverseBytes_OddSize, TestSize.Level0)
     EXPECT_EQ(buf[2], 0x01);
 }
 
-// GetFileType：directory
+// GetFileType: directory
 HWTEST_F(BaseTest, GetFileType_Directory, TestSize.Level0)
 {
     EXPECT_STREQ(Base::GetFileType(S_IFDIR), "directory");
 }
 
-// GetFileType：regular file
+// GetFileType: regular file
 HWTEST_F(BaseTest, GetFileType_RegularFile, TestSize.Level0)
 {
     EXPECT_STREQ(Base::GetFileType(S_IFREG), "regular file");
 }
 
-// GetFileType：unknown
+// GetFileType: unknown
 HWTEST_F(BaseTest, GetFileType_Unknown, TestSize.Level0)
 {
     EXPECT_STREQ(Base::GetFileType(0), "Unknown");
 }
 
-// HostToNet / NetToHost：往返一致
+// HostToNet / NetToHost: round trip is consistent
 HWTEST_F(BaseTest, HostToNet_NetToHost_RoundTrip, TestSize.Level0)
 {
     uint64_t v = 0x12345678ABCDEF00ULL;
@@ -2015,27 +2015,27 @@ HWTEST_F(BaseTest, HostToNet_NetToHost_RoundTrip, TestSize.Level0)
     EXPECT_EQ(back, v);
 }
 
-// IsDigitString：纯数字 → true
+// IsDigitString: digits only -> true
 HWTEST_F(BaseTest, IsDigitString_True, TestSize.Level0)
 {
     EXPECT_TRUE(Base::IsDigitString("12345"));
     EXPECT_TRUE(Base::IsDigitString("0"));
 }
 
-// IsDigitString：含非数字字符 → false
+// IsDigitString: contains a non-digit character -> false
 HWTEST_F(BaseTest, IsDigitString_False, TestSize.Level0)
 {
     EXPECT_FALSE(Base::IsDigitString("12a45"));
     EXPECT_FALSE(Base::IsDigitString(" 12"));
 }
 
-// IsDigitString：空串 → all_of 返回 true
+// IsDigitString: empty string -> all_of returns true
 HWTEST_F(BaseTest, IsDigitString_Empty, TestSize.Level0)
 {
     EXPECT_TRUE(Base::IsDigitString(""));
 }
 
-// TryCreateDirectory：新建目录成功
+// TryCreateDirectory: creating a new directory succeeds
 HWTEST_F(BaseTest, TryCreateDirectory_New, TestSize.Level0)
 {
     std::string err;
@@ -2045,14 +2045,14 @@ HWTEST_F(BaseTest, TryCreateDirectory_New, TestSize.Level0)
     rmdir(path.c_str());
 }
 
-// TryCreateDirectory：目录已存在 → true
+// TryCreateDirectory: directory already exists -> true
 HWTEST_F(BaseTest, TryCreateDirectory_AlreadyExist, TestSize.Level0)
 {
     std::string err;
     EXPECT_TRUE(Base::TryCreateDirectory("/data/local/tmp", err));
 }
 
-// TryCreateDirectory：路径已存在但是文件 → false
+// TryCreateDirectory: path exists as a file -> false
 HWTEST_F(BaseTest, TryCreateDirectory_ExistAsFile, TestSize.Level0)
 {
     std::string err;
@@ -2064,7 +2064,7 @@ HWTEST_F(BaseTest, TryCreateDirectory_ExistAsFile, TestSize.Level0)
     remove(path.c_str());
 }
 
-// CheckDirectoryOrPath：pathOrDir=false → 走 dir 分支返回 false
+// CheckDirectoryOrPath: pathOrDir=false -> takes the dir branch and returns false
 HWTEST_F(BaseTest, CheckDirectoryOrPath_DirOption, TestSize.Level0)
 {
     std::string err;
@@ -2074,7 +2074,7 @@ HWTEST_F(BaseTest, CheckDirectoryOrPath_DirOption, TestSize.Level0)
     EXPECT_NE(err.find("Not support"), std::string::npos);
 }
 
-// CheckDirectoryOrPath：pathOrDir=true 但文件不存在 → false
+// CheckDirectoryOrPath: pathOrDir=true but file missing -> false
 HWTEST_F(BaseTest, CheckDirectoryOrPath_NotExistFile, TestSize.Level0)
 {
     std::string err;
@@ -2083,7 +2083,7 @@ HWTEST_F(BaseTest, CheckDirectoryOrPath_NotExistFile, TestSize.Level0)
     EXPECT_FALSE(r);
 }
 
-// CheckDirectoryOrPath：两参数重载，已存在文件 → true
+// CheckDirectoryOrPath: two-arg overload, existing file -> true
 HWTEST_F(BaseTest, CheckDirectoryOrPath_ExistingFileTwoArg, TestSize.Level0)
 {
     const std::string fileName = "/data/local/tmp/hdc_ut_check_file.txt";
@@ -2095,7 +2095,7 @@ HWTEST_F(BaseTest, CheckDirectoryOrPath_ExistingFileTwoArg, TestSize.Level0)
     remove(fileName.c_str());
 }
 
-// AddDeletedSessionId / IsSessionDeleted：添加后能查到
+// AddDeletedSessionId / IsSessionDeleted: an added id can be found
 HWTEST_F(BaseTest, AddDeletedSessionId_ThenQuery, TestSize.Level0)
 {
     uint32_t sid = static_cast<uint32_t>(getpid());
@@ -2103,7 +2103,7 @@ HWTEST_F(BaseTest, AddDeletedSessionId_ThenQuery, TestSize.Level0)
     EXPECT_TRUE(Base::IsSessionDeleted(sid));
 }
 
-// SetLogLevel / GetLogLevel：读写一致
+// SetLogLevel / GetLogLevel: read matches write
 HWTEST_F(BaseTest, SetLogLevel_GetLogLevel_RoundTrip, TestSize.Level0)
 {
     Base::SetLogLevel(LOG_WARN);
@@ -2112,7 +2112,7 @@ HWTEST_F(BaseTest, SetLogLevel_GetLogLevel_RoundTrip, TestSize.Level0)
     EXPECT_EQ(Base::GetLogLevel(), static_cast<uint8_t>(LOG_DEBUG));
 }
 
-// GetCaller：设置 server 标志后调用
+// GetCaller: called after setting the server flag
 HWTEST_F(BaseTest, GetCaller_AfterSetServer, TestSize.Level0)
 {
     bool old = Base::g_isServer.load();
@@ -2122,25 +2122,25 @@ HWTEST_F(BaseTest, GetCaller_AfterSetServer, TestSize.Level0)
     Base::SetIsServerFlag(old);
 }
 
-// PrintMessage：不崩溃
+// PrintMessage: must not crash
 HWTEST_F(BaseTest, PrintMessage_NoCrash, TestSize.Level0)
 {
     EXPECT_NO_FATAL_FAILURE(Base::PrintMessage("ut-test %d %s", 42, "ok"));
 }
 
-// PrintMessageAndWriteLog：不崩溃
+// PrintMessageAndWriteLog: must not crash
 HWTEST_F(BaseTest, PrintMessageAndWriteLog_NoCrash, TestSize.Level0)
 {
     EXPECT_NO_FATAL_FAILURE(Base::PrintMessageAndWriteLog("ut-test-msg %d", 7));
 }
 
-// GetHdcAbsolutePath：返回可执行路径（可能为空，仅验证不崩溃）
+// GetHdcAbsolutePath: returns the executable path (may be empty; verifies no crash only)
 HWTEST_F(BaseTest, GetHdcAbsolutePath_NoCrash, TestSize.Level0)
 {
     EXPECT_NO_FATAL_FAILURE((void)Base::GetHdcAbsolutePath());
 }
 
-// GetCwd：不崩溃，返回以分隔符结尾
+// GetCwd: must not crash, result ends with the path separator
 HWTEST_F(BaseTest, GetCwd_NoCrash, TestSize.Level0)
 {
     std::string cwd;
@@ -2150,13 +2150,13 @@ HWTEST_F(BaseTest, GetCwd_NoCrash, TestSize.Level0)
     }
 }
 
-// WriteToFile：写入失败时返回 false（路径非法）
+// WriteToFile: returns false when the write fails (invalid path)
 HWTEST_F(BaseTest, WriteToFile_OpenFail_ReturnsFalse, TestSize.Level0)
 {
     EXPECT_FALSE(Base::WriteToFile("/proc/null/cannot_write", "x", std::ios_base::out));
 }
 
-// IsSessionDeleted：未添加的 sessionId → false
+// IsSessionDeleted: a sessionId that was never added -> false
 HWTEST_F(BaseTest, IsSessionDeleted_NotAdded, TestSize.Level0)
 {
     uint32_t sid = static_cast<uint32_t>(0xDEADBEEF);

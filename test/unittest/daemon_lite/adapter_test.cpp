@@ -12,11 +12,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// Tier 0 first batch: adapter/small —— lite 独有的 7 接口适配层，L2 无对应 UT。
-// 覆盖：App 命令拼装（纯字符串）、Memory 配额闸门（含失败不动原件契约）、
-// Property 文件后端（param.cfg 解析/回写，经 LiteUT::PropFileGuard 控制固定路径）、
-// Shell PTY 生成（fork/ptmx/exec 全链路）、Uart/Usb 服务工厂生命周期
-// （主机无设备节点/ffs，验证失败路径不崩溃不悬挂）。
+// Tier 0 first batch: adapter/small — the lite-only 7-interface adapter layer, no L2 UT exists.
+// Covers: App command assembly (pure strings), Memory quota gate (including the
+// failure-leaves-original-intact contract), Property file backend (param.cfg parse/write-back,
+// fixed path controlled via LiteUT::PropFileGuard), Shell PTY spawning (full fork/ptmx/exec
+// chain), and Uart/Usb service-factory lifecycles (no device node/ffs on the host; the failure
+// paths must not crash or hang).
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -42,7 +43,7 @@ using namespace testing::ext;
 using namespace testing;
 
 namespace Hdc {
-// ---------------- App：bm 命令拼装 ----------------
+// ---------------- App: bm command assembly ----------------
 
 class HdcLiteAdapterAppTest : public testing::Test {
 public:
@@ -52,39 +53,39 @@ public:
     void TearDown() {}
 };
 
-// install 基本模式：选项为空时自动补 -p（hdc install x.hap --> bm install -p x.hap）
+// install basic mode: -p is appended automatically when options are empty (hdc install x.hap --> bm install -p x.hap)
 HWTEST_F(HdcLiteAdapterAppTest, AppInstallCmd_BasicMode, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::AppInstallCmd("", "x.hap"), std::string("bm install  -p x.hap"));
 }
 
-// install 基本模式：无 -p/-s 的普通选项原样前置
+// install basic mode: plain options without -p/-s are passed through up front
 HWTEST_F(HdcLiteAdapterAppTest, AppInstallCmd_PlainOptionKeepsBasicMode, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::AppInstallCmd("-r", "x.hap"), std::string("bm install -r -p x.hap"));
 }
 
-// install 高级模式：调用方自带 -p/-s 时不再补 -p
+// install advanced mode: no extra -p when the caller already passes -p/-s
 HWTEST_F(HdcLiteAdapterAppTest, AppInstallCmd_AdvancedMode, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::AppInstallCmd("-p x.hap -r", "y.hap"), std::string("bm install -p x.hap -r y.hap"));
     EXPECT_EQ(Adapter::AppInstallCmd("-s path", "x.hap"), std::string("bm install -s path x.hap"));
 }
 
-// uninstall 基本模式：自动补 -n
+// uninstall basic mode: -n is appended automatically
 HWTEST_F(HdcLiteAdapterAppTest, AppUninstallCmd_BasicMode, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::AppUninstallCmd("", "com.xx.xx"), std::string("bm uninstall  -n com.xx.xx"));
     EXPECT_EQ(Adapter::AppUninstallCmd("-s", "com.xx.xx"), std::string("bm uninstall -s -n com.xx.xx"));
 }
 
-// uninstall 高级模式：调用方自带 -n 时原样透传
+// uninstall advanced mode: passed through unchanged when the caller already passes -n
 HWTEST_F(HdcLiteAdapterAppTest, AppUninstallCmd_AdancedMode, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::AppUninstallCmd("-n com.xx.xx", ""), std::string("bm uninstall -n com.xx.xx "));
 }
 
-// ---------------- Memory：配额闸门 ----------------
+// ---------------- Memory: quota gate ----------------
 
 class HdcLiteAdapterMemTest : public testing::Test {
 public:
@@ -94,14 +95,14 @@ public:
     void TearDown() {}
 };
 
-// G.MEM.01 闸门：0 与超上限（64MB sanity cap）一律拒绝
+// G.MEM.01 gate: 0 and over-cap (64MB sanity cap) are always rejected
 HWTEST_F(HdcLiteAdapterMemTest, MemAlloc_ZeroAndOversizeRejected, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::MemAlloc(0), nullptr);
     EXPECT_EQ(Adapter::MemAlloc(64ULL * 1024 * 1024 + 1), nullptr);
 }
 
-// 常规分配可写可读可释放（ASAN 下同时验证无越界）
+// A regular allocation is writable, readable and freeable (also proves no overrun under ASAN)
 HWTEST_F(HdcLiteAdapterMemTest, MemAlloc_Roundtrip, TestSize.Level1)
 {
     uint8_t *p = static_cast<uint8_t *>(Adapter::MemAlloc(1024));
@@ -113,12 +114,13 @@ HWTEST_F(HdcLiteAdapterMemTest, MemAlloc_Roundtrip, TestSize.Level1)
     Adapter::MemFree(p);
 }
 
-// calloc：0 元素拒绝、乘法溢出拒绝、正常路径清零
+// calloc: zero-element rejected, multiplication overflow rejected, normal path zeroed
 HWTEST_F(HdcLiteAdapterMemTest, MemCalloc_GuardsAndZeroed, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::MemCalloc(0, 16), nullptr);
     EXPECT_EQ(Adapter::MemCalloc(16, 0), nullptr);
-    // count * size 只能来自损坏的长度计算：乘法上溢必须在分配前拦截
+    // count * size can only come from a corrupted length computation: the multiplication
+    // overflow must be intercepted before allocation
     EXPECT_EQ(Adapter::MemCalloc(SIZE_MAX / 2, SIZE_MAX / 2), nullptr);
     uint8_t *p = static_cast<uint8_t *>(Adapter::MemCalloc(16, 16));
     ASSERT_NE(p, nullptr);
@@ -128,7 +130,7 @@ HWTEST_F(HdcLiteAdapterMemTest, MemCalloc_GuardsAndZeroed, TestSize.Level1)
     Adapter::MemFree(p);
 }
 
-// realloc(p, 0) 语义：释放并报告失败（返回 nullptr）
+// realloc(p, 0) semantics: frees and reports failure (returns nullptr)
 HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_ZeroSizeFreesAndFails, TestSize.Level1)
 {
     void *p = Adapter::MemAlloc(64);
@@ -136,7 +138,7 @@ HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_ZeroSizeFreesAndFails, TestSize.Level
     EXPECT_EQ(Adapter::MemRealloc(p, 0), nullptr);
 }
 
-// 扩容保内容、缩容截断（grow-copy 模拟 realloc 的核心契约）
+// Grow preserves content, shrink truncates (the core contract a grow-copy realloc emulation must keep)
 HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_GrowPreservesShrinkTruncates, TestSize.Level1)
 {
     char *p = static_cast<char *>(Adapter::MemAlloc(100));
@@ -156,7 +158,8 @@ HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_GrowPreservesShrinkTruncates, TestSiz
     Adapter::MemFree(r);
 }
 
-// 失败不动原件：超上限的 realloc 失败后原块仍有效、内容不变（与 realloc 一致）
+// Failure leaves the original intact: after an over-cap realloc fails, the original block stays
+// valid and unchanged (same as realloc)
 HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_FailureLeavesOriginalIntact, TestSize.Level1)
 {
     char *p = static_cast<char *>(Adapter::MemAlloc(32));
@@ -170,7 +173,7 @@ HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_FailureLeavesOriginalIntact, TestSize
     Adapter::MemFree(p);
 }
 
-// (nullptr, n) 等价 malloc
+// (nullptr, n) is equivalent to malloc
 HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_NullPtrActsAsMalloc, TestSize.Level1)
 {
     char *p = static_cast<char *>(Adapter::MemRealloc(nullptr, 64));
@@ -180,7 +183,7 @@ HWTEST_F(HdcLiteAdapterMemTest, MemRealloc_NullPtrActsAsMalloc, TestSize.Level1)
     Adapter::MemFree(p);
 }
 
-// ---------------- Property：param.cfg 文件后端 ----------------
+// ---------------- Property: param.cfg file backend ----------------
 
 class HdcLiteAdapterPropTest : public testing::Test {
 public:
@@ -191,8 +194,8 @@ public:
     LiteUT::PropFileGuard guard;
 };
 
-// 文件缺失：fail-safe 契约（P0 #69）——返回 false，但 out 仍填充预定义默认值；
-// 安全敏感调用方（GetAuthByPassValue）必须把"missing"当作"需要认证"
+// Missing file: fail-safe contract (P0 #69) — returns false, yet out still gets the built-in
+// default; security-sensitive callers (GetAuthByPassValue) must treat "missing" as "auth needed"
 HWTEST_F(HdcLiteAdapterPropTest, PropertyGet_MissingKey_ReturnsFalse_FillsDefault, TestSize.Level1)
 {
     ASSERT_TRUE(guard.Remove());
@@ -203,8 +206,8 @@ HWTEST_F(HdcLiteAdapterPropTest, PropertyGet_MissingKey_ReturnsFalse_FillsDefaul
     EXPECT_EQ(out, std::string(""));
 }
 
-// 解析契约：key=value 紧贴格式（'=' 两侧空格即不匹配，解析器只 Trim 整行与
-// value）、精确前缀匹配不误伤更长 key、'#' 注释行忽略
+// Parse contract: tight key=value format (spaces around '=' never match; the parser only trims
+// the whole line and the value), exact key match never hits a longer key, '#' comments ignored
 HWTEST_F(HdcLiteAdapterPropTest, PropertyGet_ParsesFileContent, TestSize.Level1)
 {
     if (!guard.Writable()) {
@@ -218,16 +221,17 @@ HWTEST_F(HdcLiteAdapterPropTest, PropertyGet_ParsesFileContent, TestSize.Level1)
                             "spaced.key = x\n"));
     std::string out;
     EXPECT_TRUE(Adapter::PropertyGet("persist.hdc.mode", out, "dft"));
-    EXPECT_EQ(out, std::string("uart")); // value 尾部空白被裁剪
+    EXPECT_EQ(out, std::string("uart")); // trailing whitespace trimmed from the value
     EXPECT_TRUE(Adapter::PropertyGet("persist.hdc.mode2", out, "dft"));
-    EXPECT_EQ(out, std::string("usb")); // 无前缀串扰：mode 不吃 mode2 的行
+    EXPECT_EQ(out, std::string("usb")); // no prefix crosstalk: mode does not eat mode2's line
     EXPECT_FALSE(Adapter::PropertyGet("absent.key", out, "dft"));
-    EXPECT_EQ(out, std::string("dft")); // 注释里的同名行不命中，缺失走 fail-safe
+    EXPECT_EQ(out, std::string("dft")); // the same key inside a comment never hits; missing goes fail-safe
     EXPECT_FALSE(Adapter::PropertyGet("spaced.key", out, "dft"));
-    EXPECT_EQ(out, std::string("dft")); // '=' 左侧有空格 = 格式非法，走默认值
+    EXPECT_EQ(out, std::string("dft")); // space left of '=' means an illegal format, default is used
 }
 
-// 回写契约：覆写目标 key、保留其余行与注释（运维 echo 一行改模式的场景）
+// Write-back contract: overwrites the target key and keeps the other lines and comments
+// (the ops scenario of changing the mode with a one-line echo)
 HWTEST_F(HdcLiteAdapterPropTest, PropertySet_OverwriteKeepsOthers, TestSize.Level1)
 {
     if (!guard.Writable()) {
@@ -240,15 +244,16 @@ HWTEST_F(HdcLiteAdapterPropTest, PropertySet_OverwriteKeepsOthers, TestSize.Leve
     EXPECT_EQ(out, std::string("all"));
     EXPECT_TRUE(Adapter::PropertyGet("other.key", out, ""));
     EXPECT_EQ(out, std::string("v1"));
-    // 注释行不被回写吃掉
+    // Comment lines survive the write-back
     std::ifstream f(LiteUT::PROP_FILE);
     std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     EXPECT_NE(content.find("# board config"), std::string::npos);
-    // 旧值行被丢弃（同 key 不重复）
+    // The old value line is dropped (no duplicate keys)
     EXPECT_EQ(content.find("persist.hdc.mode=usb"), std::string::npos);
 }
 
-// PropertyGetUint：文件后端恒返回默认值（预留接口，参数服务接入后实现）
+// PropertyGetUint: the file backend always returns the default (reserved interface, to be
+// implemented once the parameter service is wired in)
 HWTEST_F(HdcLiteAdapterPropTest, PropertyGetUint_AlwaysDefault, TestSize.Level1)
 {
     if (guard.Writable()) {
@@ -257,7 +262,7 @@ HWTEST_F(HdcLiteAdapterPropTest, PropertyGetUint_AlwaysDefault, TestSize.Level1)
     EXPECT_EQ(Adapter::PropertyGetUint("persist.hdc.uv.threads", 4), 4U);
 }
 
-// DeviceReboot 允许名单：超长与未授权目标必须拒绝（不落任何写盘副作用）
+// DeviceReboot allowlist: oversize and unauthorized targets must be rejected (no write side effects)
 HWTEST_F(HdcLiteAdapterPropTest, DeviceReboot_RejectsOversizeAndUnknown, TestSize.Level1)
 {
     EXPECT_FALSE(Adapter::DeviceReboot("0123456789abcd")); // 13 > 12
@@ -265,11 +270,11 @@ HWTEST_F(HdcLiteAdapterPropTest, DeviceReboot_RejectsOversizeAndUnknown, TestSiz
     if (guard.Writable()) {
         ASSERT_TRUE(guard.Remove());
         EXPECT_FALSE(Adapter::DeviceReboot("evil_target"));
-        EXPECT_FALSE(LiteUT::PropFileGuard::Exists()); // 拒绝路径不写文件
+        EXPECT_FALSE(LiteUT::PropFileGuard::Exists()); // rejected paths write no file
     }
 }
 
-// DeviceReboot 授权路径：空命令 -> "reboot"，指定目标 -> "reboot,<cmd>"（经 powerctrl 落盘）
+// DeviceReboot authorized path: empty command -> "reboot", a target -> "reboot,<cmd>" (persisted via powerctrl)
 HWTEST_F(HdcLiteAdapterPropTest, DeviceReboot_WritesPowerctrlReason, TestSize.Level1)
 {
     if (!guard.Writable()) {
@@ -285,7 +290,7 @@ HWTEST_F(HdcLiteAdapterPropTest, DeviceReboot_WritesPowerctrlReason, TestSize.Le
     EXPECT_EQ(out, std::string("reboot,recovery"));
 }
 
-// ---------------- Shell：PTY 生成 ----------------
+// ---------------- Shell: PTY spawning ----------------
 
 class HdcLiteAdapterShellTest : public testing::Test {
 public:
@@ -295,12 +300,12 @@ public:
     void TearDown() {}
 
 protected:
-    // 首块最长阻塞等待（PTY 输出可能较慢才到位）
+    // Longest blocking wait for the first chunk (PTY output may arrive slowly)
     static constexpr int readHeadWaitMs = 3000;
-    // 首块之后短等待收尾：输出分片到达，只需短暂余量判静默
+    // Short trailing wait after the first chunk: fragments have arrived, a brief quiet gap is enough
     static constexpr int readTailWaitMs = 100;
 
-    // 带超时读 master fd，避免对端异常时悬挂整个套件
+    // Reads the master fd with a timeout so a broken peer cannot hang the whole suite
     static std::string ReadAll(int fd, int timeoutMs)
     {
         std::string out;
@@ -316,7 +321,7 @@ protected:
         }
         return out;
     }
-    // 收尸子进程，返回退出码（防止僵尸累积污染后续用例的 waitpid）
+    // Reaps the child and returns its exit code (zombies would poison later waitpid calls)
     static int Reap(pid_t pid)
     {
         int status = -1;
@@ -325,7 +330,7 @@ protected:
     }
 };
 
-// 入参守卫：cmd/outPid 为空直接 -1
+// Argument guards: null cmd/outPid returns -1 directly
 HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_NullArgsRejected, TestSize.Level1)
 {
     int pid = 0;
@@ -333,11 +338,12 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_NullArgsRejected, TestSize.Level
     EXPECT_EQ(Adapter::ShellSpawnPty("/bin/sh", "sh", nullptr, nullptr, nullptr), -1);
 }
 
-// 注意：hdc_shell.h 注释称 arg0/arg1 是 argv[0]/argv[1]，但 ChildForkDo 的
-// execl(cmd, cmd, arg0, arg1, nullptr) 使其落在 argv[1]/argv[2]（业务层
-// shell.cpp 传 "-" 占位即此语义）——头文件注释与实现有偏差，用例按真实语义钉住。
+// Note: hdc_shell.h comments claim arg0/arg1 are argv[0]/argv[1], but ChildForkDo's
+// execl(cmd, cmd, arg0, arg1, nullptr) puts them at argv[1]/argv[2] (shell.cpp passing "-"
+// as a placeholder relies on this) — the header comment diverges from the implementation;
+// the cases below pin the real semantics.
 
-// 全链路：ptmx 分配 -> fork -> exec /bin/sh -c，输出经 PTY 回到 master，子进程正常退出
+// Full chain: ptmx alloc -> fork -> exec /bin/sh -c, output returns via the PTY master, child exits normally
 HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_SpawnEchoAndReap, TestSize.Level1)
 {
     int pid = 0;
@@ -349,8 +355,9 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_SpawnEchoAndReap, TestSize.Level
     EXPECT_EQ(Reap(pid), 0);
 }
 
-// PTY 双向语义：master 写 -> cat 的 stdin -> cat 回显 -> master 读
-// （arg0 传 nullptr：execl 变参列表遇 null 截断，cat 得到无参 argv，纯回显 stdin）
+// PTY bidirectional semantics: master write -> cat stdin -> cat echo -> master read
+// (arg0 is nullptr: the execl varargs list ends at null, cat gets an argument-free argv and
+// purely echoes stdin)
 HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_PtyRoundtrip, TestSize.Level1)
 {
     int pid = 0;
@@ -358,11 +365,11 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_PtyRoundtrip, TestSize.Level1)
     ASSERT_GE(master, 0);
     ASSERT_EQ(write(master, "ping\n", 5), 5);
     EXPECT_NE(ReadAll(master, readHeadWaitMs).find("ping"), std::string::npos);
-    close(master); // cat 读到 EOF 退出
+    close(master); // cat exits on EOF
     Reap(pid);
 }
 
-// workDir 契约：子进程先 chdir(workDir) 再 exec
+// workDir contract: the child chdir(workDir)s before exec
 HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_WorkDirHonored, TestSize.Level1)
 {
     int pid = 0;
@@ -373,19 +380,20 @@ HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_WorkDirHonored, TestSize.Level1)
     EXPECT_EQ(Reap(pid), 0);
 }
 
-// exec 失败路径：fork 成功仍返回 master fd；子进程把 "execl failed" 日志打到
-// PTY（stdout 已 dup2 到 pts）后 _exit(0)，读不悬挂、退出码 0
+// exec-failure path: fork succeeded so the master fd is still returned; the child prints the
+// "execl failed" log to the PTY (stdout already dup2'd to the pts) then _exit(0) — the read
+// does not hang and the exit code is 0
 HWTEST_F(HdcLiteAdapterShellTest, ShellSpawnPty_BadExeStillReturnsFd, TestSize.Level1)
 {
     int pid = 0;
     int master = Adapter::ShellSpawnPty("/nonexistent/hdcd_ut_xyz", nullptr, nullptr, nullptr, &pid);
     ASSERT_GE(master, 0);
-    (void)ReadAll(master, readHeadWaitMs); // 可能含失败日志行，只需证明不悬挂
+    (void)ReadAll(master, readHeadWaitMs); // may contain failure log lines; only proves no hang
     close(master);
     EXPECT_EQ(Reap(pid), 0);
 }
 
-// ---------------- Uart/Usb：服务工厂生命周期（主机无设备） ----------------
+// ---------------- Uart/Usb: service-factory lifecycles (no devices on host) ----------------
 
 class HdcLiteAdapterServTest : public testing::Test {
 public:
@@ -395,7 +403,7 @@ public:
     void TearDown() {}
 };
 
-// UART 空指针守卫：owner 空 -> nullptr；其余接口对 nullptr 安全
+// UART null guards: null owner -> nullptr; the other interfaces tolerate nullptr
 HWTEST_F(HdcLiteAdapterServTest, UartServ_NullGuards, TestSize.Level1)
 {
     EXPECT_EQ(Adapter::UartServCreate(nullptr), nullptr);
@@ -405,20 +413,22 @@ HWTEST_F(HdcLiteAdapterServTest, UartServ_NullGuards, TestSize.Level1)
     EXPECT_NO_FATAL_FAILURE(Adapter::UartServOnNewHandshakeOK(nullptr, 1));
 }
 
-// UART 完整生命周期（主机无 /dev/ttyAMA*：Initial 内部打开失败早退，外壳契约不变）
+// UART full lifecycle (no /dev/ttyAMA* on host: Initial's internal open fails and exits early,
+// the outer contract is unchanged)
 HWTEST_F(HdcLiteAdapterServTest, UartServ_LifecycleHostNoDevice, TestSize.Level1)
 {
     HdcDaemon daemon(false, 2);
     Adapter::UartServHandle serv = Adapter::UartServCreate(&daemon);
     ASSERT_NE(serv, nullptr);
-    // 契约注意：UartServInitial 对非空句柄恒返回 true（内部 Initial 的 -1 不上抛，
-    // 与 hdc_uart.h 注释 "false on failure" 不一致——钉住现状，调用方不应依赖返回值判错）
+    // Contract note: UartServInitial always returns true for a non-null handle (the inner
+    // Initial's -1 is not propagated, unlike hdc_uart.h's "false on failure") — pinning the
+    // current behaviour; callers must not rely on the return value for error detection
     EXPECT_TRUE(Adapter::UartServInitial(serv));
     EXPECT_NO_FATAL_FAILURE(Adapter::UartServStop(serv));
     EXPECT_NO_FATAL_FAILURE(Adapter::UartServDestroy(serv));
 }
 
-// USB 空指针守卫（注意：UsbServCreate 不检查 owner，与 UART 工厂不对称 —— 观察项）
+// USB null guards (note: UsbServCreate does not check owner, asymmetric with the UART factory — observation)
 HWTEST_F(HdcLiteAdapterServTest, UsbServ_NullGuards, TestSize.Level1)
 {
     Adapter::UsbServHandle serv = Adapter::UsbServCreate(nullptr);
@@ -429,13 +439,14 @@ HWTEST_F(HdcLiteAdapterServTest, UsbServ_NullGuards, TestSize.Level1)
     EXPECT_NO_FATAL_FAILURE(Adapter::UsbServOnSessionFreeFinally(nullptr, nullptr));
 }
 
-// USB 完整生命周期（主机无 ffs：Initial 内部 access(ep0) 失败早退，无资源泄漏、无悬挂）
+// USB full lifecycle (no ffs on host: Initial's internal access(ep0) fails and exits early,
+// no resource leak, no hang)
 HWTEST_F(HdcLiteAdapterServTest, UsbServ_LifecycleHostNoFFS, TestSize.Level1)
 {
     HdcDaemon daemon(false, 2);
     Adapter::UsbServHandle serv = Adapter::UsbServCreate(&daemon);
     ASSERT_NE(serv, nullptr);
-    EXPECT_TRUE(Adapter::UsbServInitial(serv)); // 同 UART：恒 true 契约，见上
+    EXPECT_TRUE(Adapter::UsbServInitial(serv)); // same as UART: always-true contract, see above
     EXPECT_NO_FATAL_FAILURE(Adapter::UsbServStop(serv));
     EXPECT_NO_FATAL_FAILURE(Adapter::UsbServDestroy(serv));
 }
