@@ -27,8 +27,6 @@
 #include "daemon.h"
 #include "usb_ffs.h"
 
-
-
 namespace Hdc {
 static constexpr int CONFIG_COUNT2 = 2;
 static constexpr int CONFIG_COUNT3 = 3;
@@ -779,24 +777,14 @@ HdcDaemonUSB::UsbPayloadState HdcDaemonUSB::HandleUsbPayload(HdcDaemonUSB *thisC
     return USB_PAYLOAD_PROCEED;
 }
 
-// Only physically swap EP ports will be reset
-void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
-{  // Only read at the main thread
-    StartTraceScope("HdcDaemonUSB::OnUSBRead");
-
-    auto ctxIo = reinterpret_cast<CtxUvFileCommonIo *>(req->data);
-    auto hUSB = reinterpret_cast<HUSB>(ctxIo->data);
-    auto thisClass = reinterpret_cast<HdcDaemonUSB *>(ctxIo->thisClass);
-    CALLSTAT_GUARD((reinterpret_cast<HdcDaemon *>(thisClass->clsMainBase))->loopMainStatus,
-                   req->loop, "HdcDaemonUSB::OnUSBRead");
-    uint8_t *bufPtr = ctxIo->buf;
-    ssize_t bytesIOBytes = req->result;
+// Consume one received chunk and re-arm the EP read; returns false when the
+// USB channel must be torn down (the caller clears isAlive).
+bool HdcDaemonUSB::ProcessUsbRead(HdcDaemonUSB *thisClass, HUSB hUSB, uint8_t *bufPtr,
+    ssize_t bytesIOBytes)
+{
     uint32_t sessionId = 0;
-    bool ret = false;
     int childRet = 0;
-    if (bytesIOBytes > hUSB->wMaxPacketSizeSend && bytesIOBytes != thisClass->saveNextReadSize) {
-        WRITE_LOG(LOG_WARN, "Not full packet, wanted:%d really:%d", thisClass->saveNextReadSize, bytesIOBytes);
-    }
+    bool ret = false;
     do {
         if (!thisClass->isAlive) {
             break;
@@ -831,7 +819,25 @@ void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
         }
         ret = true;
     } while (false);
-    if (!ret) {
+    return ret;
+}
+
+// Only physically swap EP ports will be reset
+void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
+{  // Only read at the main thread
+    StartTraceScope("HdcDaemonUSB::OnUSBRead");
+
+    auto ctxIo = reinterpret_cast<CtxUvFileCommonIo *>(req->data);
+    auto hUSB = reinterpret_cast<HUSB>(ctxIo->data);
+    auto thisClass = reinterpret_cast<HdcDaemonUSB *>(ctxIo->thisClass);
+    CALLSTAT_GUARD((reinterpret_cast<HdcDaemon *>(thisClass->clsMainBase))->loopMainStatus,
+                   req->loop, "HdcDaemonUSB::OnUSBRead");
+    uint8_t *bufPtr = ctxIo->buf;
+    ssize_t bytesIOBytes = req->result;
+    if (bytesIOBytes > hUSB->wMaxPacketSizeSend && bytesIOBytes != thisClass->saveNextReadSize) {
+        WRITE_LOG(LOG_WARN, "Not full packet, wanted:%d really:%d", thisClass->saveNextReadSize, bytesIOBytes);
+    }
+    if (!ProcessUsbRead(thisClass, hUSB, bufPtr, bytesIOBytes)) {
         WRITE_LOG(LOG_INFO, "OnUSBRead ret false, set isAlive = false");
         thisClass->isAlive = false;
         thisClass->ctxRecv.atPollQueue = false;

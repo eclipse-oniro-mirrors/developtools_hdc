@@ -50,10 +50,6 @@ int FsWriteRetry(HdcLoop *loop, HdcFsRequest *req, int fd, const HdcBuffer *iov,
 }
 }  // namespace
 
-
-
-
-
 namespace Hdc {
 constexpr uint64_t HDC_TIME_CONVERT_BASE = 1000000000;
 

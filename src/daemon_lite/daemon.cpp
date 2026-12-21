@@ -22,9 +22,6 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
-
-
-
 namespace {
 static const std::vector<std::string> multiBytes = {
     "\xC2\x85",

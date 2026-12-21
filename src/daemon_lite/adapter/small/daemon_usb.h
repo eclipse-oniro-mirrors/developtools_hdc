@@ -53,6 +53,9 @@ private:
     static bool HandleUsbReadError(HdcDaemonUSB *thisClass, ssize_t bytesIOBytes);
     static UsbPayloadState HandleUsbPayload(HdcDaemonUSB *thisClass, uint8_t *bufPtr, ssize_t bytesIOBytes,
                                             uint32_t &sessionId, int &childRet);
+    // OnUSBRead split (G.FUD.05): consume one received chunk and re-arm the
+    // EP read; false means the caller must tear the USB channel down
+    static bool ProcessUsbRead(HdcDaemonUSB *thisClass, HUSB hUSB, uint8_t *bufPtr, ssize_t bytesIOBytes);
     int ConnectEPPoint(HUSB hUSB);
     // open ep0 + (re)send FFS descriptors until accepted + publish ready props
     bool InitControlEp(const struct UsbFunctionfsDescV2 &descUsbFfs);
