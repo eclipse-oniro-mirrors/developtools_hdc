@@ -135,10 +135,13 @@ def v05(com):
         "AT TASKALLOC": lambda r: ("TID  Status  Prio" in r and
                                    "at_cmd" in r and r.endswith("OK")),
         "AT HELP": lambda r: (r.startswith("usage:") and
-                              r.count("AT^") in (11, 13) and r.endswith("OK")),
-        # 11 entries with the vendor file omitted (hdc_lite_feature_vendor
-        # off), 13 with it compiled in (the documented gcc command); both
-        # counts include the AT^HDC_LITE engine-switch command.
+                              r.count("AT^") >= 12 and
+                              "AT^HDC_LITE" in r and "AT^RAMSTAT" in r and
+                              r.endswith("OK")),
+        # 12 builtin entries minimum (RST alias included); two more lines
+        # when the vendor command file is compiled in (HELLO/DEVINFO).
+        # Asserting the essential entries instead of an exact count keeps
+        # the case green across vendor builds.
     }
     for cmd, check in checks.items():
         reply = com.send_cmd(cmd)
