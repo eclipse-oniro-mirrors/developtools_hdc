@@ -160,6 +160,11 @@ ohos_executable("hdcd_lite") {
   if (hdc_lite_hilog) {
     defines += [ "HDC_HILOG" ]
   }
+  # Auto-accept the first-contact pubkey (for products that ship no permit
+  # dialog; see hdc_lite.gni — the challenge/signature phase is unaffected)
+  if (hdc_lite_auto_accept_pubkey) {
+    defines += [ "HDC_LITE_AUTO_ACCEPT_PUBKEY" ]
+  }
   defines += [ "HDC_LITE_OS_SMALL" ]
 
   if (hdc_lite_crypto_backend == "openhitls") {

@@ -25,6 +25,34 @@
 #include <memory>
 
 #include "memory_pool.h"
+#include <unistd.h>
+namespace {
+// The worker pool rejects transient overflow with -EBUSY; the busy period
+// passes within a bounded window. Retrying here pauses the child loop, which
+// backpressures the stream (socketpair fills, the dispatch write queue parks,
+// USB NAK throttles the host) instead of failing the whole transfer.
+// ~3s total: must stay well under the host-side stall patience (~10s); a
+// longer budget lets the host abandon the channel first and wedges USB
+constexpr int FS_SUBMIT_MAX_RETRIES = 150;
+constexpr useconds_t FS_SUBMIT_RETRY_INTERVAL_US = 20 * 1000;
+
+int FsWriteRetry(HdcLoop *loop, HdcFsRequest *req, int fd, const HdcBuffer *iov, int64_t index,
+                 HdcFsCb cb)
+{
+    for (int i = 0; i < FS_SUBMIT_MAX_RETRIES; i++) {
+        int rc = HdcFsWrite(loop, req, fd, iov, 1, index, cb);
+        if (rc != -EBUSY) {
+            return rc;
+        }
+        usleep(FS_SUBMIT_RETRY_INTERVAL_US);
+    }
+    return -EBUSY;
+}
+}  // namespace
+
+
+
+
 
 namespace Hdc {
 constexpr uint64_t HDC_TIME_CONVERT_BASE = 1000000000;
@@ -134,7 +162,7 @@ int HdcTransferBase::SimpleFileIO(CtxFile *context, uint64_t index, uint8_t *sen
                 break;
             }
             HdcBuffer iov = HdcBufInit(reinterpret_cast<char *>(ioContext->bufIO), bytes);
-            int rc = HdcFsWrite(context->loop, req, context->openFd, &iov, 1, index, context->cb);
+            int rc = FsWriteRetry(context->loop, req, context->openFd, &iov, index, context->cb);
             if (rc < 0) {
                 WRITE_LOG(LOG_DEBUG, "HdcFsWrite failed rc:%d", rc);
                 break;

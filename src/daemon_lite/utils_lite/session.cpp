@@ -21,6 +21,9 @@
 #endif
 #include "serial_struct.h"
 
+
+
+
 namespace Hdc {
 HdcSessionBase::HdcSessionBase(bool serverOrDaemonIn, size_t uvThreadSize) : loopMainStatus(&loopMain, "MainLoop")
 {

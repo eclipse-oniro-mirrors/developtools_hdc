@@ -14,10 +14,12 @@
  */
 #include "hdc_property.h"
 
+#include <cstdio>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "base.h"
 
@@ -29,6 +31,9 @@ constexpr const char *K_PROP_DIR = "/etc/hdc_lite";
 constexpr size_t K_PROP_FILE_MAX = 16 * 1024; // sanity cap
 // G.CNS.02: permission bits for the /etc/hdc_lite directory created on demand.
 constexpr mode_t K_PROP_DIR_MODE = 0755; // owner rwx, group/other r-x
+// G.CNS.02: explicit store file mode — rename() replaces the inode, so the
+// temp file's umask-derived bits would become the store's bits otherwise.
+constexpr mode_t K_PROP_FILE_MODE = 0644; // owner rw, group/other r
 
 std::mutex g_propLock;
 
@@ -92,13 +97,41 @@ bool PropertySet(const char *key, const char *value)
         kept += "\n";
     }
     kept += std::string(key) + "=" + value + "\n";
-    mkdir(K_PROP_DIR, K_PROP_DIR_MODE); // ok if exists
-    std::ofstream of(K_PROP_FILE, std::ios::trunc);
-    if (!of.is_open()) {
-        WRITE_LOG(LOG_WARN, "PropertySet: cannot open %s", K_PROP_FILE);
+    if (kept.size() > K_PROP_FILE_MAX) {
+        // Mirror the read-side sanity cap: never grow the store past what
+        // LoadPropFile is willing to read back.
+        WRITE_LOG(LOG_WARN, "PropertySet: store would exceed %zu bytes, key %s dropped",
+            K_PROP_FILE_MAX, key);
         return false;
     }
-    of << kept;
+    mkdir(K_PROP_DIR, K_PROP_DIR_MODE); // ok if exists
+    // Atomic replace: write the new content to a per-process temp file in the
+    // same directory, then rename() it over the store — a kill mid-write can
+    // never leave an empty (preset keys lost) store.
+    const std::string tmpFile = std::string(K_PROP_FILE) + "." + std::to_string(getpid()) + ".tmp";
+    {
+        std::ofstream of(tmpFile, std::ios::trunc);
+        if (!of.is_open()) {
+            WRITE_LOG(LOG_WARN, "PropertySet: cannot open %s", tmpFile.c_str());
+            return false;
+        }
+        of << kept;
+        of.flush();
+        if (!of.good()) {
+            WRITE_LOG(LOG_WARN, "PropertySet: write %s failed", tmpFile.c_str());
+            std::remove(tmpFile.c_str());
+            return false;
+        }
+    } // close the stream before the rename
+    if (chmod(tmpFile.c_str(), K_PROP_FILE_MODE) != 0) {
+        // non-fatal: the rename below still swaps the content atomically
+        WRITE_LOG(LOG_WARN, "PropertySet: chmod %s failed", tmpFile.c_str());
+    }
+    if (std::rename(tmpFile.c_str(), K_PROP_FILE) != 0) {
+        WRITE_LOG(LOG_WARN, "PropertySet: rename %s to %s failed", tmpFile.c_str(), K_PROP_FILE);
+        std::remove(tmpFile.c_str());
+        return false;
+    }
     return true;
 }
 

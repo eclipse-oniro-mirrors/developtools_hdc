@@ -24,6 +24,7 @@
       "hdc_lite_uart_baudrate",
       "hdc_lite_uv_thread_size",
       "hdc_lite_hilog",
+      "hdc_lite_auto_accept_pubkey",
       "hdc_lite_os"
     ],
     "adapted_system_type": [

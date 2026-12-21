@@ -33,6 +33,7 @@
 #include <unistd.h>
 #include <vector>
 
+
 namespace {
 // Keep the per-loop handle cap close to the process fd limit (RLIMIT_NOFILE, 1024 by
 // default): every TCP session registers 2 handles here, so a much lower cap would make
@@ -80,7 +81,9 @@ struct HdcJob {
 struct HdcLoopState {
     int wake[2]{-1, -1};
     std::atomic<bool> stop{false};
-    unsigned workLimit = 16;
+    // 64 pending jobs absorb ~1.6s of worker backlog at transfer speed;
+    // beyond that HdcSubmit reports -EBUSY to the caller (bounded retry there)
+    unsigned workLimit = 64;
     std::mutex mutex;
     std::vector<std::shared_ptr<HdcHandleState>> handles;
     std::vector<std::shared_ptr<HdcJob>> jobs;

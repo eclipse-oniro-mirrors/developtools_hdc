@@ -17,6 +17,7 @@
 #include <cerrno>
 #include <dirent.h>
 #include <cstddef>
+#include <poll.h>
 #include "arpa/inet.h"
 #include "fcntl.h"
 #include "linux/usb/functionfs.h"
@@ -25,6 +26,8 @@
 #include "unistd.h"
 #include "daemon.h"
 #include "usb_ffs.h"
+
+
 
 namespace Hdc {
 static constexpr int CONFIG_COUNT2 = 2;
@@ -59,6 +62,7 @@ HdcDaemonUSB::~HdcDaemonUSB()
 void HdcDaemonUSB::Stop()
 {
     modRunning = false;
+    DropPausedPacket();
     if (checkEP.data != nullptr) {
         Base::TryCloseHandle(reinterpret_cast<HdcHandle *>(&checkEP));
     }
@@ -198,7 +202,9 @@ int HdcDaemonUSB::ConnectEPPoint(HUSB hUSB)
             break;
         }
         string inPath = basePath + "/ep2";
-        if ((hUSB->bulkIn = open(inPath.c_str(), O_RDWR)) < 0) {
+        // Non-blocking bulk-in: functionfs write() blocks forever when the host
+        // stops consuming; the bounded poll loop in SendUSBIOSync handles waits.
+        if ((hUSB->bulkIn = open(inPath.c_str(), O_RDWR | O_NONBLOCK)) < 0) {
             WRITE_LOG(LOG_WARN, "%s: cannot open bulk-in ep: errno=%d", inPath.c_str(), errno);
             break;
         }
@@ -319,25 +325,40 @@ int HdcDaemonUSB::CloseBulkEp(bool bulkInOut, int bulkFd, HdcLoop *loop)
     return 0;
 }
 
+namespace {
+// Bounded wait until the non-blocking bulk-in endpoint accepts more bytes.
+// Returns true when writable; false on timeout, endpoint error or signal.
+bool WaitBulkInWritable(int fd, int timeoutMs)
+{
+    struct pollfd pfd = {};
+    pfd.fd = fd;
+    pfd.events = POLLOUT;
+    int pollRet = poll(&pfd, 1, timeoutMs);
+    return pollRet == 1 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0;
+}
+}  // namespace
+
 int HdcDaemonUSB::SendUSBIOSync(HSession hSession, HUSB hMainUSB, const uint8_t *data, const int length)
 {
     int bulkIn = hMainUSB->bulkIn;
     int childRet = 0;
     int ret = ERR_IO_FAIL;
     int offset = 0;
+    constexpr int kPollMsPerSec = 1000;
     StartTraceScope("HdcDaemonUSB::SendUSBIOSync");
     while (modRunning && isAlive && !hSession->isDead) {
+        if (!WaitBulkInWritable(bulkIn, USB_SEND_TIMEOUT * kPollMsPerSec)) {
+            WRITE_LOG(LOG_FATAL, "BulkinWrite poll timeout or ep error after %ds, offset:%u bulkIn:%d",
+                USB_SEND_TIMEOUT, offset, bulkIn);
+            break;
+        }
         childRet = write(bulkIn, const_cast<uint8_t *>(data) + offset, length - offset);
         if (childRet <= 0) {
             int err = errno;
-            if (err == EINTR) {
-                WRITE_LOG(LOG_WARN, "BulkinWrite write EINTR, try again, offset:%u bulkIn:%d bulkOut:%d",
-                    offset, bulkIn, hMainUSB->bulkOut);
+            if (err == EINTR || err == EAGAIN) {
                 continue;
-            } else {
-                WRITE_LOG(LOG_FATAL, "BulkinWrite write fatal errno %d", err);
-                isAlive = false;
             }
+            isAlive = false;
             break;
         }
         offset += childRet;
@@ -541,6 +562,11 @@ int HdcDaemonUSB::SubmitUsbStreamWrite(HdcStream *stream, const uint8_t *buf, co
         return ERR_GENERIC;
     }
     int ret = HdcWrite(reqWrite, stream, &bfr, 1, UvWriteCallback);
+    if (ret == -ENOBUFS) {
+        delete reqWrite;
+        delete uvData;
+        return ParkDispatchPacket(buf, size);
+    }
     if (ret < 0) {
         WRITE_LOG(LOG_WARN, "UsbToStream HdcWrite false ret:%d", ret);
         delete reqWrite;
@@ -549,6 +575,80 @@ int HdcDaemonUSB::SubmitUsbStreamWrite(HdcStream *stream, const uint8_t *buf, co
         return ERR_IO_FAIL;
     }
     return size;
+}
+
+// Write queue high-water mark: park this packet (ownership moves here) and
+// let the caller pause the read pump; ResumeDispatch() replays it later.
+int HdcDaemonUSB::ParkDispatchPacket(const uint8_t *buf, int size)
+{
+    if (pausedPacket != nullptr) {
+        WRITE_LOG(LOG_FATAL, "ParkDispatchPacket: packet already parked");
+        FreeUsbStreamBuf(buf);
+        return ERR_IO_FAIL;
+    }
+    pausedPacket = const_cast<uint8_t *>(buf);
+    pausedPacketSize = size;
+    pausedSinceMs = Base::GetRuntimeMSec();
+    dispatchPaused = true;
+    return ERR_IO_PAUSED;
+}
+
+void HdcDaemonUSB::DropPausedPacket()
+{
+    if (pausedPacket != nullptr) {
+        FreeUsbStreamBuf(pausedPacket);
+        pausedPacket = nullptr;
+    }
+    pausedPacketSize = 0;
+    dispatchPaused = false;
+}
+
+// Called from the EP watchdog tick while paused: once the child-loop write
+// queue drains, replay the parked packet through the normal dispatch path and
+// restart the read pump. MAX_FREEZE_TIME bounds a permanently stuck child.
+bool HdcDaemonUSB::ResumeDispatch()
+{
+    if (pausedPacket == nullptr) {
+        return true;
+    }
+    if (Base::GetRuntimeMSec() - pausedSinceMs > MAX_FREEZE_TIME) {
+        WRITE_LOG(LOG_FATAL, "dispatch pause over %dms, drop packet", MAX_FREEZE_TIME);
+        DropPausedPacket();
+        isAlive = false;
+        return false;
+    }
+    HdcDaemon *daemon = reinterpret_cast<HdcDaemon *>(clsMainBase);
+    bool needReplay = true;
+    HSession hChildSession = daemon->AdminSession(OP_QUERY, currentSessionId, nullptr);
+    if (hChildSession == nullptr || hChildSession->isDead) {
+        // session died while paused: drop the packet, re-arm for a new session
+        DropPausedPacket();
+        needReplay = false;
+    } else {
+        HdcStream *stream = reinterpret_cast<HdcStream *>(&hChildSession->dataPipe[STREAM_MAIN]);
+        if (HdcStreamGetWriteQueueSize(stream) > 0) {
+            return true;  // queue still draining, stay paused
+        }
+    }
+    if (needReplay) {
+        uint8_t *pkt = pausedPacket;
+        int pktSize = pausedPacketSize;
+        pausedPacket = nullptr;
+        dispatchPaused = false;
+        int childRet = DispatchToWorkThread(currentSessionId, pkt, pktSize);
+        if (childRet == ERR_IO_PAUSED) {
+            return true;  // re-parked inside, ownership already moved
+        }
+        if (childRet < 0) {
+            isAlive = false;
+            return false;
+        }
+    }
+    if (LoopUSBRead(&usbHandle, usbHandle.wMaxPacketSizeSend) < 0) {
+        isAlive = false;
+        return false;
+    }
+    return true;
 }
 
 int HdcDaemonUSB::UsbToHdcProtocol(HdcStream *stream, uint8_t *appendData, int dataSize)
@@ -612,7 +712,11 @@ int HdcDaemonUSB::DispatchToWorkThread(uint32_t sessionId, uint8_t *readBuf, int
         return ERR_SESSION_DEAD;
     }
     HdcStream *stream = reinterpret_cast<HdcStream *>(&hChildSession->dataPipe[STREAM_MAIN]);
-    if ((childRet = SendToHdcStream(hChildSession, stream, readBuf, readBytes)) < 0) {
+    childRet = SendToHdcStream(hChildSession, stream, readBuf, readBytes);
+    if (childRet == ERR_IO_PAUSED) {
+        return ERR_IO_PAUSED;
+    }
+    if (childRet < 0) {
         WRITE_LOG(LOG_WARN, "DispatchToWorkThread SendToHdcStream err ret:%d", childRet);
         return ERR_IO_FAIL;
     }
@@ -657,13 +761,15 @@ HdcDaemonUSB::UsbPayloadState HdcDaemonUSB::HandleUsbPayload(HdcDaemonUSB *thisC
     // guess is head of packet
     int ret = thisClass->AvailablePacket(bufPtr, bytesIOBytes, &sessionId);
     if (ret != RET_SUCCESS && ret != ERR_IO_SOFT_RESET) {
-        WRITE_LOG(LOG_WARN, "AvailablePacket check failed, ret:%d buf:%-50s", bytesIOBytes, bufPtr);
         return USB_PAYLOAD_BREAK_FAIL;
     }
     if (ret == RET_SUCCESS) {
         // AvailablePacket case
-        if ((childRet = thisClass->DispatchToWorkThread(sessionId, bufPtr, bytesIOBytes)) < 0) {
-            WRITE_LOG(LOG_FATAL, "DispatchToWorkThread failed");
+        childRet = thisClass->DispatchToWorkThread(sessionId, bufPtr, bytesIOBytes);
+        if (childRet == ERR_IO_PAUSED) {
+            return USB_PAYLOAD_PAUSED;
+        }
+        if (childRet < 0) {
             return USB_PAYLOAD_BREAK_FAIL;
         }
         return USB_PAYLOAD_PROCEED;
@@ -708,6 +814,12 @@ void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
                 ret = true;
                 break;
             }
+            if (state == USB_PAYLOAD_PAUSED) {
+                // packet parked: skip the read re-arm, the EP watchdog resumes
+                thisClass->ctxRecv.atPollQueue = false;
+                ret = true;
+                break;
+            }
             if (state == USB_PAYLOAD_BREAK_FAIL) {
                 break;
             }
@@ -715,7 +827,6 @@ void HdcDaemonUSB::OnUSBRead(HdcFsRequest *req)
         int nextReadSize = childRet == 0 ? hUSB->wMaxPacketSizeSend : std::min(childRet, Base::GetUsbffsBulkSize());
         thisClass->saveNextReadSize = nextReadSize;
         if (thisClass->LoopUSBRead(hUSB, nextReadSize) < 0) {
-            WRITE_LOG(LOG_FATAL, "LoopUSBRead failed");
             break;
         }
         ret = true;
@@ -764,6 +875,11 @@ void HdcDaemonUSB::WatchEPTimer(HdcTimer *handle)
     HUSB hUSB = &thisClass->usbHandle;
     HdcDaemon *daemon = reinterpret_cast<HdcDaemon *>(thisClass->clsMainBase);
     CALLSTAT_GUARD(daemon->loopMainStatus, handle->loop, "HdcDaemonUSB::WatchEPTimer");
+    if (thisClass->dispatchPaused) {
+        // backpressure resume takes priority over the dead-pump watchdog
+        thisClass->ResumeDispatch();
+        return;
+    }
     if (thisClass->isAlive || thisClass->ctxRecv.atPollQueue) {
         return;
     }

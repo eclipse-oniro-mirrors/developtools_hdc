@@ -22,6 +22,9 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
+
+
+
 namespace {
 static const std::vector<std::string> multiBytes = {
     "\xC2\x85",
@@ -585,6 +588,14 @@ bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId
 UserPermit HdcDaemon::ConfirmPubkeyWithUser(const string &hostname, const string &pubkey,
                                             SessionHandShake &handshake, uint32_t channelId, HSession hSession)
 {
+#ifdef HDC_LITE_AUTO_ACCEPT_PUBKEY
+    // No permit dialog on this image: a real user confirm can never complete,
+    // so every unknown host would be refused. Auto-accept the first contact
+    // and append the key to the whitelist; signature verify stays the gate.
+    WRITE_LOG(LOG_WARN, "auto-accept new host pubkey (no permit dialog) [%s]",
+        Hdc::MaskString(pubkey.substr(0, pubkey.size() / MASK_KEY_HALF_DIV)).c_str());
+    return ALLOWFORVER;
+#endif
     // Capture by VALUE only (mirror of the L2 notice thread): &handshake and
     // &hSession live on this stack frame, which is gone once we return into
     // PostUIConfirm's dialog wait — the detached thread would dereference

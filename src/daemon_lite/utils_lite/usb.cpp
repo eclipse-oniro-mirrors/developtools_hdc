@@ -14,6 +14,7 @@
  */
 #include "usb.h"
 
+
 namespace Hdc {
 HdcUSBBase::HdcUSBBase(const bool serverOrDaemonIn, void *ptrMainBase)
 {
@@ -32,6 +33,8 @@ void HdcUSBBase::ReadUSB(HdcStream *stream, ssize_t nread, const HdcBuffer *buf)
     HSession hSession = static_cast<HSession>(stream->data);
     HdcSessionBase *hSessionBase = static_cast<HdcSessionBase *>(hSession->classInstance);
     CALLSTAT_GUARD(hSession->childLoopStatus, stream->loop, "HdcUSBBase::ReadUSB");
+    if (nread <= 0) {
+    }
     if (hSessionBase->FetchIOBuf(hSession, hSession->ioBuf, nread) < 0) {
         WRITE_LOG(LOG_FATAL, "ReadUSB FetchIOBuf error sessionId:%s",
             Hdc::MaskSessionIdToString(hSession->sessionId).c_str());
@@ -190,6 +193,11 @@ int HdcUSBBase::SendToHdcStream(HSession hSession, HdcStream *stream, uint8_t *a
         return 0;
     }
     if ((childRet = UsbToHdcProtocol(stream, appendData, dataSize)) < 0) {
+        if (childRet == ERR_IO_PAUSED) {
+            // write queue high-water mark: the packet is parked upstream,
+            // payloadSize is intentionally not consumed
+            return ERR_IO_PAUSED;
+        }
         WRITE_LOG(LOG_FATAL, "Error usb send to stream dataSize:%d", dataSize);
         return ERR_IO_FAIL;
     }

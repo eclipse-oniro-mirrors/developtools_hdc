@@ -728,12 +728,19 @@ HWTEST_F(HdcTransferTest, InitTransferPayload_LZ4, TestSize.Level0)
     EXPECT_EQ(payloadHead.compressType, HdcTransferBase::COMPRESS_LZ4);
 }
 
-// SendIOPayload：dataSize=0 → 跳过压缩分支
+// SendIOPayload: dataSize=0 is the EOF marker frame and must pass through.
+// Buffer contract mirrors production: data points payloadPrefixReserve bytes
+// into the allocation (the header is written below data).
 HWTEST_F(HdcTransferTest, SendIOPayload_ZeroSize, TestSize.Level0)
 {
     HdcTransferBase::CtxFile context = {};
-    uint8_t data[10] = {0};
+    constexpr int dataLen = 10;
+    uint8_t *buf = new (std::nothrow) uint8_t[HdcTransferBase::payloadPrefixReserve + dataLen]();
+    ASSERT_NE(buf, nullptr);
+    uint8_t *data = buf + HdcTransferBase::payloadPrefixReserve; // reserve header space below data
+    mockHdcdTransfer->singalStop = true;
     EXPECT_FALSE(mockHdcdTransfer->SendIOPayload(&context, 0, data, 0));
+    delete[] buf;
 }
 
 // ProcressFileIOWrite：indexIO >= fileSize → finished

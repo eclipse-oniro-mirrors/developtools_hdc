@@ -44,6 +44,7 @@ private:
         USB_PAYLOAD_PROCEED,    // keep the read loop going
         USB_PAYLOAD_BREAK_OK,   // stop the loop; the read already succeeded
         USB_PAYLOAD_BREAK_FAIL, // stop the loop; the read failed
+        USB_PAYLOAD_PAUSED,     // write queue full: packet parked, loop paused
     };
     static void OnUSBRead(HdcFsRequest *req);
     static void WatchEPTimer(HdcTimer *handle);
@@ -72,6 +73,9 @@ private:
     int UsbToStream(HdcStream *stream, const uint8_t *buf, const int size);
     int SubmitUsbStreamWrite(HdcStream *stream, const uint8_t *buf, const int size, HdcWriteRequest *reqWrite,
                              UvData *uvData);
+    int ParkDispatchPacket(const uint8_t *buf, int size);
+    bool ResumeDispatch();
+    void DropPausedPacket();
     void FreeUsbStreamBuf(const uint8_t *buf);
 
     HdcUSB usbHandle = {};
@@ -80,6 +84,12 @@ private:
     HdcTimer checkEP;             // server-use
     mutex mutexUsbFfs;
     bool isAlive = false;
+    // Dispatch backpressure: packet parked when the child-loop write queue hits
+    // its high-water mark; the read pump stays paused until it drains.
+    bool dispatchPaused = false;
+    uint8_t *pausedPacket = nullptr;
+    int pausedPacketSize = 0;
+    int64_t pausedSinceMs = 0;
     bool descSent = false;
     int controlEp = 0;  // EP0
     CtxUvFileCommonIo ctxRecv = {};
