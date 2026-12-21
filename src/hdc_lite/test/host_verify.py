@@ -135,9 +135,10 @@ def v05(com):
         "AT TASKALLOC": lambda r: ("TID  Status  Prio" in r and
                                    "at_cmd" in r and r.endswith("OK")),
         "AT HELP": lambda r: (r.startswith("usage:") and
-                              r.count("AT^") in (10, 12) and r.endswith("OK")),
-        # 10 entries with the vendor file omitted (hdc_lite_feature_vendor
-        # off), 12 with it compiled in (the documented gcc command).
+                              r.count("AT^") in (11, 13) and r.endswith("OK")),
+        # 11 entries with the vendor file omitted (hdc_lite_feature_vendor
+        # off), 13 with it compiled in (the documented gcc command); both
+        # counts include the AT^HDC_LITE engine-switch command.
     }
     for cmd, check in checks.items():
         reply = com.send_cmd(cmd)

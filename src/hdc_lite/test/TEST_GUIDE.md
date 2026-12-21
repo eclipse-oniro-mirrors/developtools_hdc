@@ -10,7 +10,7 @@
 |---|---|
 | 硬件 | nearlink_dk_3863 开发板 ×1、USB 转 TTL 串口线（接板卡 **UART_BUS_0** 的 TX/RX/GND，即 USB 调试口） |
 | 串口参数 | 115200-8-N-1（或与 `at_cfg.h`/GN 开关实际配置一致），无流控 |
-| 串口约定 | ws63：**AT 测试口为 UART_BUS_0**（本模块独占，SDK 原生 AT 引擎经 enable_product_config_patch 补丁关闭），UART1=日志输出（勿接错） |
+| 串口约定 | ws63：**AT 测试口为 UART_BUS_0**（本模块独占，SDK 原生 AT 引擎经补丁关闭），UART1=日志输出（勿接错） |
 | 固件 | 含 hdc_lite 的 ws63-liteos-app 镜像（`hdc_lite_feature_at = true` 编译） |
 | PC 软件 | 任意串口工具（串口助手 / minicom / SecureCRT）；自动化用 Python3 + pyserial |
 | 日志观察 | 可选：另接 UART1（921600）观察 hilog 输出，用于 SETLOGPAUSE 人工核验 |
@@ -69,6 +69,7 @@ python3 developtools/hdc/src/hdc_lite/test/device_test.py -p /dev/ttyUSB0 -b 115
 | T10 | SETLOGPAUSE=1 → ? → =0 | paused 状态 1→1→0 闭环 |
 | T11 | `AT SETLOGPAUSE=2` | 非法参数回 `ERROR` |
 | T12/T14 | DEVINFO / HELLO（厂商示例，需 `hdc_lite_feature_vendor=true`；默认固件自动跳过） | 正常应答，扩展接口可用 |
+| AT^HDC_LITE | 引擎切换（共存固件）：=1 自研生效、=0 归还 SDK；`?` 查状态；接管期无回显 | 双向切换 + 查询正确 |
 | T14 | `AT HELLO=oh` + `AT HELLO?` | 回显问候；查询返回调用计数 `called=N` |
 | T15 | `AT HIDUMPER=` | cpu usage → mem usage → task info 三段 + `OK` |
 | T16/T17/T18 | 未知命令 / 非 AT 输入 / 300 字节超长行 | 分别回 `ERROR`，超长后通道仍存活 |
@@ -114,7 +115,7 @@ python3 developtools/hdc/src/hdc_lite/test/host_pty_test.py /tmp/at_core  # 冒�
 
 | 现象 | 可能原因与处置 |
 |---|---|
-| `AT` 无任何响应 | ① 接错串口（接到了 UART1 日志口，表现为持续日志/乱码）→ 换回 UART_BUS_0（USB 调试口）；② 波特率不符 → 核对 at_cfg.h/GN 配置；③ 固件未含组件 → 按 2.2 检查 libat_core.a 与 map |
+| `AT` 无任何响应 | ① 接错串口（持续日志/乱码）；② 波特率不符；③ 固件未含组件（查 libat_core.a 与 map）。依次排除 |
 | 全部是乱码 | 波特率/数据位/校验位不匹配 → 按实际 UART 参数配置核对 |
 | `AT` 回 `ERROR` 而非 `OK` | 不应出现（无参 AT 恒为 OK）；若出现说明帧错位（上一次回复未读完）→ 清缓冲重发 |
 | 偶发半帧/截断 | 逐条交互未被遵守（突发连发）→ 发一条等 `OK`/`ERROR` 再发下一条 |

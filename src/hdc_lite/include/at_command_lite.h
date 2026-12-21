@@ -144,6 +144,32 @@ const AtCmdEntry *AtCmdGetEntry(size_t index);
 int AtCmdExecute(char *line, size_t size);
 
 /**
+ * @brief Start the AT channel: bind the module RX callback on the port,
+ *        purge stale bytes, let the main loop serve commands.
+ * @return AT_OK on success; AT_ERROR when the port layer rejects the
+ *         callback binding.
+ * @note Coexistence builds only (SDK bridge compiled in); called by the
+ *       bridge's switch task on AT^HDC_LITE=1. The port must already be
+ *       initialized (the SDK AT engine did that at boot).
+ */
+int AtChannelStart(void);
+/**
+ * @brief Stop the AT channel: leave the port to the caller (the bridge
+ *        re-binds the SDK RX stand-in first), purge stale bytes and
+ *        return the main loop to standby.
+ * @return Always AT_OK.
+ * @note Coexistence builds only; called by the bridge's switch task on
+ *       AT^HDC_LITE=0.
+ */
+int AtChannelStop(void);
+/**
+ * @brief Tell whether the AT channel is serving commands.
+ * @return 1 running, 0 standby.
+ * @note Non-bridge builds (takeover/host) always report 1.
+ */
+int AtChannelIsRunning(void);
+
+/**
  * @brief Send one formatted response line, CRLF appended; lines longer
  *        than AT_CFG_TEXT_MAX (192 bytes) are truncated.
  * @param fmt printf-style format string, must not be NULL.
@@ -507,6 +533,21 @@ int AtCmdHidumper(const AtCmdCtx *ctx);
  *       behavior. Default off (keeps responses minimal).
  */
 int AtCmdRamStat(const AtCmdCtx *ctx);
+/**
+ * @brief Implements AT^HDC_LITE, the runtime engine switch of the
+ *        coexistence build.
+ * @param ctx Command context; op '=' takes "1" (hand the port to this
+ *            module's channel) or "0" (give it back to the SDK AT
+ *            engine), '?' or a plain run queries the state.
+ * @return AT_OK for queries and accepted switch requests; AT_ERROR on
+ *         an invalid argument or when the coexistence bridge is absent.
+ * @note The switch is asynchronous: the bridge's switch task performs
+ *       the RX-callback handover shortly after this handler returns OK.
+ *       Requires enable_product_config_patch=false (the SDK AT engine
+ *       must be compiled in); on takeover builds the bridge is absent
+ *       and the channel runs from boot.
+ */
+int AtCmdHdcLite(const AtCmdCtx *ctx);
 /**
  * @brief Tell whether the per-command RAM delta line is enabled.
  * @return 1 enabled (AtCmdExecute samples and emits +RAMSTAT lines),

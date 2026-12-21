@@ -107,6 +107,7 @@ static const AtCmdEntry g_builtinCmds[] = {
     {"REBOOT", AtCmdReboot, "reboot the device"},
     {AT_CMD_NAME_HIDUMPER, AtCmdHidumper, "dump cpu/mem/task (=-dc|-dm|-dt)"},
     {"RAMSTAT", AtCmdRamStat, "toggle per-command RAM delta line (=1|0, ? query)"},
+    {"HDC_LITE", AtCmdHdcLite, "switch AT engine (=1 self | =0 SDK, ? status)"},
 };
 
 /* ---------------- dump helpers: shared by single commands and HIDUMPER ---------------- */
@@ -395,6 +396,7 @@ int AtCmdHelp(const AtCmdCtx *ctx)
             (void)AtRespPrintf("AT+HIDUMPER=-dc   whole-machine CPU usage");
             (void)AtRespPrintf("AT+HIDUMPER=-dm   whole-machine memory usage");
             (void)AtRespPrintf("AT+HIDUMPER=-dt   all task information");
+            (void)AtRespPrintf("AT+HDC_LITE=1|0   switch AT engine (? status)");
         }
     }
     return AT_OK;
@@ -758,12 +760,137 @@ int AtCmdRamStat(const AtCmdCtx *ctx)
  *        command table.
  * @return AT_OK when all succeed; otherwise the failing error code
  *         from AtCmdRegisterTable() (e.g. AT_ERR_FULL).
- * @note The array length comes from sizeof (currently 10); registration
+ * @note The array length comes from sizeof (currently 11); registration
  *       must finish before commands are received.
  */
 int AtCmdRegisterBuiltins(void)
 {
     return AtCmdRegisterTable(g_builtinCmds, sizeof(g_builtinCmds) / sizeof(g_builtinCmds[0]));
+}
+
+/* ------------------------- AT^HDC_LITE engine switch -------------------------- */
+
+/*
+ * Channel lifecycle: 1 = the AT task consumes the UART (self-developed
+ * commands active); 0 = standby — the UART belongs to the SDK AT engine
+ * and the main loop waits below. Initialized from AT_CFG_CHANNEL_
+ * AUTOSTART: 1 on takeover/host builds, 0 in coexistence builds where
+ * the SDK bridge is compiled in (AT^HDC_LITE=1 starts the channel).
+ */
+static int g_channelRunning = AT_CFG_CHANNEL_AUTOSTART;
+
+/*
+ * Weak bridge hooks: the strong implementations live in
+ * vendor/hi3863/at_sdk_bridge.c, compiled only in coexistence builds
+ * (enable_product_config_patch=false). Without the bridge there is no
+ * SDK AT engine to hand the port back to, so the hooks answer
+ * "absent"/failure and AT^HDC_LITE reports it.
+ */
+__attribute__((weak)) int AtHdcLiteBridgeReady(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) int AtHdcLiteSwitchRequest(int on)
+{
+    (void)on;
+    return AT_ERROR;
+}
+
+int AtChannelStart(void)
+{
+    if (AtUartPortBindRx(NULL) != AT_OK) {
+        return AT_ERROR;
+    }
+    AtUartFlushLine();
+    g_channelRunning = 1;
+    return AT_OK;
+}
+
+int AtChannelStop(void)
+{
+    g_channelRunning = 0;
+    (void)AtUartPortPurgeRx();
+    AtUartFlushLine();
+    return AT_OK;
+}
+
+int AtChannelIsRunning(void)
+{
+    return g_channelRunning;
+}
+
+/**
+ * @brief Implements AT^HDC_LITE: the runtime engine switch.
+ * @param ctx Command context; op '=' takes "1"/"0", '?' (or a bare run)
+ *            queries the state.
+ * @return AT_OK for queries and accepted switch requests; AT_ERROR when
+ *         the argument is invalid or the coexistence bridge is absent.
+ * @note The switch is asynchronous: the bridge's switch task performs
+ *       the RX-callback handover shortly after this handler returns OK.
+ *       On takeover builds (no SDK bridge) the channel runs from boot
+ *       and "=1" answers "already running".
+ */
+int AtCmdHdcLite(const AtCmdCtx *ctx)
+{
+    if (ctx->op == '?' || ctx->op == '\0') {
+        (void)AtRespPrintf("hdc_lite: %s (bridge %s)",
+            (g_channelRunning != 0) ? "running" : "standby",
+            AtHdcLiteBridgeReady() ? "ready" : "absent");
+        return AT_OK;
+    }
+    if (ctx->op != '=' || ctx->params == NULL) {
+        (void)AtRespPrintf("usage: AT^HDC_LITE=1|0 (?) queries");
+        return AT_ERROR;
+    }
+    /* serial tools sometimes append stray blanks around the value */
+    char value[8] = {0};
+    const char *s = ctx->params;
+    while (*s == ' ' || *s == '\t') {
+        s++;
+    }
+    size_t vlen = strlen(s);
+    while (vlen > 0 && (s[vlen - 1] == ' ' || s[vlen - 1] == '\t')) {
+        vlen--;
+    }
+    if (vlen == 0 || vlen >= sizeof(value)) {
+        (void)AtRespPrintf("usage: AT^HDC_LITE=1|0 (?) queries");
+        return AT_ERROR;
+    }
+    (void)memcpy(value, s, vlen);
+    value[vlen] = '\0';
+    if (strcmp(value, "1") == 0) {
+        if (g_channelRunning != 0) {
+            (void)AtRespPrintf("hdc_lite: already running");
+            return AT_OK;
+        }
+        if (!AtHdcLiteBridgeReady()) {
+            (void)AtRespPrintf("hdc_lite bridge absent (SDK AT engine not compiled)");
+            return AT_ERROR;
+        }
+        if (AtHdcLiteSwitchRequest(1) != AT_OK) {
+            return AT_ERROR;
+        }
+        (void)AtRespPrintf("hdc_lite: switching to self-developed AT");
+        return AT_OK;
+    }
+    if (strcmp(value, "0") == 0) {
+        if (g_channelRunning == 0) {
+            (void)AtRespPrintf("hdc_lite: already standby");
+            return AT_OK;
+        }
+        if (!AtHdcLiteBridgeReady()) {
+            (void)AtRespPrintf("hdc_lite bridge absent (SDK AT engine not compiled)");
+            return AT_ERROR;
+        }
+        if (AtHdcLiteSwitchRequest(0) != AT_OK) {
+            return AT_ERROR;
+        }
+        (void)AtRespPrintf("hdc_lite: switching back to SDK AT");
+        return AT_OK;
+    }
+    (void)AtRespPrintf("usage: AT^HDC_LITE=1|0 (?) queries");
+    return AT_ERROR;
 }
 
 /*
@@ -828,11 +955,21 @@ int AtTaskInit(void)
     }
     AtPortExitCritical();
 #if AT_CFG_TRANSPORT == AT_CFG_TRANSPORT_UART
+#if AT_CFG_CHANNEL_AUTOSTART
     if (AtUartInit() != AT_OK) {
         AT_LOG_ERROR("uart init failed");
         return AT_ERROR;
     }
     AT_LOG_INFO("hdc_lite: uart ready, port=%u baud=%u", AT_CFG_UART_PORT, AT_CFG_UART_BAUD);
+#else
+    /*
+     * Coexistence build (SDK bridge compiled in): the port belongs to
+     * the SDK AT engine at boot; AT^HDC_LITE=1 starts this channel
+     * (AtChannelStart binds the RX callback on the already-initialized
+     * port). Host builds never take this branch (autostart defaults 1).
+     */
+    AT_LOG_INFO("hdc_lite: standby on port=%u, AT^HDC_LITE=1 starts", AT_CFG_UART_PORT);
+#endif
 #else
 #error "unsupported AT transport: only AT_CFG_TRANSPORT_UART is implemented"
 #endif
@@ -883,8 +1020,31 @@ static void AtTaskMain(void *arg)
     }
     AT_LOG_INFO("hdc_lite: AT task running");
     for (;;) {
+#if !AT_CFG_CHANNEL_AUTOSTART
+        /*
+         * Standby gate (coexistence builds): the port belongs to the
+         * SDK AT engine until AT^HDC_LITE=1; poll every 20 ms without
+         * touching the UART.
+         */
+        while (!AtChannelIsRunning()) {
+            AtUartPortIdle(20);
+        }
+        /*
+         * After AT^HDC_LITE=0 the bridge re-binds the SDK stand-in and
+         * purges the port; the loop notices the switch at this boundary
+         * (RecvLine returns EMPTY within one timeout) and stands by.
+         */
+        if (!AtChannelIsRunning()) {
+            continue;
+        }
+#endif
         int ret = AtUartRecvLine(line, sizeof(line), AT_CFG_RECV_TIMEOUT_MS);
         if (ret == AT_ERR_EMPTY) {
+#if !AT_CFG_CHANNEL_AUTOSTART
+            if (!AtChannelIsRunning()) {
+                continue; /* stop request while idle: stand by */
+            }
+#endif
             continue;
         }
         if (ret == AT_ERR_OVERFLOW) {
@@ -898,6 +1058,12 @@ static void AtTaskMain(void *arg)
         }
         AT_LOG_DEBUG("recv: %s", line);
         (void)AtCmdExecute(line, sizeof(line));
+#if !AT_CFG_CHANNEL_AUTOSTART
+        if (!AtChannelIsRunning()) {
+            /* stop request after the current command finished */
+            continue;
+        }
+#endif
         if (g_rebootPending) {
             /*
              * Wait for the "OK" marker to leave the UART before
