@@ -543,7 +543,7 @@ int AtCmdRamStat(const AtCmdCtx *ctx);
  *         an invalid argument or when the coexistence bridge is absent.
  * @note The switch is asynchronous: the bridge's switch task performs
  *       the RX-callback handover shortly after this handler returns OK.
- *       Requires enable_product_config_patch=false (the SDK AT engine
+ *       Requires the SDK AT engine to be compiled in (always the case)
  *       must be compiled in); on takeover builds the bridge is absent
  *       and the channel runs from boot.
  */

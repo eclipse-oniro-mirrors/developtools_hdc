@@ -12,12 +12,12 @@
 # limitations under the License.
 
 import("//build/lite/config/component/lite_component.gni")
-import("hdc_lite_args.gni")
 
-# Coexistence mode: the SDK AT engine stays compiled in (patch off) and
-# this module's channel starts in standby; the minimal bridge (registered
-# as the SDK AT hook) provides the runtime AT^HDC_LITE=1|0 engine switch.
-_sdk_bridge = (ohos_kernel_type == "liteos_m" && !enable_product_config_patch)
+# Coexistence form (the only form): the SDK AT engine is always compiled
+# in and this module's channel starts in standby; the minimal bridge
+# (registered as the SDK AT hook) provides the runtime AT^HDC_LITE=1|0
+# engine switch.
+_sdk_bridge = (ohos_kernel_type == "liteos_m")
 
 # hdc lite build switches (configurable, all off by default, enabled per product):
 #   hdc_lite_feature_at      AT debug command module (COM-port AT channel, mini/L0 devices)
@@ -121,8 +121,7 @@ if (hdc_lite_feature_at) {
     if (_sdk_bridge) {
       # Minimal SDK bridge: registers the runtime AT^HDC_LITE engine
       # switch into the SDK AT framework and provides the SDK RX-callback
-      # stand-in for switching back. Only meaningful when the SDK AT
-      # engine is compiled in (enable_product_config_patch=false).
+      # stand-in for switching back.
       _at_sources += [ "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_sdk_bridge.c" ]
     }
   } else {

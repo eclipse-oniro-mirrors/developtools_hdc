@@ -29,9 +29,9 @@ mini 产品经 `hdc` 组件的 `hdc_lite` 子目标编译本模块，标准系�
 └──────────────────────────────────────────────────────┘
 ```
 
-设备侧启动流程：`SYS_RUN(AtTaskEntry)` → 注册内置/厂商命令 → UART 初始化
-（UART_BUS_0，115200-8-N-1，经 `enable_product_config_patch` 补丁关闭 SDK 原生
-AT 引擎后由本模块独占）→ `osThreadNew(at_cmd)` 任务轮询串口 → 解析分发 → 回写响应。
+设备侧启动流程：`SYS_RUN(AtTaskEntry)` → 注册内置命令 → 通道进入待命态
+（UART_BUS_0，115200-8-N-1，上电归 SDK 原生 AT 引擎，`AT^HDC_LITE=1` 后由本模块接管）
+→ `osThreadNew(at_cmd)` 任务轮询串口 → 解析分发 → 回写响应。
 
 ## 目录结构
 
@@ -298,8 +298,8 @@ developtools/hdc/src/hdc_lite/
 
 #### AT HDC_LITE — 运行时引擎切换（双通道共存）
 
-上电默认 **SDK 原生 AT 引擎** 在端口上工作（仅当编译时 `enable_product_config_patch=false`，
-即共存配置）；本模块的通道处于待命态，不碰串口。通过该命令在两个引擎之间运行时切换：
+上电默认 **SDK 原生 AT 引擎** 在端口上工作（SDK AT 引擎始终编入）；本模块的通道
+处于待命态，不碰串口。通过该命令在两个引擎之间运行时切换：
 
 ```text
 → AT^HDC_LITE=1                # SDK 口发送：自研 AT 接管端口
@@ -320,8 +320,7 @@ developtools/hdc/src/hdc_lite/
   `hdc_lite: self-developed AT active` 通知；
 - `=0`：重新注册 SDK 回调替身（回显 + 转发引擎），自研通道回到待命；
 - 接管期间**输入无回显**（SDK 回调自带回显，自研通道没有），端口上仍有系统日志混流；
-- 编译要求：`enable_product_config_patch=false`（SDK AT 引擎必须在）；
-  `patch=true` 的纯接管固件没有该命令（自研通道直接开机运行）。
+- 本模块编入即具备该命令（SDK AT 引擎始终在固件中，无需额外配置）。
 
 #### AT HIDUMPER — 整机信息与分项明细（委托 hidumper_lite）
 
@@ -591,25 +590,23 @@ AT 与标准 hdc 的独立编译：
 
 # 编译 nearlink_dk_3863 镜像——双引擎共存（默认推荐）：
 #   上电 SDK 原生 AT 在端口工作，AT^HDC_LITE=1 切换到自研命令集
-./build.sh --product-name nearlink_dk_3863 --no-prebuilt-sdk --jobs 6 \
-    --gn-args "hdc_lite_feature_at=true enable_product_config_patch=false"
-# 纯接管（无 SDK AT 引擎，无 AT^HDC_LITE 命令，开机即自研）：
-#   --gn-args "hdc_lite_feature_at=true enable_product_config_patch=true"
-# 切换任一 GN 配置后需清理 SDK 缓存（见下文提示）再重编
+./build.sh --product-name nearlink_dk_3863 --no-prebuilt-sdk --jobs 6
+# 上电 SDK 原生 AT 在端口工作，AT^HDC_LITE=1 切换到自研命令集（唯一形态）
+# 改动 GN 配置后需清理 SDK 缓存（见下文提示）再重编
 ```
 
 本组件已集成进 ws63-liteos-app 镜像（`ohos.cmake` 的 COMPONENT_LIST 与
 `config.py` 的 ram_component 均含 `at_core`）。两点实践提示：
 
-- **切换 GN 配置后需清 SDK 缓存**：改动 `enable_product_config_patch` 或
-  `hdc_lite_feature_uart_port` 后，先删除 `device/soc/hisilicon/ws63v100/sdk/output`
+- **切换 GN 配置后需清 SDK 缓存**：改动 `hdc_lite_feature_uart_port` 等 GN 参数后，
+  先删除 `device/soc/hisilicon/ws63v100/sdk/output`
   目录再重编，否则 SDK 侧 mconfig 缓存会残留旧宏（如 AT_COMMAND）导致配置不生效；
 - 增量编译未生效时，还可删除
   `out/nearlink_dk_3863/nearlink_dk_3863/obj/device/soc/hisilicon/ws63v100/sdk/run_sdk_build_build_ext_components.txt`
   再重跑 build.sh（该文件是 SDK 构建动作的 ninja 输出标记）。
 
-固件烧录后，PC 串口工具连接 **UART_BUS_0**（115200-8-N-1，本模块独占该口；
-`enable_product_config_patch=true` 时 SDK 原生 AT 引擎已关闭，UART1 为日志输出），
+固件烧录后，PC 串口工具连接 **UART_BUS_0**（115200-8-N-1，上电为 SDK 原生 AT
+引擎，`AT^HDC_LITE=1` 后由本模块接管；UART1 为日志输出），
 逐条发送命令并等待 `OK`/`ERROR`。命令语法、逐条命令的报文示例与
 pyserial 脚本见上文 [AT 命令使用说明](#at-命令使用说明)：
 

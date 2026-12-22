@@ -782,7 +782,7 @@ static int g_channelRunning = AT_CFG_CHANNEL_AUTOSTART;
 /*
  * Weak bridge hooks: the strong implementations live in
  * vendor/hi3863/at_sdk_bridge.c, compiled only in coexistence builds
- * (enable_product_config_patch=false). Without the bridge there is no
+ * (the SDK AT engine is always compiled in). Without the bridge there is no
  * SDK AT engine to hand the port back to, so the hooks answer
  * "absent"/failure and AT^HDC_LITE reports it.
  */

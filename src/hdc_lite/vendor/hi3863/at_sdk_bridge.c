@@ -18,7 +18,7 @@
  * @brief Minimal bridge between the SDK AT engine and this module: the
  *        runtime AT^HDC_LITE engine switch of the coexistence build.
  *
- * Compiled only in coexistence builds (enable_product_config_patch=false
+ * Always compiled in: the SDK AT engine stays in the firmware
  * on liteos_m), where the SDK AT engine owns the port at boot and this
  * module's channel starts in standby:
  * - AT^HDC_LITE=1 (typed into the SDK AT port) hands the port to this
