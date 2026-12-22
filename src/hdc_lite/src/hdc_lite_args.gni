@@ -17,10 +17,10 @@
 # - device/soc/hisilicon/ws63v100/sdk/BUILD.gn (SDK AT engine gating)
 # - developtools/hdc/src/hdc_lite/src/BUILD.gn (AT^HDC_LITE coexistence)
 declare_args() {
-  # nearlink_dk_3863 defaults to the takeover gate (SDK AT engine off,
-  # UART0 handed to hdc_lite, pure takeover); AT^HDC_LITE=1|0 runtime
-  # switching requires the coexistence build, selected by passing
-  # enable_product_config_patch=false on the GN command line. Other
-  # products keep the stock SDK AT behavior unless enabled explicitly.
-  enable_product_config_patch = product_name == "nearlink_dk_3863"
+  # Default OFF: with the switch omitted the SDK AT engine stays compiled
+  # in, hdc_lite boots in standby, and AT^HDC_LITE=1|0 switches engines at
+  # runtime (coexistence form). Set true explicitly only for the pure
+  # takeover firmware: the engine is compiled out and hdc_lite owns UART0
+  # from boot. Other products keep the stock SDK AT behavior.
+  enable_product_config_patch = false
 }
