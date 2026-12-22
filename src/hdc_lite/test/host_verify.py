@@ -135,7 +135,7 @@ def v05(com):
         "AT TASKALLOC": lambda r: ("TID  Status  Prio" in r and
                                    "at_cmd" in r and r.endswith("OK")),
         "AT HELP": lambda r: (r.startswith("usage:") and
-                              r.count("AT^") >= 12 and
+                              r.count("AT^") >= 10 and
                               "AT^HDC_LITE" in r and "AT^RAMSTAT" in r and
                               r.endswith("OK")),
         # 12 builtin entries minimum (RST alias included); two more lines

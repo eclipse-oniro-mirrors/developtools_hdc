@@ -760,7 +760,7 @@ int AtCmdRamStat(const AtCmdCtx *ctx)
  *        command table.
  * @return AT_OK when all succeed; otherwise the failing error code
  *         from AtCmdRegisterTable() (e.g. AT_ERR_FULL).
- * @note The array length comes from sizeof (currently 11); registration
+ * @note The array length comes from sizeof (currently 10); registration
  *       must finish before commands are received.
  */
 int AtCmdRegisterBuiltins(void)
