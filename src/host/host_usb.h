@@ -80,6 +80,7 @@ private:
     void UpdateUSBDaemonInfo(HUSB hUSB, HSession hSession, uint8_t connStatus);
     void BeginUsbRead(HSession hSession);
     void RemoveIgnoreDevice(string &mountInfo, bool force = false);
+    UsbCheckStatus QueryIgnoreStatus(const string &key);
     void CancelUsbIo(HSession hSession) override;
     int UsbToHdcProtocol(uv_stream_t *stream, uint8_t *appendData, int dataSize) override;
     int SubmitUsbBio(HSession hSession, bool sendOrRecv, uint8_t *buf, int bufSize);
@@ -87,6 +88,7 @@ private:
     libusb_context *ctxUSB;
     uv_timer_t devListWatcher;
     map<string, UsbCheckStatus> mapIgnoreDevice;
+    std::mutex lockIgnoreDevice;  // guards mapIgnoreDevice
     int logRePrintTimer;
     int logRePrintCount;
 

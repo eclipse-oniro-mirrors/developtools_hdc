@@ -16,6 +16,10 @@
 #include "base.h"
 
 namespace Hdc {
+namespace {
+constexpr int RELEASE_POLL_MS = 20;
+constexpr int RELEASE_WARN_TICKS = 250;  // 250 * 20ms = 5s, warn only, never force-delete
+}
 #ifdef HDC_HOST
 static string g_forwardListenIp = DEFAULT_SERVER_ADDR_IP;
 #endif
@@ -165,35 +169,33 @@ void HdcForwardBase::FreeContextCallBack(HCtxForward ctx)
 
 void HdcForwardBase::FreeJDWP(HCtxForward ctx)
 {
-    Base::CloseFd(ctx->fd);
     if (ctx->fdClass) {
-        ctx->fdClass->StopWorkOnThread(false, nullptr);
+        ctx->fdClass->StopWorkOnThread(false, nullptr);  // wakes the read thread via wakeFd
         ctx->releaseRetryCount = 0;
-        constexpr int maxReleaseRetry = 100;
 
-        auto funcReqClose = [](uv_idle_t *handle) -> void {
-            uv_close_cb funcIdleHandleClose = [](uv_handle_t *handle) -> void {
+        auto funcReqClose = [](uv_timer_t *handle) -> void {
+            uv_close_cb funcTimerHandleClose = [](uv_handle_t *handle) -> void {
                 HCtxForward ctxForward = (HCtxForward)handle->data;
                 ctxForward->thisClass->FreeContextCallBack(ctxForward);
-                delete (uv_idle_t *)handle;
+                delete (uv_timer_t *)handle;
             };
             HCtxForward context = (HCtxForward)handle->data;
             context->releaseRetryCount++;
-            
+
             if (context->fdClass->ReadyForRelease()) {
+                Base::CloseFd(context->fd);  // close only after the read thread exited
+                context->fd = -1;
                 delete context->fdClass;
                 context->fdClass = nullptr;
-                Base::TryCloseHandle((uv_handle_t *)handle, funcIdleHandleClose);
-            } else if (context->releaseRetryCount >= maxReleaseRetry) {
-                WRITE_LOG(LOG_FATAL, "FreeJDWP: ReadyForRelease timeout after %d retries, forcing close",
-                          maxReleaseRetry);
-                delete context->fdClass;
-                context->fdClass = nullptr;
-                Base::TryCloseHandle((uv_handle_t *)handle, funcIdleHandleClose);
+                Base::TryCloseHandle((uv_handle_t *)handle, funcTimerHandleClose);
+            } else if (context->releaseRetryCount == RELEASE_WARN_TICKS) {
+                WRITE_LOG(LOG_FATAL, "FreeJDWP: read thread not exited after %d ms, keep waiting",
+                          RELEASE_WARN_TICKS * RELEASE_POLL_MS);
             }
         };
-        Base::IdleUvTask(loopTask, ctx, funcReqClose);
+        Base::TimerUvTask(loopTask, ctx, funcReqClose, RELEASE_POLL_MS);
     } else {
+        Base::CloseFd(ctx->fd);
         auto funcReqClose = [](uv_idle_t *handle) -> void {
             uv_close_cb funcIdleHandleClose = [](uv_handle_t *handle) -> void {
                 HCtxForward ctxForward = (HCtxForward)handle->data;

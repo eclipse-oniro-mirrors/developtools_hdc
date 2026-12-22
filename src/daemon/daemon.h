@@ -118,6 +118,7 @@ private:
     void AuthRejectLowClient(SessionHandShake &handshake, uint32_t channelid, HSession hSession);
     void AuthRejectNotSupportConnValidation(SessionHandShake &handshake, uint32_t channelid, HSession hSession);
     void HandleAuthFailed(SessionHandShake &handshake, uint32_t channelid, HSession hSession, string msg);
+    void PostUnauthorizedNotice(HSession hSession, uint32_t channelId, const SessionHandShake &handshake);
     bool AuthVerify(HSession hSession, const string &encryptToken, const string &token, const string &pubkey);
     bool AuthVerifyRsaSign(HSession hSession, const string &tokenSignBase64, const string &token, RSA *rsa);
     bool RsaSignVerify(HSession hSession, EVP_PKEY_CTX *ctx, const string &tokenSignBase64, const string &token);

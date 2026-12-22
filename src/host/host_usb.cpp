@@ -217,7 +217,10 @@ HdcHostUSB::DetectReturnType HdcHostUSB::DetectMyNeed(libusb_device *device, str
     uv_timer_init(&hdcServer->loopMain, waitTimeDoCmd);
     waitTimeDoCmd->data = hSession;
     uv_timer_start(waitTimeDoCmd, hdcServer->UsbPreConnect, 0, DEVICE_CHECK_INTERVAL);
-    mapIgnoreDevice[sn] = UsbCheckStatus::HOST_USB_REGISTER;
+    {
+        std::lock_guard<std::mutex> lock(lockIgnoreDevice);
+        mapIgnoreDevice[sn] = UsbCheckStatus::HOST_USB_REGISTER;
+    }
 
     delete hUSB;
     return DetectReturnType::DETECT_SUCCESS;
@@ -242,8 +245,15 @@ EnumCallbackResult HdcHostUSB::KickoutZombie(HSession hSession)
     return result;
 }
 
+HdcHostUSB::UsbCheckStatus HdcHostUSB::QueryIgnoreStatus(const string &key)
+{
+    std::lock_guard<std::mutex> lock(lockIgnoreDevice);
+    return mapIgnoreDevice[key];
+}
+
 void HdcHostUSB::RemoveIgnoreDevice(string &mountInfo, bool force)
 {
+    std::lock_guard<std::mutex> lock(lockIgnoreDevice);
     auto it = mapIgnoreDevice.find(mountInfo);
     if (it != mapIgnoreDevice.end()) {
         if (force || it->second != UsbCheckStatus::HOST_USB_SUSPENDED) {
@@ -261,7 +271,10 @@ void HdcHostUSB::ReviewUsbNodeLater(const string &nodeKey, UsbCheckStatus status
 {
     HdcServer *hdcServer = (HdcServer *)clsMainBase;
     // add to ignore list
-    mapIgnoreDevice[nodeKey] = status;
+    {
+        std::lock_guard<std::mutex> lock(lockIgnoreDevice);
+        mapIgnoreDevice[nodeKey] = status;
+    }
     int delayRemoveFromList = DEVICE_CHECK_INTERVAL * MINOR_TIMEOUT;  // wait little time for daemon reinit
     Base::DelayDo(&hdcServer->loopMain, delayRemoveFromList, 0, nodeKey, nullptr,
                   [this](const uint8_t flag, string &msg, const void *) -> void { RemoveIgnoreDevice(msg, true); });
@@ -304,7 +317,7 @@ void HdcHostUSB::WatchUsbNodeChange(uv_timer_t *handle)
     while ((dev = devs[i++]) != nullptr) {  // must postfix++
         string szTmpKey = Base::StringFormat("%d-%d", libusb_get_bus_number(dev), libusb_get_device_address(dev));
         // check is in ignore list
-        UsbCheckStatus statusCheck = thisClass->mapIgnoreDevice[szTmpKey];
+        UsbCheckStatus statusCheck = thisClass->QueryIgnoreStatus(szTmpKey);
         if (statusCheck == UsbCheckStatus::HOST_USB_IGNORE || statusCheck == UsbCheckStatus::HOST_USB_REGISTER ||
             statusCheck == UsbCheckStatus::HOST_USB_SUSPENDED) {
             continue;
@@ -666,7 +679,7 @@ int HdcHostUSB::SubmitUsbBio(HSession hSession, bool sendOrRecv, uint8_t *buf, i
                 Hdc::MaskSessionIdToString(hSession->sessionId).c_str(), childRet);
             break;
         }
-        ep->cv.wait(lock, [ep]() { return ep->isComplete; });
+        ep->cv.wait(lock, [ep]() { return ep->isComplete.load(); });
         if (ep->transfer->status != 0) {
             hSession->isRunningOk = false;
             {
@@ -720,16 +733,19 @@ void HdcHostUSB::BeginUsbRead(HSession hSession)
                 break;
             }
         }
-        --hSession->ref;
+        // cache locals before opening the release gate
         auto server = reinterpret_cast<HdcServer *>(clsMainBase);
-        hUSB->hostBulkIn.isShutdown = true;
+        const uint32_t sessionId = hSession->sessionId;
+        std::string usbMountPoint = hUSB->usbMountPoint;
         if (childRet < 0) {
             hSession->isRunningOk = false;
             WRITE_LOG(LOG_FATAL,
                 "[Fail][E001003] USB communication abnormal, please check the USB communication link.");
         }
-        server->FreeSession(hSession->sessionId);
-        RemoveIgnoreDevice(hUSB->usbMountPoint);
+        hUSB->hostBulkIn.isShutdown = true;
+        --hSession->ref;  // release gate opens last
+        server->FreeSession(sessionId);
+        RemoveIgnoreDevice(usbMountPoint);
         WRITE_LOG(LOG_INFO, "Usb loop read finish sid:%s", sessionIdMaskStr.c_str());
     }).detach();
 }

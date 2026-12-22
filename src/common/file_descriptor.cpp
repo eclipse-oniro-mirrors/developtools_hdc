@@ -16,6 +16,7 @@
 
 #if !defined(HDC_HOST) || defined(HOST_OHOS)
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #endif
 
 #include "memory_pool.h"
@@ -23,6 +24,8 @@
 namespace Hdc {
 namespace {
 static constexpr int SECONDS_TIMEOUT = 5;
+static constexpr int DESTRUCTOR_WAIT_INTERVAL_MS = 10;
+static constexpr int DESTRUCTOR_WAIT_MAX_TIMES = 600;  // 600 * 10ms = 6s
 
 // 120% of max buf size, use stable size to avoid no buf
 static const int IO_THREAD_READ_MAX = Hdc::Base::GetMaxBufSizeStable() * 1.2;
@@ -76,7 +79,12 @@ FileIoThread::~FileIoThread()
 
 void FileIoThread::Run()
 {
-    if (!Malloc() || descriptor == nullptr) {
+    if (descriptor == nullptr) {
+        return;
+    }
+    if (!Malloc()) {
+        descriptor->workContinue = false;
+        --descriptor->refIO;  // balance LoopReadOnThread's ++refIO on early exit
         return;
     }
 
@@ -90,6 +98,11 @@ void FileIoThread::Run()
     ev.data.fd = descriptor->fdIO;
     ev.events = EPOLLIN | EPOLLET;
     epoll_ctl(epollFd, EPOLL_CTL_ADD, descriptor->fdIO, &ev);
+    if (descriptor->wakeFd >= 0) {
+        ev.data.fd = descriptor->wakeFd;
+        ev.events = EPOLLIN;
+        epoll_ctl(epollFd, EPOLL_CTL_ADD, descriptor->wakeFd, &ev);
+    }
 #else
     int epollFd = descriptor->fdIO;
     void* events = nullptr;
@@ -102,9 +115,18 @@ void FileIoThread::Run()
 
     CloseIoFd(epollFd, descriptor->fdIO);
 
-    --descriptor->refIO;
     descriptor->workContinue = false;
     descriptor->callbackFinish(descriptor->callerContext, fetalFinish, STRING_EMPTY);
+    --descriptor->refIO;  // drop ref last: owner may delete once refIO==0
+}
+
+bool FileIoThread::HandleEpollHangup(ssize_t nBytes)
+{
+    fetalFinish = true;
+    if ((nBytes > 0) && !descriptor->callbackRead(descriptor->callerContext, buf, nBytes)) {
+        WRITE_LOG(LOG_WARN, "FileIOOnThread fdIO:%d callbackRead false", descriptor->fdIO);
+    }
+    return false;
 }
 
 bool FileIoThread::ReadData(int epollFd, void* events)
@@ -125,16 +147,16 @@ bool FileIoThread::ReadData(int epollFd, void* events)
     }
     ssize_t nBytes = 0;
 #if !defined(HDC_HOST) || defined(HOST_OHOS)
-    uint32_t event = static_cast<struct epoll_event*>(events)->events;
+    struct epoll_event *ev = static_cast<struct epoll_event*>(events);
+    if (ev->data.fd != descriptor->fdIO) {
+        return true;  // wake event; loop top re-checks workContinue
+    }
+    uint32_t event = ev->events;
     if ((event & EPOLLIN) && (descriptor->fdIO > 0)) {
         nBytes = read(descriptor->fdIO, buf, bufSize);
     }
     if ((event & EPOLLERR) || (event & EPOLLHUP) || (event & EPOLLRDHUP)) {
-        fetalFinish = true;
-        if ((nBytes > 0) && !descriptor->callbackRead(descriptor->callerContext, buf, nBytes)) {
-            WRITE_LOG(LOG_WARN, "FileIOOnThread fdIO:%d callbackRead false", descriptor->fdIO);
-        }
-        return false;
+        return HandleEpollHangup(nBytes);
     }
 #else
     if (descriptor->fdIO > 0) {
@@ -197,6 +219,14 @@ HdcFileDescriptor::HdcFileDescriptor(uv_loop_t *loopIn, int fdToRead, void *call
     refIO = 0;
     isInteractive = interactiveShell;
     callerContext = callerContextIn;
+#if !defined(HDC_HOST) || defined(HOST_OHOS)
+    wakeFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+#ifdef HDC_HILOG
+    if (wakeFd >= 0) {
+        fdsan_exchange_owner_tag(wakeFd, 0, fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, FDSAN_TAG));
+    }
+#endif
+#endif
     if (isInteractive) {
         ioWriteThread = std::thread([this]() {
             HdcFileDescriptor::IOWriteThread(this);
@@ -207,11 +237,23 @@ HdcFileDescriptor::HdcFileDescriptor(uv_loop_t *loopIn, int fdToRead, void *call
 HdcFileDescriptor::~HdcFileDescriptor()
 {
     workContinue = false;
+    NotifyRead();
     if (isInteractive) {
         NotifyWrite();
         if (ioWriteThread.joinable()) {
             ioWriteThread.join();
         }
+    }
+    // read thread is detached; bounded wait for owners deleting without the refIO gate
+    for (int i = 0; i < DESTRUCTOR_WAIT_MAX_TIMES && refIO > 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(DESTRUCTOR_WAIT_INTERVAL_MS));
+    }
+    if (refIO > 0) {
+        WRITE_LOG(LOG_FATAL, "~HdcFileDescriptor read thread still running fdIO:%d", fdIO);
+    }
+    if (wakeFd >= 0) {
+        Base::CloseFd(wakeFd);
+        wakeFd = -1;
     }
 }
 
@@ -224,6 +266,7 @@ bool HdcFileDescriptor::ReadyForRelease()
 void HdcFileDescriptor::StopWorkOnThread(bool tryCloseFdIo, std::function<void()> closeFdCallback)
 {
     workContinue = false;
+    NotifyRead();
     if (isInteractive) {
         NotifyWrite();
     }
@@ -326,6 +369,15 @@ CtxFileIO *HdcFileDescriptor::PopWrite()
 void HdcFileDescriptor::NotifyWrite()
 {
     writeCond.notify_one();
+}
+
+void HdcFileDescriptor::NotifyRead()
+{
+    if (wakeFd >= 0) {
+        uint64_t one = 1;
+        ssize_t rc = write(wakeFd, &one, sizeof(one));
+        (void)rc;
+    }
 }
 
 void HdcFileDescriptor::WaitWrite()
