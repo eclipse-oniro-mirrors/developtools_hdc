@@ -63,14 +63,12 @@ python3 developtools/hdc/src/hdc_lite/test/device_test.py -p /dev/ttyUSB0 -b 115
 |---|---|---|
 | T01/T02 | `AT` / `at` | 均回 `OK`（大小写不敏感） |
 | T03 | `AT+VERSION` | `+` 传统形式与空格形式等价 |
-| T04 | `AT HELP` | 列出全部注册命令，含厂商命令 |
+| T04 | `AT HELP` | 列出全部注册命令（默认仅内置命令） |
 | T05 | `AT VERSION` | 含模块版本与 build 时间 |
 | T06/T07/T08/T09 | MEMINFO / CPUINFO / TASKALLOC / TIME | 数据行 + `OK`，字段可解析 |
 | T10 | SETLOGPAUSE=1 → ? → =0 | paused 状态 1→1→0 闭环 |
 | T11 | `AT SETLOGPAUSE=2` | 非法参数回 `ERROR` |
-| T12/T14 | DEVINFO / HELLO（厂商示例，需 `hdc_lite_feature_vendor=true`；默认固件自动跳过） | 正常应答，扩展接口可用 |
 | AT^HDC_LITE | 引擎切换（共存固件）：=1 自研生效、=0 归还 SDK；`?` 查状态；接管期无回显 | 双向切换 + 查询正确 |
-| T14 | `AT HELLO=oh` + `AT HELLO?` | 回显问候；查询返回调用计数 `called=N` |
 | T15 | `AT HIDUMPER=` | cpu usage → mem usage → task info 三段 + `OK` |
 | T16/T17/T18 | 未知命令 / 非 AT 输入 / 300 字节超长行 | 分别回 `ERROR`，超长后通道仍存活 |
 | T19 | 一致性核对 | CPUINFO==-dc(id=0)、MEMINFO==-dm 首行、TASKALLOC count==-dt count |
@@ -101,8 +99,7 @@ gcc -std=c99 -Wall -Wextra -pedantic \
     developtools/hdc/src/hdc_lite/src/at_cmd.c \
     developtools/hdc/src/hdc_lite/src/at_uart.c \
     developtools/hdc/src/hdc_lite/src/at_log.c \
-    developtools/hdc/src/hdc_lite/src/at_port_posix.c \
-    developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c -lpthread
+    developtools/hdc/src/hdc_lite/src/at_port_posix.c -lpthread
 
 python3 developtools/hdc/src/hdc_lite/test/host_verify.py /tmp/at_core    # 18 项，退出码 0
 python3 developtools/hdc/src/hdc_lite/test/host_pty_test.py /tmp/at_core  # 冒烟

@@ -894,13 +894,11 @@ int AtCmdHdcLite(const AtCmdCtx *ctx)
 }
 
 /*
- * Optional vendor command registration: the strong implementation lives
- * in vendor/at_vendor_cmd.c, which is compiled in only when the GN
- * argument hdc_lite_feature_vendor is enabled (off by default, so a
- * product carries no vendor demo commands unless requested). This weak
- * default keeps the registration gate linkable when that file is
- * absent, making the vendor command set a no-op (the table stays
- * builtin-only).
+ * Optional vendor command registration: a vendor adds its own source
+ * file with a strong AtVendorCmdRegister() (see the README template);
+ * no vendor source is compiled in by default. This weak default keeps
+ * the registration gate linkable when no vendor file is added, making
+ * the vendor command set a no-op (the table stays builtin-only).
  */
 __attribute__((weak)) int AtVendorCmdRegister(void)
 {

@@ -249,8 +249,8 @@ def v15(com):
 
 @case("V16", "vendor commands: AT HELLO greets, AT DEVINFO answers")
 def v16(com):
-    # Vendor commands compile in only with hdc_lite_feature_vendor=true;
-    # probe first and skip cleanly when the binary was built without them.
+    # No vendor source is compiled in by default; probe first and
+    # skip cleanly when the binary carries no vendor commands.
     hello_q = com.send_cmd("AT HELLO?")
     if "+HELLO: called=" not in hello_q:
         print("      vendor commands not compiled in, skipped")

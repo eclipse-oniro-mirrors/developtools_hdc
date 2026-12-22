@@ -52,8 +52,6 @@ developtools/hdc/src/hdc_lite/
 │   ├── at_uart.c               # AtCmd Recv：行组装（超长丢弃）、原始发送
 │   └── at_port_posix.c         # 主机端口：termios 串口 + 模拟调测数据 + main()
 ├── vendor/
-│   ├── at_vendor_cmd.c         # 厂商自定义命令示例（AT HELLO / AT DEVINFO，可选：
-│   │                           #   hdc_lite_feature_vendor=true 才编译，默认关闭）
 │   └── hi3863/                 # Hi3863（ws63v100）适配
 │       ├── at_port_hi3863.c    # UART 适配（IoT HAL 初始化 + RX 中断 512B 环形缓冲）+ 任务创建
 │       └── at_debug_hi3863.c   # 调测数据适配（LOS_MemPoolSizeGet/LOS_MemTotalUsedGet/
@@ -122,12 +120,9 @@ developtools/hdc/src/hdc_lite/
 | `AT HIDUMPER=-dt` | Task 明细（状态/栈峰值/SP/事件掩码等 14 列） | 同上（`hidumper -dt` 原生格式） |
 | `AT RAMSTAT=1\|0`（`?` 查询） | 开关每条命令执行前后的 RAM 增量统计行 | `LOS_MemInfoGet`（执行前后采样） |
 | `AT HDC_LITE=1\|0`（`?` 查询） | 运行时引擎切换：=1 自研接管、=0 归还 SDK AT | RX 回调切换（需 `patch=false`） |
-| `AT HELLO`（厂商示例，可选） | 问候测试命令（`=名字` 定制、`?` 查调用计数） | vendor/at_vendor_cmd.c |
-| `AT DEVINFO`（厂商示例，可选） | 板级/平台信息 | vendor/at_vendor_cmd.c |
 
-> 厂商命令默认**不编译**（GN 参数 `hdc_lite_feature_vendor`，默认 `false`）；需要时以
-> `--gn-args hdc_lite_feature_vendor=true` 打开。开启后 HELP 共 12 条注册命令（内置
-> 10 + 厂商 2），默认固件 HELP 仅列内置 10 条。
+> 固件默认只含内置命令，HELP 列内置条目。厂商命令通过扩展接口自行添加（见下文
+> [命令扩展接口](#命令扩展接口厂商扩展)），默认不编入任何厂商示例。
 
 ### 命令详解与示例
 
@@ -414,29 +409,7 @@ developtools/hdc/src/hdc_lite/
 | `hidumper --mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
 | `hidumper` / `hidumper=` | `AT^HIDUMPER=` | cpu→mem→task 三段汇总 |
 | `hidumper -h` / `hidumper help` | `AT^HIDUMPER=-h` | 使用说明 |
-| `hidumper free`（厂商示例别名） | `AT^HIDUMPER=-dm` | 整机内存占用 |
 | `hidumper?` 等粘连/未知拼写 | — | Usage + ERROR |
-
-#### AT HELLO — 厂商测试命令（扩展接口示例，可选：默认不编译）
-
-```text
-→ AT HELLO                 # 默认问候
-← +HELLO: hello hdc_lite
-← OK
-
-→ AT HELLO=world           # = 定制问候对象（参数可含空格）
-← +HELLO: hello world
-← OK
-
-→ AT HELLO?                # 查询累计调用次数
-← +HELLO: called=3
-← OK
-```
-
-厂商命令使用 `+<命令名>: ` 前缀协议。演示厂商命令的三种形式与自持状态
-（静态调用计数）；实现见 `vendor/at_vendor_cmd.c` 的 `CmdHello`，是新增厂商
-命令的参考模板。仅当 `hdc_lite_feature_vendor=true` 时编译，默认固件无此命令
-（`AT HELLO` 会得到 `unknown cmd` + `ERROR`）。
 
 字段说明：
 
@@ -448,7 +421,6 @@ developtools/hdc/src/hdc_lite/
   事件掩码与等待的信号量、`CPUUSE(all/10s/1s)` 三窗口占用、栈溢出通过内核
   overflow 标记体现；
 - 非法参数回用法提示 + `ERROR`（见上文 `-dx` / `AT HIDUMPER?` 示例）。
-
 ### 串口工具使用
 
 PC 侧使用任意串口工具（串口助手 / minicom / SecureCRT / pyserial），参数与设备
@@ -488,10 +460,9 @@ print(send_at("AT HIDUMPER="))    # -> cpu/mem/task 三段整机信息 \r\nOK
 
 ## 命令扩展接口（厂商扩展）
 
-在 `vendor/at_vendor_cmd.c`（或新增 vendor 源文件）中按以下模板扩展，无需改动其它代码。
-厂商命令默认不编译：开启需 GN 参数 `hdc_lite_feature_vendor=true`（见
-「Feature 化编译与独立编译」）；关闭时 `AtVendorCmdRegister()` 走 at_cmd.c 的
-weak 空默认，注册自动成为空操作。
+新增一个 vendor 源文件并按以下模板实现 `AtVendorCmdRegister()`，无需改动其它代码。
+组件默认不编入任何厂商示例：未提供强符号时，`AtVendorCmdRegister()` 走 at_cmd.c 的
+weak 空默认，注册自动成为空操作（HELP 只列内置命令）。
 
 ```c
 #include "at_command_lite.h"
@@ -515,9 +486,7 @@ int AtVendorCmdRegister(void)
 ```
 
 新增源文件加入 `src/BUILD.gn` 即可；注册的命令自动出现在 `AT HELP`。
-厂商命令建议沿用 `+<命令名>: ` 数据行前缀（与内置 HELLO/DEVINFO 一致）。新增
-源文件加入 `src/BUILD.gn` 的条件分支即可（默认关闭，随 `hdc_lite_feature_vendor`
-开关编译）。
+厂商命令建议沿用 `+<命令名>: ` 数据行前缀（与内置命令一致）。
 
 ## UART 参数化配置
 
@@ -607,7 +576,6 @@ AT 与标准 hdc 的独立编译：
 | 场景 | 开关/操作 |
 |---|---|
 | mini 产品只编译 AT | 产品 config.json 含 `hdc` 组件并打开 `hdc_lite_feature_at`（标准 hdc 目标在 mini 下不构建） |
-| 厂商示例命令编入/裁剪 | `--gn-args hdc_lite_feature_vendor=true/false`（默认 false，不编入） |
 | 标准系统产品只编译 hdc | 产品 config.json 含 `hdc` 组件（标准 hdc 只在标准系统编译，mini 不会构建它） |
 | 单独编译 AT 模块目标 | `hb build -T //developtools/hdc/src/hdc_lite/src:hdc_lite` |
 | 主机侧单独验证 AT 逻辑 | 直接 gcc 编译（见下文"主机侧验证"），不依赖 OH 构建环境 |
@@ -664,8 +632,7 @@ gcc -std=c99 -Wall -Wextra -pedantic \
     developtools/hdc/src/hdc_lite/src/at_cmd.c \
     developtools/hdc/src/hdc_lite/src/at_uart.c \
     developtools/hdc/src/hdc_lite/src/at_log.c \
-    developtools/hdc/src/hdc_lite/src/at_port_posix.c \
-    developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c -lpthread
+    developtools/hdc/src/hdc_lite/src/at_port_posix.c -lpthread
 
 # 完整用例（18 项）与冒烟测试
 python3 developtools/hdc/src/hdc_lite/test/host_verify.py /tmp/at_core

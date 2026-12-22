@@ -19,7 +19,7 @@
  *
  * This header is the vendor extension entry: implement one or more
  * AtCmdHandler functions and register them in AtVendorCmdRegister()
- * (vendor/at_vendor_cmd.c) via AtCmdRegister()/AtCmdRegisterTable().
+ * (add a vendor source file) via AtCmdRegister()/AtCmdRegisterTable().
  * Handlers output through AtRespPrintf()/AtRespText() and return AT_OK
  * or AT_ERROR; the dispatcher appends the trailing "OK"/"ERROR" marker.
  *
@@ -425,8 +425,8 @@ int AtCmdRegisterBuiltins(void);
  *
  * Vendors implement their own command registration here
  * (AtCmdRegister()/AtCmdRegisterTable()); AtTaskInit() calls it after
- * the builtin commands. Reference: vendor/at_vendor_cmd.c, compiled in
- * only when the GN argument hdc_lite_feature_vendor is enabled.
+ * the builtin commands. No vendor source is compiled in by default;
+ * the README carries the reference template.
  *
  * @return AT_OK on success; other values fail AtTaskInit().
  * @note When no vendor implementation is compiled in, the weak default
