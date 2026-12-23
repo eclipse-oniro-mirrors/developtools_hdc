@@ -218,22 +218,41 @@ bool HdcHostApp::CommandDispatch(const uint16_t command, uint8_t *payload, const
     constexpr int cmdOffset = 2;
     switch (command) {
         case CMD_APP_INIT: {
-            ret = BeginInstall(&ctxNow, (const char *)payload);
+            ret = BeginInstall(&ctxNow, Base::PayloadToString(payload, payloadSize).c_str());
             break;
         }
         case CMD_APP_FINISH: {
+            if (payload == nullptr || !Base::IsPayloadSizeValid(payloadSize, cmdOffset)) {
+                WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_FINISH invalid payload, size:%d cid:%u",
+                    payloadSize, taskInfo->channelId);
+                ret = false;
+                break;
+            }
             AppModType mode = static_cast<AppModType>(payload[0]);
-            string s(reinterpret_cast<char *>(payload + cmdOffset), payloadSize - cmdOffset);
+            string s = Base::PayloadToString(payload, payloadSize, cmdOffset);
             ret = CheckInstallContinue(mode, s.c_str());
             break;
         }
         case CMD_APP_UNINSTALL: {
+            if (payload == nullptr || !Base::IsPayloadSizeValid(payloadSize, 1)) {
+                WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_UNINSTALL invalid payload, size:%d cid:%u",
+                    payloadSize, taskInfo->channelId);
+                ret = false;
+                break;
+            }
+            string package = Base::PayloadToString(payload, payloadSize);
+            if (package.empty()) {
+                WRITE_LOG(LOG_FATAL, "[E005103] CMD_APP_UNINSTALL empty package, size:%d cid:%u",
+                    payloadSize, taskInfo->channelId);
+                ret = false;
+                break;
+            }
             SendToAnother(CMD_APP_UNINSTALL, payload, payloadSize);
-            ctxNow.taskQueue.push_back(reinterpret_cast<char *>(payload));  // just compatible
+            ctxNow.taskQueue.push_back(package);
             break;
         }
         case CMD_APP_SIDELOAD: {
-            BeginSideload(&ctxNow, (const char *)payload);
+            ret = BeginSideload(&ctxNow, Base::PayloadToString(payload, payloadSize).c_str());
             break;
         }
         default:

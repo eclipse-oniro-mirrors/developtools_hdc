@@ -635,10 +635,16 @@ bool HdcFile::CommandDispatch(const uint16_t command, uint8_t *payload, const in
 {
     bool ret = HdcTransferBase::CommandDispatch(command, payload, payloadSize);
     StartTraceScope("HdcFile::CommandDispatch");
+    // Keep the original dispatch order; the base class now rejects null/negative frames before
+    // it processes them, and this local guard protects the command-specific switch below.
+    if ((payload == nullptr && payloadSize > 0) || payloadSize < 0) {
+        WRITE_LOG(LOG_FATAL, "[E005103] HdcFile::CommandDispatch invalid payload, size:%d", payloadSize);
+        return false;
+    }
     switch (command) {
         case CMD_FILE_INIT: {  // initial
             ctxNow.isSend = false;
-            string s = string(reinterpret_cast<char *>(payload), payloadSize);
+            string s = Base::PayloadToString(payload, payloadSize);
             ret = BeginTransfer(&ctxNow, s);
             ctxNow.transferBegin = Base::GetRuntimeMSec();
             break;
@@ -662,6 +668,12 @@ bool HdcFile::CommandDispatch(const uint16_t command, uint8_t *payload, const in
             break;
         }
         case CMD_FILE_FINISH: {
+            // Require at least 1 byte before *payload / --(*payload).
+            if (!Base::IsPayloadSizeValid(payloadSize, 1)) {
+                WRITE_LOG(LOG_FATAL, "[E005103] CMD_FILE_FINISH invalid payload, size:%d", payloadSize);
+                ret = false;
+                break;
+            }
             if (*payload) {  // close-step3
                 CloseCtxFd(&ctxNow);
                 WRITE_LOG(LOG_DEBUG, "Dir = %d taskQueue size = %d", ctxNow.isDir, ctxNow.taskQueue.size());
