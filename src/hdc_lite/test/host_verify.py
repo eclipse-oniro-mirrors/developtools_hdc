@@ -135,11 +135,12 @@ def v05(com):
         "AT TASKALLOC": lambda r: ("TID  Status  Prio" in r and
                                    "at_cmd" in r and r.endswith("OK")),
         "AT HELP": lambda r: (r.startswith("usage:") and
-                              r.count("AT^") >= 10 and
+                              r.count("AT^") >= 11 and
                               "AT^HDC_LITE" in r and "AT^RAMSTAT" in r and
                               r.endswith("OK")),
-        # 12 builtin entries minimum (RST alias included); two more lines
-        # when the vendor command file is compiled in (HELLO/DEVINFO).
+        # 11 builtin entries in the coexistence build (HELP, VERSION,
+        # MEMINFO, CPUINFO, TASKALLOC, SETLOGPAUSE, TIME, REBOOT,
+        # HIDUMPER, RAMSTAT, HDC_LITE); no vendor entry is compiled in.
         # Asserting the essential entries instead of an exact count keeps
         # the case green across vendor builds.
     }
