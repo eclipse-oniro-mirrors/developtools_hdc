@@ -62,9 +62,10 @@
   - 注意：SDK 侧文件改动后需删除
     `out/.../obj/device/soc/hisilicon/ws63v100/sdk/run_sdk_build_build_ext_components.txt`
     才会重跑 SDK 构建（仅删 stamp 无效）。
-- 真机交互指引：PC 连 **UART_BUS_0**（115200-8-N-1，本模块接管，SDK 原生 AT 引擎
-  （SDK 原生 AT 引擎编入、本模块待机），逐条发送 `AT` → `AT VERSION` →
-  `AT HIDUMPER=` → `AT REBOOT`，验收各命令返回真实内核数据 + `OK`，未知命令 `ERROR`。
+- 真机交互指引：PC 连 **UART_BUS_0**（115200-8-N-1；SDK 原生 AT 引擎编入、
+  本模块待机，上电先由 SDK 引擎响应）。先发 `AT^HDC_LITE=1` 切到本模块，
+  再逐条发送 `AT` → `AT VERSION` → `AT HIDUMPER=` → `AT REBOOT`，
+  验收各命令返回真实内核数据 + `OK`，未知命令 `ERROR`。
 
 ## 4. 已知特性与限制
 

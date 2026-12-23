@@ -776,8 +776,13 @@ int AtCmdRegisterBuiltins(void)
  * and the main loop waits below. Initialized from AT_CFG_CHANNEL_
  * AUTOSTART: 1 on takeover/host builds, 0 in coexistence builds where
  * the SDK bridge is compiled in (AT^HDC_LITE=1 starts the channel).
+ *
+ * volatile: written by the bridge's switch task (AtChannelStart/Stop)
+ * and read by this task's standby gate, whose loop body only calls
+ * AtUartPortIdle(). Without volatile a -O2 build may hoist the load out
+ * of that loop and turn the gate into an infinite wait.
  */
-static int g_channelRunning = AT_CFG_CHANNEL_AUTOSTART;
+static volatile int g_channelRunning = AT_CFG_CHANNEL_AUTOSTART;
 
 /*
  * Weak bridge hooks: the strong implementations live in

@@ -34,6 +34,16 @@
  * application main.c; everything else of the legacy command bridge was
  * removed on purpose.
  *
+ * OCCUPANCY NOTE — this file provides the STRONG at_custom_cmd_register()
+ * symbol, so it takes over the application-level hook slot:
+ * - a product main.c must NOT define a strong at_custom_cmd_register()
+ *   of its own (that would be a duplicate symbol at link time);
+ * - to register product-specific AT commands, implement the weak
+ *   at_app_custom_cmd_register() hook instead: the bridge calls it
+ *   first, before registering HDC_LITE, so nothing is silently dropped;
+ * - the weak at_custom_cmd_register() stub in the SDK main.c becomes
+ *   dead code once this component is linked in.
+ *
  * Concurrency: the HDC_LITE handler runs in the SDK RX-callback (i.e.
  * interrupt) context, so it only records the request and releases a
  * semaphore; the dedicated switch task performs the actual callback
@@ -141,7 +151,7 @@ int32_t uapi_at_channel_data_recv(uint32_t id, uint8_t *data, uint32_t len);
 /* Set once at_custom_cmd_register() registered the HDC_LITE command. */
 static int g_hdcLiteSdkReady = 0;
 /* Pending switch request of the switch task: 1 = start channel, 0 = stop. */
-static int g_switchReq = 0;
+static volatile int g_switchReq = 0;
 /* Semaphore the HDC_LITE handler releases to wake the switch task. */
 static osSemaphoreId_t g_switchSem = NULL;
 
@@ -184,13 +194,35 @@ static void HdcLiteSwitchTask(void *arg)
     for (;;) {
         (void)osSemaphoreAcquire(g_switchSem, osWaitForever);
         if (g_switchReq != 0) {
-            (void)AtChannelStart();
-            (void)uapi_at_report("hdc_lite: self-developed AT active (AT^HDC_LITE=0 restores SDK AT)\r\n");
+            /*
+             * Only report success when the port really handed over: a
+             * rejected bind leaves the SDK callback owning the port and
+             * g_channelRunning at 0, so an unconditional "active" line
+             * would leave both engines believing the other one is on duty.
+             */
+            if (AtChannelStart() != AT_OK) {
+                (void)uapi_at_report("hdc_lite: switch FAILED (rx bind rejected), SDK AT still active\r\n");
+            } else {
+                (void)uapi_at_report("hdc_lite: self-developed AT active (AT^HDC_LITE=0 restores SDK AT)\r\n");
+            }
         } else {
-            (void)uapi_uart_register_rx_callback(HDC_LITE_SDK_AT_BUS, HDC_LITE_RX_CONDITION,
-                                                 (uint32_t)AT_CFG_RX_CHUNK, HdcLiteSdkRxStandIn);
-            (void)AtChannelStop();
-            (void)uapi_at_report("hdc_lite: SDK AT restored (AT^HDC_LITE=1 switches)\r\n");
+            /*
+             * The stand-in must own the port before this module goes to
+             * standby: if the SDK registration is rejected the module RX
+             * callback keeps filling the ring buffer while the loop no
+             * longer drains it, so every incoming byte would be lost
+             * silently. Keep the channel running and report the failure
+             * instead of stopping it.
+             */
+            if (uapi_uart_register_rx_callback(HDC_LITE_SDK_AT_BUS, HDC_LITE_RX_CONDITION,
+                                               (uint32_t)AT_CFG_RX_CHUNK, HdcLiteSdkRxStandIn) !=
+                HDC_LITE_ERRCODE_SUCC) {
+                (void)uapi_at_report("hdc_lite: switch FAILED (sdk rx bind rejected), "
+                                     "self-developed AT still active\r\n");
+            } else {
+                (void)AtChannelStop();
+                (void)uapi_at_report("hdc_lite: SDK AT restored (AT^HDC_LITE=1 switches)\r\n");
+            }
         }
     }
 }
@@ -323,16 +355,35 @@ static AtSdkCmdEntry g_hdcLiteSdkTable[] = {
 };
 
 /**
+ * @brief Weak application hook the bridge forwards to before registering
+ *        HDC_LITE.
+ * @return No return value.
+ * @note Products that need their own AT commands implement this hook
+ *       (strong or weak); the default below is a no-op so a product
+ *       without extensions needs nothing at all. It replaces the
+ *       application-level slot this file occupies with
+ *       at_custom_cmd_register().
+ */
+__attribute__((weak)) void at_app_custom_cmd_register(void)
+{
+}
+
+/**
  * @brief Strong implementation of the application's weak
- *        at_custom_cmd_register() hook (application main.c): registers
+ *        at_custom_cmd_register() hook (application main.c): forwards to
+ *        the product's at_app_custom_cmd_register() first, then registers
  *        the HDC_LITE engine-switch command into the SDK AT framework
  *        and brings up the switch task.
  * @return No return value.
  * @note Called by the SDK during AT initialization (task context, not
  *       an interrupt); failures only log and do not block boot.
+ *       Occupies the application hook slot — see the file header.
  */
 void at_custom_cmd_register(void)
 {
+    /* Product extensions first, so the bridge never shadows them. */
+    at_app_custom_cmd_register();
+
     osThreadAttr_t switchTaskAttr = {0};
     switchTaskAttr.name = "hdc_lite_sw";
     /* osPriorityLow is outside the LiteOS-M adapt range [Low3:High] and

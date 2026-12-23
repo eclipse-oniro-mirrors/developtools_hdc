@@ -10,7 +10,7 @@
 |---|---|
 | 硬件 | nearlink_dk_3863 开发板 ×1、USB 转 TTL 串口线（接板卡 **UART_BUS_0** 的 TX/RX/GND，即 USB 调试口） |
 | 串口参数 | 115200-8-N-1（或与 `at_cfg.h`/GN 开关实际配置一致），无流控 |
-| 串口约定 | ws63：**AT 测试口为 UART_BUS_0**（本模块独占，SDK 原生 AT 引擎经补丁关闭），UART1=日志输出（勿接错） |
+| 串口约定 | ws63：**AT 测试口为 UART_BUS_0**（上电为 SDK 原生 AT 引擎，发送 `AT^HDC_LITE=1` 后本模块接管），UART1=日志输出（勿接错） |
 | 固件 | 含 hdc_lite 的 ws63-liteos-app 镜像（`hdc_lite_feature_at = true` 编译） |
 | PC 软件 | 任意串口工具（串口助手 / minicom / SecureCRT）；自动化用 Python3 + pyserial |
 | 日志观察 | 可选：另接 UART1（921600）观察 hilog 输出，用于 SETLOGPAUSE 人工核验 |
@@ -112,7 +112,7 @@ python3 developtools/hdc/src/hdc_lite/test/host_pty_test.py /tmp/at_core  # 冒�
 
 | 现象 | 可能原因与处置 |
 |---|---|
-| `AT` 无任何响应 | ① 接错串口（持续日志/乱码）；② 波特率不符；③ 固件未含组件（查 libat_core.a 与 map）。依次排除 |
+| `AT` 无任何响应 | ① 接错串口（持续日志/乱码）；② 波特率不符；③ 固件未含组件（查 libat_core.a 与 map）；④ 上电默认是 SDK 原生 AT 引擎，先发 `AT^HDC_LITE?` 确认当前引擎。依次排除 |
 | 全部是乱码 | 波特率/数据位/校验位不匹配 → 按实际 UART 参数配置核对 |
 | `AT` 回 `ERROR` 而非 `OK` | 不应出现（无参 AT 恒为 OK）；若出现说明帧错位（上一次回复未读完）→ 清缓冲重发 |
 | 偶发半帧/截断 | 逐条交互未被遵守（突发连发）→ 发一条等 `OK`/`ERROR` 再发下一条 |

@@ -427,7 +427,7 @@ developtools/hdc/src/hdc_lite/
 
 PC 侧使用任意串口工具（串口助手 / minicom / SecureCRT / pyserial），参数与设备
 `at_cfg.h` 配置一致（默认 115200-8-N-1），连接设备的 AT 串口（ws63 默认
-UART_BUS_0，该口已被本模块接管）：
+UART_BUS_0；上电为 SDK 原生 AT 引擎，发 `AT^HDC_LITE=1` 后由本模块接管）：
 
 - 发送内容为命令文本 + 回车换行（多数工具"发送新行"选项即附加 `\r\n`）；
 - 逐条发送，看到 `OK`/`ERROR` 后再发下一条；
@@ -585,16 +585,67 @@ AT 与标准 hdc 的独立编译：
 两类产品互不影响：`hdc_lite`（AT 通道，作为 `hdc` 部件的 mini 子目标按 feature 挂载）
 与 `hdc`（标准调试守护）互不干扰，各自由产品 config.json 决定是否纳入编译。
 
+## 从旧版迁移（破坏性变更）
+
+本版把所有 liteos_m 产品的通道启动方式统一改为**双引擎共存**：
+**上电时 UART0 归 SDK 原生 AT 引擎，本模块进入待机**，需要先在 SDK 口发
+`AT^HDC_LITE=1` 才能使用自研命令集；`AT^HDC_LITE=0` 归还 SDK 引擎。
+
+| 项 | 旧版（本 PR 之前） | 本版 |
+|---|---|---|
+| 上电 UART0 归属 | hdc_lite 立即接管 | **SDK 原生 AT 引擎** |
+| 使用自研命令 | 上电即可发 | **先发 `AT^HDC_LITE=1`** |
+| 关闭 SDK 引擎的开关 | `enable_product_config_patch=true` | **开关已删除**，SDK 引擎恒编入 |
+| 厂商示例命令开关 | `hdc_lite_feature_vendor=true` | **开关已删除**，示例代码已移除 |
+
+### 存量自动化迁移步骤
+
+若已有脚本/产测工具假设"上电即可对 UART0 发自研命令"，按下面改：
+
+1. **上电后先发一次 `AT^HDC_LITE=1`**，等 `OK` 与
+   `hdc_lite: self-developed AT active` 通知行；
+2. 再发原有的自研命令序列；
+3. 需要恢复 SDK 引擎时发 `AT^HDC_LITE=0`（也可用 `AT^HDC_LITE?` 查询当前引擎）。
+
+```text
+# 迁移前的自动化脚本                # 迁移后
+send("AT VERSION")                  send("AT^HDC_LITE=1")
+                                    wait("OK")
+                                    send("AT VERSION")
+```
+
+> 注意：`AT^HDC_LITE=1` 本身注册在 SDK AT 框架里，所以**必须由 SDK 引擎响应**；
+> 若上电时本模块已接管（理论上不会），该命令反而不可用。
+
+### 行处理契约同步变更（无结束符不再执行）
+
+为了能让主循环每 100ms 轮询一次引擎切换标志（`AT_CFG_RECV_TIMEOUT_MS` 由 `-1`
+改为 `100`），行组装的对外行为也变了：
+
+| 项 | 旧版 | 本版 |
+|---|---|---|
+| 收到无 `\n` 的部分行 | 超时后**当作完整命令执行** | **不执行**，部分文本留在模块缓冲 |
+| 下一次调用 | 丢弃 | 从断点继续拼接，直到收到 `\n` |
+| 无结束符的发送方 | 能拿到应答 | **永远拿不到应答** |
+
+即：**只有以 `\n` 结尾的完整行才会被解析执行**。主机工具必须发 `\r\n`（或至少
+`\n`）；只发 `\r` 的工具会看到命令被缓存但不响应。
+
+```text
+# 旧版（超时执行）              # 本版（仅完整行执行）
+send("AT VERSION")              send("AT VERSION\r\n")
+-> 超时后仍返回 SDK Version     -> 立即返回 SDK Version + OK
+```
+
 ## 编译与真机使用
 
 ```bash
 # 初次需要下载预编译工具链
 ./build/prebuilts_download.sh
 
-# 编译 nearlink_dk_3863 镜像——双引擎共存（默认推荐）：
+# 编译 nearlink_dk_3863 镜像——双引擎共存（唯一形态，无需编译开关）：
 #   上电 SDK 原生 AT 在端口工作，AT^HDC_LITE=1 切换到自研命令集
 ./build.sh --product-name nearlink_dk_3863 --no-prebuilt-sdk --jobs 6
-# 上电 SDK 原生 AT 在端口工作，AT^HDC_LITE=1 切换到自研命令集（唯一形态）
 # 改动 GN 配置后需清理 SDK 缓存（见下文提示）再重编
 ```
 

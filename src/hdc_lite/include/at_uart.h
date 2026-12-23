@@ -138,8 +138,10 @@ int AtUartSendData(const uint8_t *data, size_t len);
  *
  * '\r' is skipped; '\n' ends the line, the result is null-terminated.
  * When the line exceeds size - 1 bytes the overflow is dropped until
- * '\n' and AT_ERR_OVERFLOW is returned. On timeout without '\n', the
- * partial line returns as AT_OK for host tools that send no terminator.
+ * '\n' and AT_ERR_OVERFLOW is returned. Only a complete line is ever
+ * handed to the caller: on timeout without '\n' the partial text stays
+ * in the module and the next call resumes it, so a sender that omits the
+ * terminator gets no reply until it sends one.
  *
  * @param line      Output buffer, must not be NULL; line[0] is set to
  *                  '\0' on entry and only written when a line completes.
