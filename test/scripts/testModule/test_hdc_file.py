@@ -982,3 +982,85 @@ class TestFileSendLongPath:
         check_hdc_cmd(f'shell rm -f {get_remote_path(test_file)}')
         if os.path.exists(get_local_path(directory)):
             shutil.rmtree(get_local_path(directory))
+
+
+class TestFileRelativePath:
+
+    rel_sub = "it_rel"
+
+    def prepare(self):
+        clear_env()
+        os.makedirs(get_local_path(self.rel_sub), exist_ok=True)
+
+    def recv_dest(self, form, filename):
+        if form == "plain":
+            return os.path.join(GP.local_path, self.rel_sub, filename)
+        if form == "dot":
+            return os.path.join(".", GP.local_path, self.rel_sub, filename)
+        if form == "dotdot_inbound":
+            return os.path.join(GP.local_path, self.rel_sub, "..", self.rel_sub, filename)
+        raise ValueError(form)
+
+    def send_src(self, form):
+        if form == "plain":
+            return os.path.join(GP.local_path, "small")
+        if form == "dot":
+            return os.path.join(".", GP.local_path, "small")
+        if form == "dotdot_inbound":
+            return os.path.join(GP.local_path, self.rel_sub, "..", "small")
+        raise ValueError(form)
+
+    @pytest.mark.L0
+    @pytest.mark.repeat(1)
+    @pytest.mark.parametrize("form", ["plain", "dot", "dotdot_inbound"])
+    def test_recv_to_relative_path(self, form):
+        self.prepare()
+        fname = f"it_rel_recv_{form}"
+        gen_file_in_tmp_dir("", fname, 1, "M", 1, 1)
+        local_rel = self.recv_dest(form, f"{fname}_out")
+        try:
+            md5_remote = get_shell_result(f"shell md5sum {get_remote_path(fname)}").split()[0]
+            assert check_hdc_cmd(f"file recv {get_remote_path(fname)} {local_rel}")
+            assert os.path.isfile(local_rel)
+            assert get_md5sum_local(local_rel) == md5_remote
+        finally:
+            del_file_in_tmp_dir("", fname)
+            if os.path.exists(local_rel):
+                os.remove(local_rel)
+
+    @pytest.mark.L0
+    @pytest.mark.repeat(1)
+    @pytest.mark.parametrize("form", ["plain", "dot", "dotdot_inbound"])
+    def test_send_from_relative_path(self, form):
+        self.prepare()
+        src_rel = self.send_src(form)
+        remote = f"it_rel_send_{form}"
+        try:
+            assert os.path.isfile(src_rel)
+            md5_local = get_md5sum_local(src_rel)
+            assert check_hdc_cmd(f"file send {src_rel} {get_remote_path(remote)}")
+            md5_remote = get_shell_result(f"shell md5sum {get_remote_path(remote)}").split()[0]
+            assert md5_local == md5_remote
+        finally:
+            del_file_in_tmp_dir("", remote)
+
+    @pytest.mark.L0
+    @pytest.mark.repeat(1)
+    def test_recv_dir_to_relative_path(self):
+        self.prepare()
+        dir_name = "it_rel_dir"
+        file_name = "it_rel_f"
+        gen_file_in_tmp_dir(dir_name, file_name, 1, "M", 1, 1)
+        rel_dest = os.path.join(".", GP.local_path)
+        landed = os.path.join(GP.local_path, dir_name, file_name)
+        try:
+            md5_remote = get_shell_result(
+                f"shell md5sum {get_remote_path(dir_name + '/' + file_name)}").split()[0]
+            assert check_shell(f"file recv {get_remote_path(dir_name)} {rel_dest}",
+                               "FileTransfer finish")
+            assert os.path.isfile(landed)
+            assert get_md5sum_local(landed) == md5_remote
+        finally:
+            del_file_in_tmp_dir(dir_name, "", False)
+            if os.path.exists(os.path.join(GP.local_path, dir_name)):
+                rmdir(os.path.join(GP.local_path, dir_name))

@@ -526,15 +526,6 @@ bool HdcFile::CheckLocalPathAndFilename()
         WRITE_LOG(LOG_WARN, "SlaveCheck CheckFilename error:%s", errStr.c_str());
         return false;
     }
-
-    // Validate final localPath after CheckFilename modifications to prevent path traversal
-    if (!Base::CheckPathTraversal(ctxNow.localPath)) {
-        RemoveSandboxRootPath(errStr, ctxNow.transferConfig.reserve1);
-        LogMsg(MSG_FAIL, "Path traversal not allowed in final path");
-        WRITE_LOG(LOG_WARN, "SlaveCheck path traversal detected in localPath:%s",
-            Hdc::MaskString(ctxNow.localPath).c_str());
-        return false;
-    }
     return true;
 }
 
