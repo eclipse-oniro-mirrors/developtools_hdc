@@ -1,0 +1,60 @@
+/*
+ * Copyright (C) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#ifndef HDC_ASYNC_CMD_H
+#define HDC_ASYNC_CMD_H
+#include <atomic>
+
+#include "common.h"
+
+namespace Hdc {
+class AsyncCmd {
+public:
+    AsyncCmd();
+    ~AsyncCmd();
+    enum AsyncCmdOption {
+        OPTION_COMMAND_ONETIME = 1,
+        USB_OPTION_RESERVE2 = 2,
+        OPTION_READBACK_OUT = 4,  // deprecated, remove it later
+        USB_OPTION_RESERVE8 = 8,
+    };
+    // 1)is finish 2)exitStatus 3)resultString(maybe empty)
+    using CmdResultCallback = std::function<bool(bool, int64_t, const string)>;
+    // HdcLoop loop is given to uv_spawn, which can't be const
+    bool Initial(HdcLoop *loopIn, const CmdResultCallback callback, uint32_t optionsIn = 0);
+    void DoRelease();  // Release process resources
+    bool ExecuteCommand(const string &command, string executePath = "");
+    bool ReadyForRelease();
+
+private:
+    // (removed with the P1 dead-code round: static GetDefaultOption() — zero
+    // callers, deprecated since the port; struct AsyncParams — parameter block
+    // of the old pthread Popen() path, ThreadFork is a plain fork now)
+
+    static bool FinishShellProc(const void *context, const bool result, const string exitMsg);
+    static bool ChildReadCallback(const void *context, uint8_t *buf, const int size);
+    int ThreadFork(const string &command, const string &optionPath, int &cpid);
+    static void ChildProcessExecute(const string &command, const string &optionPath);
+
+    uint32_t options = 0;
+    int fd = 0;
+    int pid = 0;
+    HdcFileDescriptor *childShell = nullptr;
+    std::atomic<uint32_t> refCount = 0;
+    CmdResultCallback resultCallback;
+    HdcLoop *loop = nullptr;
+    string cmdResult;
+};
+}  // namespace Hdc
+#endif

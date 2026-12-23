@@ -1,0 +1,49 @@
+# Copyright (C) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# daemon_lite feature switches for L1 (small) devices. All trimmed modules are
+# isolated by feature macros so vendors can re-enable them per product.
+# USB is always built; TCP and UART are compile-time optional (default OFF).
+declare_args() {
+  # TCP transport channel (HDC_SUPPORT_TCP). Links tcp.cpp/daemon_tcp.cpp when enabled.
+  hdc_lite_support_tcp = false
+  # Crypto/TLS backend: "mbedtls" or "openhitls". Injects the matching
+  # HDC_SUPPORT_* macro (mutually exclusive, arbitrated by utils_lite/common.h)
+  # and picks the impl sources; the feature contract is checked by hdc_ssl.h.
+  hdc_lite_crypto_backend = "mbedtls"
+  # TLS encryption over TCP (HDC_SUPPORT_ENCRYPT_TCP). Effective only with TCP on.
+  # The TLS1.3-PSK session is provided by the backend selected above.
+  hdc_lite_support_encrypt_tcp = true
+  # UART transport channel (HDC_SUPPORT_UART). Links uart.cpp/daemon_uart.cpp.
+  hdc_lite_support_uart = false
+  # UART device node (HDC_LITE_UART_NODE in adapter/small). ttyAMA0 is the
+  # kernel console on hispark_taurus (Hi3516DV300), so the free PL011 port
+  # is ttyAMA1. Set per board.
+  hdc_lite_uart_node = "/dev/ttyAMA1"
+  # UART baud rate (HDC_LITE_UART_BAUDRATE in adapter/small). 115200 matches
+  # the PL011 baud_base (zero divider error); the host side must match.
+  hdc_lite_uart_baudrate = 115200
+  # Worker thread pool size for the lite event loop (RAM budget).
+  hdc_lite_uv_thread_size = 2
+  # HiLog backend for the lite daemon. Default OFF: the printf/file fallback
+  # in utils_lite/base.cpp is used; enabling requires a hilog implementation
+  # with HILOG_IMPL.
+  hdc_lite_hilog = false
+  # Auto-accept the first-contact host pubkey and append it to the whitelist
+  # (this image ships no permit dialog). The challenge and signature verify
+  # still gate every connection. Set false to require the user-confirm flow.
+  hdc_lite_auto_accept_pubkey = true
+  # OS adapter selection: "small" (Linux kernel L1) only — the mini (LiteOS)
+  # adapter was removed. Selects the adapter/small sources and HDC_LITE_OS_SMALL.
+  hdc_lite_os = "small"
+}
