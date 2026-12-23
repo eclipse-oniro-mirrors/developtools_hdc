@@ -37,6 +37,7 @@ private:
     int bufSize = 0;
 
     bool ReadData(int epollFd, void* events);
+    bool HandleEpollHangup(ssize_t nBytes);
     bool Malloc();
     bool PrepareBuf();
 };
@@ -70,7 +71,8 @@ private:
     std::atomic<bool> workContinue;
     std::atomic<bool> iOWriteThreadExit = false;
     int fdIO;
-    int refIO;
+    std::atomic<int> refIO;
+    int wakeFd = -1;  // eventfd: wakes the read thread's epoll_wait on stop
     bool isInteractive;
     std::thread ioReadThread;
     std::thread ioWriteThread;
@@ -82,6 +84,7 @@ private:
     void PushWrite(CtxFileIO *cfio);
     CtxFileIO *PopWrite();
     void NotifyWrite();
+    void NotifyRead();
     void HandleWrite();
     void WaitWrite();
     void CtxFileIOWrite(CtxFileIO *cfio);

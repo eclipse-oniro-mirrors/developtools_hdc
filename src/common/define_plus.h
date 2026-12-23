@@ -155,8 +155,8 @@ struct HostUSBEndpoint {
     }
     uint8_t endpoint;
     uint8_t *buf;  // MAX_USBFFS_BULK
-    bool isComplete;
-    bool isShutdown;
+    std::atomic<bool> isComplete;
+    std::atomic<bool> isShutdown;
     bool bulkInOut;  // true is bulkIn
     uint32_t sizeEpBuf;
     std::mutex mutexIo;

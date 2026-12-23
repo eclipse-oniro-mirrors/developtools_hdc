@@ -599,6 +599,28 @@ bool HdcDaemon::HandConnectValidationPubkey(HSession hSession, const uint32_t ch
     return true;
 }
 
+// capture by value; re-query session inside (stack refs dangle after return)
+void HdcDaemon::PostUnauthorizedNotice(HSession hSession, uint32_t channelId, const SessionHandShake &handshake)
+{
+    const uint32_t sessionId = hSession->sessionId;
+    SessionHandShake handshakeCopy = handshake;
+    std::thread notifymsg([this, sessionId, channelId, handshakeCopy]() {
+        std::string confirmmsg = "[E000002]:The device unauthorized.\r\n"\
+                                 "This server's public key is not set.\r\n"\
+                                 "Please check for a confirmation dialog on your device.\r\n"\
+                                 "Otherwise try 'hdc kill' if that seems wrong.";
+        HSession hs = this->AdminSession(OP_QUERY, sessionId, nullptr);
+        if (hs == nullptr) {
+            WRITE_LOG(LOG_WARN, "unauthorized-notice: session already freed sessionId:%s",
+                Hdc::MaskSessionIdToString(sessionId).c_str());
+            return;
+        }
+        SessionHandShake hsHandshake = handshakeCopy;
+        this->HandleAuthFailed(hsHandshake, channelId, hs, confirmmsg);
+    });
+    notifymsg.detach();
+}
+
 bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId, SessionHandShake &handshake)
 {
     int connectValidationStatus = HdcValidation::GetConnectValidationParam();
@@ -620,14 +642,7 @@ bool HdcDaemon::HandDaemonAuthPubkey(HSession hSession, const uint32_t channelId
             break;
         }
 
-        std::thread notifymsg([this, &handshake, channelId, &hSession]() {
-            std::string confirmmsg = "[E000002]:The device unauthorized.\r\n"\
-                                     "This server's public key is not set.\r\n"\
-                                     "Please check for a confirmation dialog on your device.\r\n"\
-                                     "Otherwise try 'hdc kill' if that seems wrong.";
-            this->HandleAuthFailed(handshake, channelId, hSession, confirmmsg);
-        });
-        notifymsg.detach();
+        PostUnauthorizedNotice(hSession, channelId, handshake);
 
         UserPermit permit = PostUIConfirm(hostname, pubkey);
         if (permit == ALLOWONCE) {
