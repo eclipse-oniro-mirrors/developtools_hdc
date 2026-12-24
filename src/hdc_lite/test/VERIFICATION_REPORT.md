@@ -29,7 +29,7 @@
 | V02 | 执行式：`AT VERSION` → `SDK Version:/hdc_lite Version:/Build Time:` + `OK` | PASS |
 | V03 | 查询式：`AT SETLOGPAUSE?` → `log paused=0` + `OK` | PASS |
 | V04 | 设置式：`AT SETLOGPAUSE=1` → `log paused=1`，`=0` 恢复 | PASS |
-| V05 | 命令集：MEMINFO（`Unit: Byte` 三段）/CPUINFO（`Total CPU usage` + 任务表）/TASKALLOC（内核列表头）/HELP（`usage:` + 13 条）均返回数据 + `OK` | PASS |
+| V05 | 命令集：MEMINFO 三段 / CPUINFO 表 / TASKALLOC 表 / HELP（`usage:` + 条目）均返回数据 + `OK` | PASS |
 | V06 | 未知命令：`AT XXX` → `ERROR` | PASS |
 | V07 | 非 AT 前缀：`HELLO` → `ERROR` | PASS |
 | V08 | 空行：无回复，通道存活（后续 `AT` 正常） | PASS |
@@ -39,8 +39,8 @@
 | V12 | 大小写不敏感：`at meminfo` 与 `AT+MEMINFO` 均应答 | PASS |
 | V13 | 二进制乱码（0x00/0xFF/0xFE）：容错不崩溃，通道存活 | PASS |
 | V14 | 非法端口：`-d /dev/nonexistent` → 初始化失败日志，退出码 1 | PASS |
-| V15 | HIDUMPER：`=`/`-dm`/`-dc`/`-dt` 委托应答（主机桩回显）；`-df` 无数据源 + `ERROR`；`?` 废除拼写回 usage + `ERROR` | PASS |
-| V16 | 厂商命令：`AT HELLO=oh` 问候、`AT HELLO?` 计数、`AT DEVINFO` 平台信息（`+<命令名>:` 前缀；未编译时自动跳过） | PASS |
+| V15 | HIDUMPER：`=`/`-dm`/`-dc`/`-dt` 委托应答；`-df` 拒答 + `ERROR`；`?` 回 usage + `ERROR` | PASS |
+| V16 | 厂商命令：HELLO 问候/计数、DEVINFO 平台信息（`+<命令名>:` 前缀；未编译自动跳过） | PASS |
 | V17 | `AT TIME` 输出日历时间 `YYYY-MM-DD HH:MM:SS` | PASS |
 | V18 | 兼容形式：`AT+VERSION` 与 `AT VERSION` 等价 | PASS |
 
@@ -62,9 +62,10 @@
   - 注意：SDK 侧文件改动后需删除
     `out/.../obj/device/soc/hisilicon/ws63v100/sdk/run_sdk_build_build_ext_components.txt`
     才会重跑 SDK 构建（仅删 stamp 无效）。
-- 真机交互指引：PC 连 **UART_BUS_0**（115200-8-N-1，本模块接管，SDK 原生 AT 引擎
-  经 `enable_product_config_patch` 补丁关闭），逐条发送 `AT` → `AT VERSION` →
-  `AT HIDUMPER=` → `AT REBOOT`，验收各命令返回真实内核数据 + `OK`，未知命令 `ERROR`。
+- 真机交互指引：PC 连 **UART_BUS_0**（115200-8-N-1；SDK 原生 AT 引擎编入、
+  本模块待机，上电先由 SDK 引擎响应）。先发 `AT^HDC_LITE=1` 切到本模块，
+  再逐条发送 `AT` → `AT VERSION` → `AT HIDUMPER=` → `AT REBOOT`，
+  验收各命令返回真实内核数据 + `OK`，未知命令 `ERROR`。
 
 ## 4. 已知特性与限制
 
@@ -128,3 +129,10 @@ SETLOGPAUSE 作用于 hilog_lite、模块自身日志由 `AT_CFG_LOG_LEVEL` 控�
    注册时限长 `atLine < AT_CFG_LINE_MAX` 且非空；两个公共头契约注明容量语义。
    主机 18/18 PASS + 冒烟 PASS，nearlink_dk_3863 构建通过（09:23 烧录包）。
    （另：`osDelay` tick 换算修复亦在本批，见 git 记录。）
+6. **AT^HDC_LITE 运行时引擎切换（共存固件）**：默认上电 SDK AT 引擎在
+   端口工作、本模块通道待命（`AT_CFG_CHANNEL_AUTOSTART=0`，由 BUILD.gn
+   在共存配置下注入）；`AT^HDC_LITE=1` 经最小桥（`at_sdk_bridge.c`，仅注册
+   HDC_LITE 一条命令）异步切换到自研通道，`=0` 经 SDK RX 回调替身归还；
+   `AtUartRecvLine()` 支持部分行跨调用保持（有限超时不丢输入），端口层新增
+   `AtUartPortBindRx/PurgeRx`。接管线：UART2=GPIO7(RXD)/GPIO8(TXD)（海思
+   IO MUX 文档核对）。主机双模式回归 18/18。

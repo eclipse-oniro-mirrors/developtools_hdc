@@ -29,9 +29,15 @@ mini 产品经 `hdc` 组件的 `hdc_lite` 子目标编译本模块，标准系�
 └──────────────────────────────────────────────────────┘
 ```
 
-设备侧启动流程：`SYS_RUN(AtTaskEntry)` → 注册内置/厂商命令 → UART 初始化
-（UART_BUS_0，115200-8-N-1，经 `enable_product_config_patch` 补丁关闭 SDK 原生
-AT 引擎后由本模块独占）→ `osThreadNew(at_cmd)` 任务轮询串口 → 解析分发 → 回写响应。
+设备侧启动流程：`SYS_RUN(AtTaskEntry)` → 注册内置命令 → 通道进入待命态
+（UART_BUS_0，115200-8-N-1，上电归 SDK 原生 AT 引擎，`AT^HDC_LITE=1` 后由本模块接管）
+→ `osThreadNew(at_cmd)` 任务轮询串口 → 解析分发 → 回写响应。
+
+> **AT 模块切换说明**：两套 AT 引擎以宏隔离共存于固件（SDK 原生引擎 + 本模块），
+> **上电默认 SDK 原生 AT 引擎持口**（命令带回显）。运行时用 `AT^HDC_LITE` 切换归属：
+> `AT^HDC_LITE=1` 自研接管（无回显）、`=0` 归还 SDK（恢复回显）、`?` 查询当前引擎；
+> 重启后回到 SDK 默认形态。切换为异步：先回 `OK`，通知行随后输出。
+> 详见下文 [AT HDC_LITE — 运行时引擎切换](#at-hdc_lite--运行时引擎切换双通道共存)。
 
 ## 目录结构
 
@@ -52,8 +58,6 @@ developtools/hdc/src/hdc_lite/
 │   ├── at_uart.c               # AtCmd Recv：行组装（超长丢弃）、原始发送
 │   └── at_port_posix.c         # 主机端口：termios 串口 + 模拟调测数据 + main()
 ├── vendor/
-│   ├── at_vendor_cmd.c         # 厂商自定义命令示例（AT HELLO / AT DEVINFO，可选：
-│   │                           #   hdc_lite_feature_vendor=true 才编译，默认关闭）
 │   └── hi3863/                 # Hi3863（ws63v100）适配
 │       ├── at_port_hi3863.c    # UART 适配（IoT HAL 初始化 + RX 中断 512B 环形缓冲）+ 任务创建
 │       └── at_debug_hi3863.c   # 调测数据适配（LOS_MemPoolSizeGet/LOS_MemTotalUsedGet/
@@ -121,12 +125,10 @@ developtools/hdc/src/hdc_lite/
 | `AT HIDUMPER=-dm` | 内存明细（含最大空闲块/节点数/水位线） | 同上（`hidumper -dm` 原生格式） |
 | `AT HIDUMPER=-dt` | Task 明细（状态/栈峰值/SP/事件掩码等 14 列） | 同上（`hidumper -dt` 原生格式） |
 | `AT RAMSTAT=1\|0`（`?` 查询） | 开关每条命令执行前后的 RAM 增量统计行 | `LOS_MemInfoGet`（执行前后采样） |
-| `AT HELLO`（厂商示例，可选） | 问候测试命令（`=名字` 定制、`?` 查调用计数） | vendor/at_vendor_cmd.c |
-| `AT DEVINFO`（厂商示例，可选） | 板级/平台信息 | vendor/at_vendor_cmd.c |
+| `AT HDC_LITE=1\|0`（`?` 查询） | 运行时引擎切换：=1 自研接管、=0 归还 SDK AT | RX 回调切换（宏隔离，无需编译开关） |
 
-> 厂商命令默认**不编译**（GN 参数 `hdc_lite_feature_vendor`，默认 `false`）；需要时以
-> `--gn-args hdc_lite_feature_vendor=true` 打开。开启后 HELP 共 12 条注册命令（内置
-> 10 + 厂商 2），默认固件 HELP 仅列内置 10 条。
+> 固件默认只含内置命令，HELP 列内置条目。厂商命令通过扩展接口自行添加（见下文
+> [命令扩展接口](#命令扩展接口厂商扩展)），默认不编入任何厂商示例。
 
 ### 命令详解与示例
 
@@ -151,13 +153,11 @@ developtools/hdc/src/hdc_lite/
 ← AT+HIDUMPER=-dm   whole-machine memory usage
 ← AT+HIDUMPER=-dt   all task information
 ← AT^RAMSTAT     toggle per-command RAM delta line (=1|0, ? query)
-← AT^HELLO       vendor test command (=name|? call count)
-← AT^DEVINFO     show board/platform information
+← AT^HDC_LITE    switch AT engine (=1 self | =0 SDK, ? status)
 ← OK
 ```
 
-`usage:` 后每行一条命令及其用途说明（示例为厂商开关开启态：内置 10 条 + 厂商
-2 条 = 12 条；默认固件仅列内置 10 条）。厂商注册的命令自动出现在列表中。
+`usage:` 后每行一条命令及其用途说明：内置 11 条命令（10 原有 + AT^HDC_LITE，无厂商示例；示例代码已移除，扩展接口见下文[命令扩展接口](#命令扩展接口厂商扩展)）。厂商注册的命令自动出现在列表中。
 
 #### AT VERSION — 设备软件版本
 
@@ -299,6 +299,32 @@ developtools/hdc/src/hdc_lite/
 `+RAMSTAT: used <前> -> <后> (delta <增量>)` 一行，用于观察单条命令的
 堆内存行为（`delta` 持续为正是泄漏信号）。开关状态为本模块内全局标志。
 
+#### AT HDC_LITE — 运行时引擎切换（双通道共存）
+
+上电默认 **SDK 原生 AT 引擎** 在端口上工作（SDK AT 引擎始终编入）；本模块的通道
+处于待命态，不碰串口。通过该命令在两个引擎之间运行时切换：
+
+```text
+→ AT^HDC_LITE=1                # SDK 口发送：自研 AT 接管端口
+← OK
+（稍候片刻，自研命令集全部可用：AT+HELP / AT+MEMINFO / hidumper -p ...）
+
+→ AT+HDC_LITE=0                # 自研口发送：归还 SDK 原生 AT
+← OK
+（SDK 原生命令恢复可用）
+
+→ AT^HDC_LITE?                 # 查询当前引擎
+← hdc_lite: running (bridge ready)
+← OK
+```
+
+- `=1`：SDK RX 回调被本模块回调覆盖（每口一个回调指针，后注册覆盖前注册），
+  自研命令集全部生效；切换为异步，接受请求即回 `OK`，稍后输出一条
+  `hdc_lite: self-developed AT active` 通知；
+- `=0`：重新注册 SDK 回调替身（回显 + 转发引擎），自研通道回到待命；
+- 接管期间**输入无回显**（SDK 回调自带回显，自研通道没有），端口上仍有系统日志混流；
+- 本模块编入即具备该命令（SDK AT 引擎始终在固件中，无需额外配置）。
+
 #### AT HIDUMPER — 整机信息与分项明细（委托 hidumper_lite）
 
 本组命令委托 `base/hiviewdfx/hidumper_lite` 组件执行，输出为该组件的
@@ -385,29 +411,7 @@ developtools/hdc/src/hdc_lite/
 | `hidumper --mem` | `AT^HIDUMPER=-dm` | 整机内存占用 |
 | `hidumper` / `hidumper=` | `AT^HIDUMPER=` | cpu→mem→task 三段汇总 |
 | `hidumper -h` / `hidumper help` | `AT^HIDUMPER=-h` | 使用说明 |
-| `hidumper free`（厂商示例别名） | `AT^HIDUMPER=-dm` | 整机内存占用 |
 | `hidumper?` 等粘连/未知拼写 | — | Usage + ERROR |
-
-#### AT HELLO — 厂商测试命令（扩展接口示例，可选：默认不编译）
-
-```text
-→ AT HELLO                 # 默认问候
-← +HELLO: hello hdc_lite
-← OK
-
-→ AT HELLO=world           # = 定制问候对象（参数可含空格）
-← +HELLO: hello world
-← OK
-
-→ AT HELLO?                # 查询累计调用次数
-← +HELLO: called=3
-← OK
-```
-
-厂商命令使用 `+<命令名>: ` 前缀协议。演示厂商命令的三种形式与自持状态
-（静态调用计数）；实现见 `vendor/at_vendor_cmd.c` 的 `CmdHello`，是新增厂商
-命令的参考模板。仅当 `hdc_lite_feature_vendor=true` 时编译，默认固件无此命令
-（`AT HELLO` 会得到 `unknown cmd` + `ERROR`）。
 
 字段说明：
 
@@ -419,12 +423,11 @@ developtools/hdc/src/hdc_lite/
   事件掩码与等待的信号量、`CPUUSE(all/10s/1s)` 三窗口占用、栈溢出通过内核
   overflow 标记体现；
 - 非法参数回用法提示 + `ERROR`（见上文 `-dx` / `AT HIDUMPER?` 示例）。
-
 ### 串口工具使用
 
 PC 侧使用任意串口工具（串口助手 / minicom / SecureCRT / pyserial），参数与设备
 `at_cfg.h` 配置一致（默认 115200-8-N-1），连接设备的 AT 串口（ws63 默认
-UART_BUS_0，该口已被本模块接管）：
+UART_BUS_0；上电为 SDK 原生 AT 引擎，发 `AT^HDC_LITE=1` 后由本模块接管）：
 
 - 发送内容为命令文本 + 回车换行（多数工具"发送新行"选项即附加 `\r\n`）；
 - 逐条发送，看到 `OK`/`ERROR` 后再发下一条；
@@ -459,10 +462,9 @@ print(send_at("AT HIDUMPER="))    # -> cpu/mem/task 三段整机信息 \r\nOK
 
 ## 命令扩展接口（厂商扩展）
 
-在 `vendor/at_vendor_cmd.c`（或新增 vendor 源文件）中按以下模板扩展，无需改动其它代码。
-厂商命令默认不编译：开启需 GN 参数 `hdc_lite_feature_vendor=true`（见
-「Feature 化编译与独立编译」）；关闭时 `AtVendorCmdRegister()` 走 at_cmd.c 的
-weak 空默认，注册自动成为空操作。
+新增一个 vendor 源文件并按以下模板实现 `AtVendorCmdRegister()`，无需改动其它代码。
+组件默认不编入任何厂商示例：未提供强符号时，`AtVendorCmdRegister()` 走 at_cmd.c 的
+weak 空默认，注册自动成为空操作（HELP 只列内置命令）。
 
 ```c
 #include "at_command_lite.h"
@@ -486,9 +488,7 @@ int AtVendorCmdRegister(void)
 ```
 
 新增源文件加入 `src/BUILD.gn` 即可；注册的命令自动出现在 `AT HELP`。
-厂商命令建议沿用 `+<命令名>: ` 数据行前缀（与内置 HELLO/DEVINFO 一致）。新增
-源文件加入 `src/BUILD.gn` 的条件分支即可（默认关闭，随 `hdc_lite_feature_vendor`
-开关编译）。
+厂商命令建议沿用 `+<命令名>: ` 数据行前缀（与内置命令一致）。
 
 ## UART 参数化配置
 
@@ -507,15 +507,15 @@ typedef struct {
 
 | 参数 | at_cfg.h 默认值 | 说明 |
 |---|---|---|
-| 端口号 | `AT_CFG_UART_PORT 0` | ws63 默认接管 UART_BUS_0（`patch=true` 时 SDK AT 引擎关闭） |
+| 端口号 | `AT_CFG_UART_PORT 0` | ws63 默认接管 UART_BUS_0（SDK AT 引擎共存恒编入，AT^HDC_LITE 运行时切换归属） |
 | 波特率 | `AT_CFG_UART_BAUD 115200` | |
 | 数据位 | `AT_CFG_UART_DATA_BITS 8` | 5/6/7/8 |
 | 停止位 | `AT_CFG_UART_STOP_BITS 1` | 1/2 |
 | 校验位 | `AT_CFG_UART_PARITY`（NONE） | NONE/ODD/EVEN |
 
-**可选的共存配置**：`--gn-args "enable_product_config_patch=false hdc_lite_feature_uart_port=2"`
-可保留 SDK 原生 AT 引擎（UART0）并把本模块的 AT 通道改挂 **UART_BUS_2**（需外接
-TTL 串口线测试）；两种配置由 GN 参数切换，源码无需改动。
+**引擎切换**：共存为唯一形态（无需任何编译开关），SDK 原生 AT 引擎与本模块共用端口，
+运行时用 `AT^HDC_LITE=1/0` 切换（见上文命令详解）；`hdc_lite_feature_uart_port=2`
+可把自研通道固定改挂 UART_BUS_2（外接线，与 SDK 引擎物理分离）。
 
 三层配置方式（优先级从高到低）：
 
@@ -578,7 +578,6 @@ AT 与标准 hdc 的独立编译：
 | 场景 | 开关/操作 |
 |---|---|
 | mini 产品只编译 AT | 产品 config.json 含 `hdc` 组件并打开 `hdc_lite_feature_at`（标准 hdc 目标在 mini 下不构建） |
-| 厂商示例命令编入/裁剪 | `--gn-args hdc_lite_feature_vendor=true/false`（默认 false，不编入） |
 | 标准系统产品只编译 hdc | 产品 config.json 含 `hdc` 组件（标准 hdc 只在标准系统编译，mini 不会构建它） |
 | 单独编译 AT 模块目标 | `hb build -T //developtools/hdc/src/hdc_lite/src:hdc_lite` |
 | 主机侧单独验证 AT 逻辑 | 直接 gcc 编译（见下文"主机侧验证"），不依赖 OH 构建环境 |
@@ -586,28 +585,82 @@ AT 与标准 hdc 的独立编译：
 两类产品互不影响：`hdc_lite`（AT 通道，作为 `hdc` 部件的 mini 子目标按 feature 挂载）
 与 `hdc`（标准调试守护）互不干扰，各自由产品 config.json 决定是否纳入编译。
 
+## 从旧版迁移（破坏性变更）
+
+本版把所有 liteos_m 产品的通道启动方式统一改为**双引擎共存**：
+**上电时 UART0 归 SDK 原生 AT 引擎，本模块进入待机**，需要先在 SDK 口发
+`AT^HDC_LITE=1` 才能使用自研命令集；`AT^HDC_LITE=0` 归还 SDK 引擎。
+
+| 项 | 旧版（本 PR 之前） | 本版 |
+|---|---|---|
+| 上电 UART0 归属 | hdc_lite 立即接管 | **SDK 原生 AT 引擎** |
+| 使用自研命令 | 上电即可发 | **先发 `AT^HDC_LITE=1`** |
+| 关闭 SDK 引擎的开关 | `enable_product_config_patch=true` | **开关已删除**，SDK 引擎恒编入 |
+| 厂商示例命令开关 | `hdc_lite_feature_vendor=true` | **开关已删除**，示例代码已移除 |
+
+### 存量自动化迁移步骤
+
+若已有脚本/产测工具假设"上电即可对 UART0 发自研命令"，按下面改：
+
+1. **上电后先发一次 `AT^HDC_LITE=1`**，等 `OK` 与
+   `hdc_lite: self-developed AT active` 通知行；
+2. 再发原有的自研命令序列；
+3. 需要恢复 SDK 引擎时发 `AT^HDC_LITE=0`（也可用 `AT^HDC_LITE?` 查询当前引擎）。
+
+```text
+# 迁移前的自动化脚本                # 迁移后
+send("AT VERSION")                  send("AT^HDC_LITE=1")
+                                    wait("OK")
+                                    send("AT VERSION")
+```
+
+> 注意：`AT^HDC_LITE=1` 本身注册在 SDK AT 框架里，所以**必须由 SDK 引擎响应**；
+> 若上电时本模块已接管（理论上不会），该命令反而不可用。
+
+### 行处理契约同步变更（无结束符不再执行）
+
+为了能让主循环每 100ms 轮询一次引擎切换标志（`AT_CFG_RECV_TIMEOUT_MS` 由 `-1`
+改为 `100`），行组装的对外行为也变了：
+
+| 项 | 旧版 | 本版 |
+|---|---|---|
+| 收到无 `\n` 的部分行 | 超时后**当作完整命令执行** | **不执行**，部分文本留在模块缓冲 |
+| 下一次调用 | 丢弃 | 从断点继续拼接，直到收到 `\n` |
+| 无结束符的发送方 | 能拿到应答 | **未补发 `\n` 前不会产生应答** |
+
+即：**只有以 `\n` 结尾的完整行才会被解析执行**。主机工具必须发 `\r\n`（或至少
+`\n`）；只发 `\r` 的工具会看到命令被缓存但不响应。
+
+```text
+# 旧版（超时执行）              # 本版（仅完整行执行）
+send("AT VERSION")              send("AT VERSION\r\n")
+-> 超时后仍返回 SDK Version     -> 立即返回 SDK Version + OK
+```
+
 ## 编译与真机使用
 
 ```bash
 # 初次需要下载预编译工具链
 ./build/prebuilts_download.sh
 
-# 编译 nearlink_dk_3863 镜像（hdc_lite feature 已在该产品配置中打开）
-./build.sh --product-name nearlink_dk_3863 --gn-args enable_product_config_patch=true
+# 编译 nearlink_dk_3863 镜像——双引擎共存（唯一形态，无需编译开关）：
+#   上电 SDK 原生 AT 在端口工作，AT^HDC_LITE=1 切换到自研命令集
+./build.sh --product-name nearlink_dk_3863 --no-prebuilt-sdk --jobs 6
+# 改动 GN 配置后需清理 SDK 缓存（见下文提示）再重编
 ```
 
 本组件已集成进 ws63-liteos-app 镜像（`ohos.cmake` 的 COMPONENT_LIST 与
 `config.py` 的 ram_component 均含 `at_core`）。两点实践提示：
 
-- **切换 GN 配置后需清 SDK 缓存**：改动 `enable_product_config_patch` 或
-  `hdc_lite_feature_uart_port` 后，先删除 `device/soc/hisilicon/ws63v100/sdk/output`
+- **切换 GN 配置后需清 SDK 缓存**：改动 `hdc_lite_feature_uart_port` 等 GN 参数后，
+  先删除 `device/soc/hisilicon/ws63v100/sdk/output`
   目录再重编，否则 SDK 侧 mconfig 缓存会残留旧宏（如 AT_COMMAND）导致配置不生效；
 - 增量编译未生效时，还可删除
   `out/nearlink_dk_3863/nearlink_dk_3863/obj/device/soc/hisilicon/ws63v100/sdk/run_sdk_build_build_ext_components.txt`
   再重跑 build.sh（该文件是 SDK 构建动作的 ninja 输出标记）。
 
-固件烧录后，PC 串口工具连接 **UART_BUS_0**（115200-8-N-1，本模块独占该口；
-`enable_product_config_patch=true` 时 SDK 原生 AT 引擎已关闭，UART1 为日志输出），
+固件烧录后，PC 串口工具连接 **UART_BUS_0**（115200-8-N-1，上电为 SDK 原生 AT
+引擎，`AT^HDC_LITE=1` 后由本模块接管；UART1 为日志输出），
 逐条发送命令并等待 `OK`/`ERROR`。命令语法、逐条命令的报文示例与
 pyserial 脚本见上文 [AT 命令使用说明](#at-命令使用说明)：
 
@@ -630,8 +683,7 @@ gcc -std=c99 -Wall -Wextra -pedantic \
     developtools/hdc/src/hdc_lite/src/at_cmd.c \
     developtools/hdc/src/hdc_lite/src/at_uart.c \
     developtools/hdc/src/hdc_lite/src/at_log.c \
-    developtools/hdc/src/hdc_lite/src/at_port_posix.c \
-    developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c -lpthread
+    developtools/hdc/src/hdc_lite/src/at_port_posix.c -lpthread
 
 # 完整用例（18 项）与冒烟测试
 python3 developtools/hdc/src/hdc_lite/test/host_verify.py /tmp/at_core
@@ -658,4 +710,6 @@ python3 developtools/hdc/src/hdc_lite/test/host_pty_test.py /tmp/at_core
    `AT_CFG_LOG_LEVEL`（默认 INFO）与 `AtLogSetLevel()` 控制。
 5. **HIDUMPER `?` 拼写已废除**：整机汇总用 `AT HIDUMPER=`（或裸命令 `hidumper` / `hidumper=`），
    发 `AT HIDUMPER?` / `hidumper?` 回用法提示 + `ERROR`。
-6. 设备侧镜像编译依赖海思 ws63 SDK 构建环境（riscv 工具链），主机侧验证不依赖该环境。
+6. **AT^HDC_LITE 切换特性**：共存形态恒可用（无需任何编译开关）；切换异步（接受请求即回
+   OK，稍后输出通知行）；自研接管期间输入无回显、端口仍有系统日志混流。
+7. 设备侧镜像编译依赖海思 ws63 SDK 构建环境（riscv 工具链），主机侧验证不依赖该环境。

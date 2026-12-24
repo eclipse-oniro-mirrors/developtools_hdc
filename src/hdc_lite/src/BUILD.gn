@@ -13,6 +13,12 @@
 
 import("//build/lite/config/component/lite_component.gni")
 
+# Coexistence form (the only form): the SDK AT engine is always compiled
+# in and this module's channel starts in standby; the minimal bridge
+# (registered as the SDK AT hook) provides the runtime AT^HDC_LITE=1|0
+# engine switch.
+_sdk_bridge = (ohos_kernel_type == "liteos_m")
+
 # hdc lite build switches (configurable, all off by default, enabled per product):
 #   hdc_lite_feature_at      AT debug command module (COM-port AT channel, mini/L0 devices)
 # When disabled the component compiles to an empty placeholder and costs no
@@ -28,10 +34,6 @@ declare_args() {
   # the assert below with a clear message instead of obscure header
   # errors from the ws63 SDK.
   hdc_lite_vendor = "hi3863"
-
-  # Vendor extension commands (HELLO/DEVINFO, "hidumper free" alias):
-  # compiled in only when enabled; off by default.
-  hdc_lite_feature_vendor = false
 
   # Transport type (selected at compile time, fixed afterwards):
   #   uart = board UART channel (the only implementation today)
@@ -84,6 +86,11 @@ config("hdc_lite_at_config") {
     defines += [ "AT_CFG_UART_PARITY=$hdc_lite_feature_uart_parity" ]
   }
   defines += [ "AT_CFG_TRANSPORT=$hdc_lite_transport_id" ]
+  if (_sdk_bridge) {
+    defines += [ "AT_CFG_CHANNEL_AUTOSTART=0" ]
+  } else {
+    defines += [ "AT_CFG_CHANNEL_AUTOSTART=1" ]
+  }
   if (ohos_kernel_type == "liteos_m") {
     defines += [ "AT_CFG_TARGET_LITEOS_M=1" ]
   }
@@ -103,14 +110,6 @@ if (hdc_lite_feature_at) {
     "at_parse.c",
     "at_uart.c",
   ]
-  if (hdc_lite_feature_vendor) {
-    # Vendor extension commands (vendor/at_vendor_cmd.c: HELLO/DEVINFO
-    # and the "hidumper free" alias). Off by default: a product carries
-    # no vendor demo commands unless it asks for them. When omitted,
-    # the weak AtVendorCmdRegister() default in at_cmd.c keeps the
-    # registration gate a no-op.
-    _at_sources += [ "//developtools/hdc/src/hdc_lite/vendor/at_vendor_cmd.c" ]
-  }
   if (ohos_kernel_type == "liteos_m") {
     assert(hdc_lite_vendor == "hi3863",
            "hdc_lite_vendor currently supports \"hi3863\" only, " +
@@ -119,6 +118,12 @@ if (hdc_lite_feature_at) {
       "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_debug_hi3863.c",
       "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_port_hi3863.c",
     ]
+    if (_sdk_bridge) {
+      # Minimal SDK bridge: registers the runtime AT^HDC_LITE engine
+      # switch into the SDK AT framework and provides the SDK RX-callback
+      # stand-in for switching back.
+      _at_sources += [ "//developtools/hdc/src/hdc_lite/vendor/hi3863/at_sdk_bridge.c" ]
+    }
   } else {
     _at_sources += [ "at_port_posix.c" ]
   }

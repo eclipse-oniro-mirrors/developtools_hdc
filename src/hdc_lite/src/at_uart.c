@@ -172,22 +172,35 @@ int AtUartSend(const char *text)
     return AtUartSendData((const uint8_t *)text, strlen(text));
 }
 
+/*
+ * Partial line accumulator, kept across AtUartRecvLine() calls so a
+ * finite timeout never loses typed characters mid-line; flushed by
+ * AtUartFlushLine() when the channel starts/stops.
+ */
+static char g_partial[AT_CFG_LINE_MAX];
+static size_t g_partialUsed = 0;
+static int g_partialOverflow = 0;
+
 /**
  * @brief Assemble one line of text from the port by polling.
  *
  * @param line      Output buffer, must not be NULL; line[0] is set to
- *                  '\0' on entry.
+ *                  '\0' on entry and only written when a line completes.
  * @param size      Buffer size in bytes, must be greater than 0; at most
  *                  size - 1 characters are stored.
  * @param timeoutMs Maximum wait in ms; -1 waits indefinitely for a
  *                  complete line.
- * @return AT_OK (a line was read, including a partial line returned on
- *         timeout), AT_ERR_EMPTY (timeout with not a single byte),
- *         AT_ERR_OVERFLOW (line too long, remainder dropped), AT_ERROR
- *         (invalid arguments or a port read failure).
- * @note Called blocking from the AT task main loop: with no data it
- *       waits AT_CFG_RECV_IDLE_MS ms and accumulates the timeout count;
- *       '\r' is always skipped; only '\n' or a timeout ends the line.
+ * @return AT_OK (a complete line ending in '\n' was read), AT_ERR_EMPTY
+ *         (timeout with the line still unfinished; the partial text is
+ *         kept in the module and the next call resumes it), AT_ERR_OVERFLOW
+ *         (line too long, remainder dropped), AT_ERROR (invalid arguments
+ *         or a port read failure).
+ * @note Called from the AT task main loop: with no data it waits
+ *       AT_CFG_RECV_IDLE_MS ms and accumulates the timeout count; '\r'
+ *       is always skipped; only '\n' or a timeout ends the call. The
+ *       partial line is kept in a module buffer so a finite timeout
+ *       never loses typed characters mid-line (the standby/running
+ *       channel switch relies on this to poll the stop flag).
  */
 int AtUartRecvLine(char *line, size_t size, int timeoutMs)
 {
@@ -196,15 +209,8 @@ int AtUartRecvLine(char *line, size_t size, int timeoutMs)
     }
     line[0] = '\0';
 
-    /* Characters written into line, excluding the final '\0'. */
-    size_t used = 0;
     /* Accumulated idle wait in ms; reset on every received byte. */
     int waited = 0;
-    /*
-     * Set to 1 once the line overflows; further bytes are dropped
-     * until '\n' arrives.
-      */
-    int overflow = 0;
     for (;;) {
         uint8_t ch = 0;
         int n = AtUartPortReadByte(&ch);
@@ -214,15 +220,25 @@ int AtUartRecvLine(char *line, size_t size, int timeoutMs)
         if (n == 1) {
             waited = 0;
             if (ch == '\n') {
-                break;
+                size_t copy = (g_partialUsed < size - 1) ? g_partialUsed
+                                                         : size - 1;
+                if (copy > 0) {
+                    (void)memcpy(line, g_partial, copy);
+                }
+                line[copy] = '\0';
+                int ret = g_partialOverflow ? AT_ERR_OVERFLOW
+                          : ((copy > 0) ? AT_OK : AT_ERR_EMPTY);
+                g_partialUsed = 0;
+                g_partialOverflow = 0;
+                return ret;
             }
             if (ch == '\r') {
                 continue;
             }
-            if (used + 1 < size && !overflow) {
-                line[used++] = (char)ch;
+            if (g_partialUsed + 1 < sizeof(g_partial) && !g_partialOverflow) {
+                g_partial[g_partialUsed++] = (char)ch;
             } else {
-                overflow = 1; /* overflow: drop the rest of the line until '\n' */
+                g_partialOverflow = 1; /* overflow: drop the rest until '\n' */
             }
             continue;
         }
@@ -235,9 +251,19 @@ int AtUartRecvLine(char *line, size_t size, int timeoutMs)
         AtUartPortIdle(AT_CFG_RECV_IDLE_MS);
     }
 
-    line[used] = '\0';
-    if (overflow) {
-        return AT_ERR_OVERFLOW;
-    }
-    return (used > 0) ? AT_OK : AT_ERR_EMPTY;
+    /* Timeout with the line unfinished: keep the partial text, tell the
+     * caller there is nothing to execute yet. */
+    return AT_ERR_EMPTY;
+}
+
+/**
+ * @brief Discard the unfinished partial line kept by AtUartRecvLine().
+ * @return No return value.
+ * @note Called by the channel start/stop lifecycle so a stale half-typed
+ *       line never leaks into the next session.
+ */
+void AtUartFlushLine(void)
+{
+    g_partialUsed = 0;
+    g_partialOverflow = 0;
 }

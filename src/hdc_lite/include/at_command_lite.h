@@ -19,7 +19,7 @@
  *
  * This header is the vendor extension entry: implement one or more
  * AtCmdHandler functions and register them in AtVendorCmdRegister()
- * (vendor/at_vendor_cmd.c) via AtCmdRegister()/AtCmdRegisterTable().
+ * (add a vendor source file) via AtCmdRegister()/AtCmdRegisterTable().
  * Handlers output through AtRespPrintf()/AtRespText() and return AT_OK
  * or AT_ERROR; the dispatcher appends the trailing "OK"/"ERROR" marker.
  *
@@ -142,6 +142,32 @@ const AtCmdEntry *AtCmdGetEntry(size_t index);
  *       syntax errors and unknown commands answer "ERROR".
  */
 int AtCmdExecute(char *line, size_t size);
+
+/**
+ * @brief Start the AT channel: bind the module RX callback on the port,
+ *        purge stale bytes, let the main loop serve commands.
+ * @return AT_OK on success; AT_ERROR when the port layer rejects the
+ *         callback binding.
+ * @note Coexistence builds only (SDK bridge compiled in); called by the
+ *       bridge's switch task on AT^HDC_LITE=1. The port must already be
+ *       initialized (the SDK AT engine did that at boot).
+ */
+int AtChannelStart(void);
+/**
+ * @brief Stop the AT channel: leave the port to the caller (the bridge
+ *        re-binds the SDK RX stand-in first), purge stale bytes and
+ *        return the main loop to standby.
+ * @return Always AT_OK.
+ * @note Coexistence builds only; called by the bridge's switch task on
+ *       AT^HDC_LITE=0.
+ */
+int AtChannelStop(void);
+/**
+ * @brief Tell whether the AT channel is serving commands.
+ * @return 1 running, 0 standby.
+ * @note Non-bridge builds (takeover/host) always report 1.
+ */
+int AtChannelIsRunning(void);
 
 /**
  * @brief Send one formatted response line, CRLF appended; lines longer
@@ -399,8 +425,8 @@ int AtCmdRegisterBuiltins(void);
  *
  * Vendors implement their own command registration here
  * (AtCmdRegister()/AtCmdRegisterTable()); AtTaskInit() calls it after
- * the builtin commands. Reference: vendor/at_vendor_cmd.c, compiled in
- * only when the GN argument hdc_lite_feature_vendor is enabled.
+ * the builtin commands. No vendor source is compiled in by default;
+ * the README carries the reference template.
  *
  * @return AT_OK on success; other values fail AtTaskInit().
  * @note When no vendor implementation is compiled in, the weak default
@@ -507,6 +533,21 @@ int AtCmdHidumper(const AtCmdCtx *ctx);
  *       behavior. Default off (keeps responses minimal).
  */
 int AtCmdRamStat(const AtCmdCtx *ctx);
+/**
+ * @brief Implements AT^HDC_LITE, the runtime engine switch of the
+ *        coexistence build.
+ * @param ctx Command context; op '=' takes "1" (hand the port to this
+ *            module's channel) or "0" (give it back to the SDK AT
+ *            engine), '?' or a plain run queries the state.
+ * @return AT_OK for queries and accepted switch requests; AT_ERROR on
+ *         an invalid argument or when the coexistence bridge is absent.
+ * @note The switch is asynchronous: the bridge's switch task performs
+ *       the RX-callback handover shortly after this handler returns OK.
+ *       Requires the SDK AT engine to be compiled in (always the case)
+ *       must be compiled in); on takeover builds the bridge is absent
+ *       and the channel runs from boot.
+ */
+int AtCmdHdcLite(const AtCmdCtx *ctx);
 /**
  * @brief Tell whether the per-command RAM delta line is enabled.
  * @return 1 enabled (AtCmdExecute samples and emits +RAMSTAT lines),

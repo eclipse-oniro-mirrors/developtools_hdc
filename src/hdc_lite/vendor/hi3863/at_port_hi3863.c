@@ -311,6 +311,45 @@ void AtUartPortDeinit(void)
 }
 
 /**
+ * @brief Bind the receive callback on the already-initialized port.
+ * @param cb Callback to register; NULL binds the port layer's own
+ *           AtUartRxCallback.
+ * @return AT_OK when the driver accepts the registration; AT_ERROR
+ *         otherwise.
+ * @note Overwrites whatever callback was registered before — this is
+ *       the handover primitive of the AT^HDC_LITE engine switch. Also
+ *       resets the ring indices so the new owner starts from a clean
+ *       buffer. The UART itself must already be initialized (by a
+ *       previous AtUartPortInit() or by the SDK AT engine); this call
+ *       must not re-initialize the hardware.
+ */
+int AtUartPortBindRx(AtUartRxIsr cb)
+{
+    AtSdkUartRxCallback target = (AtSdkUartRxCallback)((cb != NULL) ? cb : AtUartRxCallback);
+    g_rxHead = 0;
+    g_rxTail = 0;
+    if (uapi_uart_register_rx_callback(g_portId,
+        AT_SDK_UART_RX_CONDITION_FULL_OR_SUFFICIENT_DATA_OR_IDLE,
+        AT_CFG_RX_CHUNK, target) != AT_SDK_UART_ERRCODE_SUCC) {
+        return AT_ERROR;
+    }
+    return AT_OK;
+}
+
+/**
+ * @brief Drop everything buffered on the receive path.
+ * @return AT_OK when the ring indices were reset.
+ * @note Resets the ring indices; the interrupt side rewrites g_rxHead
+ *       from scratch on the next callback invocation.
+ */
+int AtUartPortPurgeRx(void)
+{
+    g_rxHead = 0;
+    g_rxTail = 0;
+    return AT_OK;
+}
+
+/**
  * @brief Create and start the liteos_m kernel task that processes AT commands.
  * @param body Task entry function (AtTaskEntry), must not be NULL.
  * @return AT_OK when the task was created; AT_ERROR when body is NULL

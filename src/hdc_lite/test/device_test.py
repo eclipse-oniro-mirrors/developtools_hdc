@@ -142,10 +142,10 @@ def case_devinfo(s):
 
 
 def vendor_enabled(s):
-    """Vendor commands compile in only with hdc_lite_feature_vendor=true.
+    """No vendor source is compiled in by default.
 
-    Probe with AT HELLO?: an unknown-command ERROR means the vendor file
-    is not compiled in and the vendor cases below are skipped.
+    Probe with AT HELLO?: an unknown-command ERROR means the firmware
+    carries no vendor commands and the vendor cases below are skipped.
     """
     return field(s.send("AT HELLO?"), r"\+HELLO: called=(\d+)") is not None
 
