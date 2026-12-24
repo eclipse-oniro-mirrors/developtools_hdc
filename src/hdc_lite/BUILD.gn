@@ -11,12 +11,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Component entry forwarder: bundle.json references this directory via
-# //developtools/hdc/src/hdc_lite:hdc_lite in sub_component, while the
-# actual lite_component("hdc_lite") is defined in the src/ subdirectory
-# (src/BUILD.gn). This group keeps the component-level label consistent
-# with the directory layout.
+# Component entry point for bundle.json. The lite target exists only for
+# mini-system builds. Component-independent builds use the standard-system
+# GN environment and ignore bundle.json os_level conditions, so keep them
+# away from the build/lite templates and liteos_m-only variables.
+
+_hdc_lite_deps = []
+if (defined(is_mini_system) && is_mini_system) {
+  _hdc_lite_deps += [ "//developtools/hdc/src/hdc_lite/src:hdc_lite" ]
+}
 
 group("hdc_lite") {
-  deps = [ "//developtools/hdc/src/hdc_lite/src:hdc_lite" ]
+  deps = _hdc_lite_deps
 }
