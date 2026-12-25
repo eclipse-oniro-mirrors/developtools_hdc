@@ -135,9 +135,14 @@ def v05(com):
         "AT TASKALLOC": lambda r: ("TID  Status  Prio" in r and
                                    "at_cmd" in r and r.endswith("OK")),
         "AT HELP": lambda r: (r.startswith("usage:") and
-                              r.count("AT^") in (10, 12) and r.endswith("OK")),
-        # 10 entries with the vendor file omitted (hdc_lite_feature_vendor
-        # off), 12 with it compiled in (the documented gcc command).
+                              r.count("AT^") >= 11 and
+                              "AT^HDC_LITE" in r and "AT^RAMSTAT" in r and
+                              r.endswith("OK")),
+        # 11 builtin entries in the coexistence build (HELP, VERSION,
+        # MEMINFO, CPUINFO, TASKALLOC, SETLOGPAUSE, TIME, REBOOT,
+        # HIDUMPER, RAMSTAT, HDC_LITE); no vendor entry is compiled in.
+        # Asserting the essential entries instead of an exact count keeps
+        # the case green across vendor builds.
     }
     for cmd, check in checks.items():
         reply = com.send_cmd(cmd)
@@ -245,8 +250,8 @@ def v15(com):
 
 @case("V16", "vendor commands: AT HELLO greets, AT DEVINFO answers")
 def v16(com):
-    # Vendor commands compile in only with hdc_lite_feature_vendor=true;
-    # probe first and skip cleanly when the binary was built without them.
+    # No vendor source is compiled in by default; probe first and
+    # skip cleanly when the binary carries no vendor commands.
     hello_q = com.send_cmd("AT HELLO?")
     if "+HELLO: called=" not in hello_q:
         print("      vendor commands not compiled in, skipped")
