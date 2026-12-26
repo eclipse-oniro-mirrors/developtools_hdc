@@ -399,7 +399,7 @@ bool HdcFile::FileModeSync(const uint16_t cmd, uint8_t *payload, const int paylo
         }
     } else {
         ctxNow.fileModeSync = true;
-        string serialString(reinterpret_cast<char *>(payload), payloadSize);
+        string serialString = Base::PayloadToString(payload, payloadSize);
         if (cmd == CMD_FILE_MODE) {
             SerialStruct::ParseFromString(ctxNow.fileMode, serialString);
         } else {
@@ -460,7 +460,7 @@ bool HdcFile::SlaveCheck(uint8_t *payload, const int payloadSize)
 
 bool HdcFile::ParseAndValidateOptions(uint8_t *payload, const int payloadSize)
 {
-    string serialString(reinterpret_cast<char *>(payload), payloadSize);
+    string serialString = Base::PayloadToString(payload, payloadSize);
     TransferConfig &stat = ctxNow.transferConfig;
     if (!SerialStruct::ParseFromString(stat, serialString)) {
         WRITE_LOG(LOG_DEBUG, "ParseFromString failed, serialString: %s", serialString.c_str());
