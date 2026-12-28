@@ -86,8 +86,23 @@ extern "C" {
 
 /** Idle wait when the UART polls with no data, in ms; controls CPU usage and command response latency. */
 #define AT_CFG_RECV_IDLE_MS 10
-/** Receive timeout in ms; -1 means wait indefinitely for a complete line (device default). */
-#define AT_CFG_RECV_TIMEOUT_MS (-1)
+/**
+ * Receive timeout in ms; -1 waits indefinitely for a complete line.
+ * A finite value (default 100) lets the AT task main loop poll the
+ * engine-switch flag regularly; the partial line is kept in the module
+ * across calls, so no typed character is ever lost to the timeout.
+ */
+#define AT_CFG_RECV_TIMEOUT_MS 100
+
+/**
+ * Channel autostart: 1 = the AT task opens the UART and serves commands
+ * right after boot (takeover and host builds); 0 = standby — the port
+ * stays with the SDK AT engine until AT^HDC_LITE=1 (set automatically
+ * by src/BUILD.gn when the coexistence SDK bridge is compiled in).
+ */
+#ifndef AT_CFG_CHANNEL_AUTOSTART
+#define AT_CFG_CHANNEL_AUTOSTART 1
+#endif
 
 /**
  * Transport ids (selected at compile time, mapped from the GN argument

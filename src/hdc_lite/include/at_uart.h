@@ -32,6 +32,7 @@
 #ifndef AT_UART_H
 #define AT_UART_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -137,23 +138,36 @@ int AtUartSendData(const uint8_t *data, size_t len);
  *
  * '\r' is skipped; '\n' ends the line, the result is null-terminated.
  * When the line exceeds size - 1 bytes the overflow is dropped until
- * '\n' and AT_ERR_OVERFLOW is returned. On timeout without '\n', the
- * partial line returns as AT_OK for host tools that send no terminator.
+ * '\n' and AT_ERR_OVERFLOW is returned. Only a complete line is ever
+ * handed to the caller: on timeout without '\n' the partial text stays
+ * in the module and the next call resumes it, so a sender that omits the
+ * terminator gets no reply until it sends one.
  *
  * @param line      Output buffer, must not be NULL; line[0] is set to
- *                  '\0' on entry.
+ *                  '\0' on entry and only written when a line completes.
  * @param size      Buffer size in bytes, must be greater than 0; at
  *                  most size - 1 characters are stored.
  * @param timeoutMs Maximum wait in ms; -1 waits indefinitely.
- * @return AT_OK (a line, including a partial one on timeout),
- *         AT_ERR_EMPTY (timeout with no byte at all), AT_ERR_OVERFLOW
- *         (line too long, dropped), AT_ERROR (invalid arguments or a
- *         fatal port error).
- * @note Called blocking from the AT task main loop; with no data it
- *       yields the CPU via AtUartPortIdle() and polls every
- *       AT_CFG_RECV_IDLE_MS ms, accumulating into the timeout count.
+ * @return AT_OK (a complete line ending in '\n'), AT_ERR_EMPTY (timeout
+ *         with the line unfinished — the partial text is kept in the
+ *         module and the next call resumes it), AT_ERR_OVERFLOW (line
+ *         too long, dropped), AT_ERROR (invalid arguments or a fatal
+ *         port error).
+ * @note Called from the AT task main loop; with no data it yields the
+ *       CPU via AtUartPortIdle() and polls every AT_CFG_RECV_IDLE_MS
+ *       ms, accumulating into the timeout count. Partial persistence
+ *       lets the loop poll the engine-switch flag every timeout without
+ *       losing typed characters.
  */
 int AtUartRecvLine(char *line, size_t size, int timeoutMs);
+
+/**
+ * @brief Discard the unfinished partial line kept by AtUartRecvLine().
+ * @return No return value.
+ * @note Called by the channel start/stop lifecycle (AT^HDC_LITE switch)
+ *       so a stale half-typed line never leaks into the next session.
+ */
+void AtUartFlushLine(void);
 
 /**
  * @brief Override UART parameters before AtUartInit().
@@ -229,6 +243,35 @@ void AtUartPortIdle(int ms);
  *       required again before any I/O.
  */
 void AtUartPortDeinit(void);
+/**
+ * @brief RX interrupt callback signature of the port layer.
+ * @param buffer Data handed over by the driver, valid during the call.
+ * @param length Number of bytes in buffer.
+ * @param error  1 when the driver reports a receive error.
+ */
+typedef void (*AtUartRxIsr)(const void *buffer, uint16_t length, bool error);
+/**
+ * @brief Bind the RX callback on the already-initialized port.
+ * @param cb Callback to register; NULL binds the port layer's own
+ *           receive callback (the one that fills the module ring
+ *           buffer). Any previously registered callback is replaced,
+ *           which is exactly the handover primitive used by the
+ *           AT^HDC_LITE engine switch.
+ * @return AT_OK when bound; AT_ERROR on an uninitialized port or a
+ *         driver rejection.
+ * @note The UART must already be initialized (by a previous
+ *       AtUartPortInit() or by the SDK AT engine); this call must not
+ *       re-initialize the hardware.
+ */
+int AtUartPortBindRx(AtUartRxIsr cb);
+/**
+ * @brief Drop everything buffered on the receive path.
+ * @return AT_OK when flushed; AT_ERROR on an uninitialized port.
+ * @note Device side resets the RX ring-buffer indices; POSIX side
+ *       tcflush()es the input queue. Called by the channel start/stop
+ *       lifecycle so stale bytes never leak across an engine switch.
+ */
+int AtUartPortPurgeRx(void);
 
 #ifdef __cplusplus
 }

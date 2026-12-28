@@ -274,6 +274,37 @@ void AtUartPortDeinit(void)
     }
 }
 
+/**
+ * @brief Bind the receive callback on the port (host stub).
+ *
+ * @param cb Callback to register; NULL binds the port layer's own
+ *           receive callback.
+ * @return Always AT_OK.
+ * @note The host has no RX interrupt: reads are termios-poll, so the
+ *       callback pointer is only recorded for symmetry. The engine
+ *       switch still works because data flows through the poll path.
+ */
+int AtUartPortBindRx(AtUartRxIsr cb)
+{
+    (void)cb;
+    return AT_OK;
+}
+
+/**
+ * @brief Drop everything buffered on the receive path (host stub).
+ *
+ * @return Always AT_OK.
+ * @note Calls tcflush(TCIFLUSH) on the open fd so stale bytes never
+ *       leak across an engine switch.
+ */
+int AtUartPortPurgeRx(void)
+{
+    if (g_portFd >= 0) {
+        (void)tcflush(g_portFd, TCIFLUSH);
+    }
+    return AT_OK;
+}
+
 /* ------------------------------- Debug data stubs ------------------------------- */
 
 /**
