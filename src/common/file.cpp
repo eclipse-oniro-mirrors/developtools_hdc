@@ -407,38 +407,43 @@ bool HdcFile::FileModeSync(const uint16_t cmd, uint8_t *payload, const int paylo
         if (cmd == CMD_FILE_MODE) {
             SerialStruct::ParseFromString(ctxNow.fileMode, serialString);
         } else {
-            FileMode dirMode;
-            SerialStruct::ParseFromString(dirMode, serialString);
-
-            WRITE_LOG(LOG_DEBUG, "file = %s permissions: %o uId = %u, gId = %u context = %s",
-                dirMode.fullName.c_str(), dirMode.perm, dirMode.uId, dirMode.gId, dirMode.context.c_str());
-
-            vector<string> dirsOfOptName;
-            if (dirMode.fullName.find('/') != string::npos) {
-                WRITE_LOG(LOG_DEBUG, "dir mode create parent dir from linux system");
-                Base::SplitString(dirMode.fullName, "/", dirsOfOptName);
-            } else if (dirMode.fullName.find('\\') != string::npos) {
-                WRITE_LOG(LOG_DEBUG, "dir mode create parent dir from windows system");
-                Base::SplitString(dirMode.fullName, "\\", dirsOfOptName);
-            } else {
-                dirsOfOptName.emplace_back(dirMode.fullName);
-            }
-
-            dirMode.fullName = "";
-            for (auto s : dirsOfOptName) {
-                if (dirMode.fullName.empty()) {
-                    dirMode.fullName = s;
-                } else {
-                    dirMode.fullName = dirMode.fullName + Base::GetPathSep() + s;
-                }
-            }
-            WRITE_LOG(LOG_DEBUG, "dir = %s permissions: %o uId = %u, gId = %u context = %s",
-                dirMode.fullName.c_str(), dirMode.perm, dirMode.uId, dirMode.gId, dirMode.context.c_str());
-            ctxNow.dirModeMap.insert(std::make_pair(dirMode.fullName, dirMode));
+            HandleDirMode(serialString);
         }
         SendToAnother(CMD_FILE_MODE, nullptr, 0);
     }
     return true;
+}
+
+void HdcFile::HandleDirMode(const string &serialString)
+{
+    FileMode dirMode;
+    SerialStruct::ParseFromString(dirMode, serialString);
+
+    WRITE_LOG(LOG_DEBUG, "file = %s permissions: %o uId = %u, gId = %u context = %s",
+        dirMode.fullName.c_str(), dirMode.perm, dirMode.uId, dirMode.gId, dirMode.context.c_str());
+
+    vector<string> dirsOfOptName;
+    if (dirMode.fullName.find('/') != string::npos) {
+        WRITE_LOG(LOG_DEBUG, "dir mode create parent dir from linux system");
+        Base::SplitString(dirMode.fullName, "/", dirsOfOptName);
+    } else if (dirMode.fullName.find('\\') != string::npos) {
+        WRITE_LOG(LOG_DEBUG, "dir mode create parent dir from windows system");
+        Base::SplitString(dirMode.fullName, "\\", dirsOfOptName);
+    } else {
+        dirsOfOptName.emplace_back(dirMode.fullName);
+    }
+
+    dirMode.fullName = "";
+    for (auto s : dirsOfOptName) {
+        if (dirMode.fullName.empty()) {
+            dirMode.fullName = s;
+        } else {
+            dirMode.fullName = dirMode.fullName + Base::GetPathSep() + s;
+        }
+    }
+    WRITE_LOG(LOG_DEBUG, "dir = %s permissions: %o uId = %u, gId = %u context = %s",
+        dirMode.fullName.c_str(), dirMode.perm, dirMode.uId, dirMode.gId, dirMode.context.c_str());
+    ctxNow.dirModeMap.insert(std::make_pair(dirMode.fullName, dirMode));
 }
 
 bool HdcFile::SlaveCheck(uint8_t *payload, const int payloadSize)
