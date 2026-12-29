@@ -398,8 +398,12 @@ bool HdcFile::FileModeSync(const uint16_t cmd, uint8_t *payload, const int paylo
             SendToAnother(CMD_FILE_CHECK, reinterpret_cast<uint8_t *>(const_cast<char *>(s.c_str())), s.size());
         }
     } else {
+        if (payload == nullptr || payloadSize <= 0) {
+            WRITE_LOG(LOG_FATAL, "[E005103] FileModeSync invalid payload, size:%d", payloadSize);
+            return false;
+        }
         ctxNow.fileModeSync = true;
-        string serialString = Base::PayloadToString(payload, payloadSize);
+        string serialString(reinterpret_cast<char *>(payload), payloadSize);
         if (cmd == CMD_FILE_MODE) {
             SerialStruct::ParseFromString(ctxNow.fileMode, serialString);
         } else {
@@ -460,7 +464,11 @@ bool HdcFile::SlaveCheck(uint8_t *payload, const int payloadSize)
 
 bool HdcFile::ParseAndValidateOptions(uint8_t *payload, const int payloadSize)
 {
-    string serialString = Base::PayloadToString(payload, payloadSize);
+    if (payload == nullptr || payloadSize <= 0) {
+        WRITE_LOG(LOG_FATAL, "[E005103] ParseAndValidateOptions invalid payload, size:%d", payloadSize);
+        return false;
+    }
+    string serialString(reinterpret_cast<char *>(payload), payloadSize);
     TransferConfig &stat = ctxNow.transferConfig;
     if (!SerialStruct::ParseFromString(stat, serialString)) {
         WRITE_LOG(LOG_DEBUG, "ParseFromString failed, serialString: %s", serialString.c_str());
